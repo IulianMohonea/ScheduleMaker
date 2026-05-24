@@ -17,7 +17,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         {
             foreach (var day in SchoolDays)
             {
-                for (int hour = 1; hour <= block.Class.MaxHoursPerDay - block.Length + 1; hour++)
+                for (int hour = 0; hour <= block.Class.MaxHoursPerDay - block.Length; hour++)
                 {
                     yield return new SchedulePlacement(block, day, hour);
                 }

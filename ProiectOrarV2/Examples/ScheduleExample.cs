@@ -1,5 +1,6 @@
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Examples
 {
@@ -12,6 +13,7 @@ namespace ProiectOrarV2.Examples
         {
             // Load data
             var data = new GetData();
+            var settings = RuntimeSchoolSettings.Current;
 
             Console.WriteLine("=== SCHOOL SCHEDULE DATA ===\n");
 
@@ -69,7 +71,8 @@ namespace ProiectOrarV2.Examples
             Console.WriteLine("Schedule generated:");
             foreach (var slot in schedule.TimeSlots.OrderBy(s => s.Class.Name).ThenBy(s => s.Day).ThenBy(s => s.Hour))
             {
-                Console.WriteLine($"  {slot.Class.Name} | {slot.Day} Hour {slot.Hour}: {slot.ClassSubject.Subject.Name} (Teacher: {slot.ClassSubject.Teacher.Name}, Room: {slot.Classroom})");
+                int clockHour = settings.GetClockHour(slot.Class, slot.Hour);
+                Console.WriteLine($"  {slot.Class.Name} | {slot.Day} Period {slot.Hour} ({clockHour}:00-{clockHour + 1}:00): {slot.ClassSubject.Subject.Name} (Teacher: {slot.ClassSubject.Teacher.Name}, Room: {slot.Classroom})");
             }
 
             // Validate schedule

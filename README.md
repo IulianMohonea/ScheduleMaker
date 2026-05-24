@@ -22,11 +22,17 @@ ScheduleMaker/
 +-- ProiectOrarV2/
     +-- Program.cs
     +-- ProiectOrarV2.csproj
+    +-- UnireaSettings.json
     +-- Algorithm/
     |   +-- GetData.cs                       # Loads sample data; CSV import is still a placeholder
     |   +-- ScheduleGenerator.cs             # Public facade for schedule generation
     |   +-- ScheduleExporter.cs              # Exports schedules to Excel
     |   +-- ScheduleExtensions.cs            # Helper methods for schedules
+    |   +-- Settings/
+    |   |   +-- RuntimeSchoolSettings.cs
+    |   |   +-- SchoolSettings.cs
+    |   |   +-- SettingsProfile.cs
+    |   |   +-- SettingsSelector.cs
     |   +-- ConstraintScheduling/
     |   |   +-- EarlyFirstScheduleAlgorithm.cs
     |   |   +-- Helpers/
@@ -57,6 +63,40 @@ ScheduleMaker/
 - `ClassSubject` - link between a class, subject, teacher, and required weekly hours.
 - `TimeSlot` - one scheduled lesson for a class on a day/hour.
 - `Schedule` - collection of all scheduled lessons plus validation helpers.
+
+## Settings
+
+At startup, the app enumerates the available settings profiles and asks which one to use:
+
+```text
+1. DefaultSettings
+2. UnireaSettings
+```
+
+`DefaultSettings` uses in-code defaults and does not read from JSON. `UnireaSettings` reads from `ProiectOrarV2/UnireaSettings.json`:
+
+```json
+{
+  "StartingHourMorning": 8,
+  "StartingHourAfternoon": 14,
+  "Language": "ro-RO"
+}
+```
+
+The scheduler stores `TimeSlot.Hour` as a zero-based period index:
+
+```text
+0, 1, 2, 3, 4, ...
+```
+
+When exporting or printing a timetable, the period index is converted into a clock hour:
+
+```text
+Morning class:   StartingHourMorning + period index
+Afternoon class: StartingHourAfternoon + period index
+```
+
+For example, with the current Unirea settings, period `0` is `8:00-9:00` for a morning class and `14:00-15:00` for an afternoon class.
 
 ## Scheduling Algorithm Scheme
 

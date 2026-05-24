@@ -18,7 +18,7 @@ namespace ProiectOrarV2.Algorithm.Models
         // When the lesson occurs
         public DayOfWeek Day { get; set; }
         
-        // Hour of the day (e.g., 1 = 8:00-9:00, 2 = 9:00-10:00, etc.)
+        // Zero-based period index for the class day (e.g., 0 = first lesson, 1 = second lesson)
         public int Hour { get; set; }
 
         // Optional: classroom assignment
@@ -32,7 +32,7 @@ namespace ProiectOrarV2.Algorithm.Models
 
         public override string ToString()
         {
-            return $"{Day} Hour {Hour}: {ClassSubject?.Subject?.Name} - {ClassSubject?.Teacher?.Name}";
+            return $"{Day} Period {Hour}: {ClassSubject?.Subject?.Name} - {ClassSubject?.Teacher?.Name}";
         }
     }
 }

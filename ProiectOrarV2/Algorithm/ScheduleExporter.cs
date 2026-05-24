@@ -1,9 +1,12 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Globalization;
 using OfficeOpenXml;
 using OfficeOpenXml.Style;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
+using ProiectOrarV2.Algorithm.Localization;
 using System.Drawing;
 
 namespace ProiectOrarV2.Algorithm
@@ -14,8 +17,17 @@ namespace ProiectOrarV2.Algorithm
     public class ScheduleExporter
     {
         private const int DaysInWeek = 5; // Monday to Friday
-        private const int StartHour = 8; // School starts at 8:00 AM
         private const string DefaultOutputFolder = @"C:\Users\alexa\Desktop\ExampleofSchedules";
+        private readonly SchoolSettings _settings;
+        private readonly Translations _translations;
+
+        public ScheduleExporter()
+        {
+            _settings = RuntimeSchoolSettings.Current;
+            _translations = LocalizationProvider.Load(_settings.Language);
+        }
+
+
         
         /// <summary>
         /// Exports the schedule to an Excel file
@@ -83,39 +95,41 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         private void CreateOverviewSheet(ExcelPackage package, Schedule schedule, List<Class> classes)
         {
-            var worksheet = package.Workbook.Worksheets.Add("Overview");
+            var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
+            var t = _translations;
+            var worksheet = package.Workbook.Worksheets.Add(t.OverviewSheetName);
 
             // Title
-            worksheet.Cells["A1"].Value = "SCHOOL SCHEDULE OVERVIEW";
+            worksheet.Cells["A1"].Value = t.OverviewTitle;
             worksheet.Cells["A1:E1"].Merge = true;
             worksheet.Cells["A1"].Style.Font.Size = 16;
             worksheet.Cells["A1"].Style.Font.Bold = true;
             worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Created date
-            worksheet.Cells["A2"].Value = "Generated on:";
+            worksheet.Cells["A2"].Value = t.GeneratedOn;
             worksheet.Cells["B2"].Value = schedule.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss");
             worksheet.Cells["A2:B2"].Style.Font.Bold = true;
 
             // Validation status
-            worksheet.Cells["A3"].Value = "Status:";
-            worksheet.Cells["B3"].Value = schedule.IsValid ? "? VALID" : "? INVALID";
+            worksheet.Cells["A3"].Value = t.Status;
+            worksheet.Cells["B3"].Value = schedule.IsValid ? $"? {t.Valid}" : $"? {t.Invalid}";
             worksheet.Cells["B3"].Style.Font.Color.SetColor(schedule.IsValid ? Color.Green : Color.Red);
             worksheet.Cells["A3:B3"].Style.Font.Bold = true;
 
             // Statistics
             int row = 5;
-            worksheet.Cells[$"A{row}"].Value = "STATISTICS";
+            worksheet.Cells[$"A{row}"].Value = t.StatisticsHeader;
             worksheet.Cells[$"A{row}:B{row}"].Merge = true;
             worksheet.Cells[$"A{row}"].Style.Font.Bold = true;
             worksheet.Cells[$"A{row}"].Style.Font.Size = 14;
             row++;
 
-            worksheet.Cells[$"A{row}"].Value = "Total Classes:";
+            worksheet.Cells[$"A{row}"].Value = t.TotalClasses;
             worksheet.Cells[$"B{row}"].Value = classes.Count;
             row++;
 
-            worksheet.Cells[$"A{row}"].Value = "Total Scheduled Lessons:";
+            worksheet.Cells[$"A{row}"].Value = t.TotalScheduledLessons;
             worksheet.Cells[$"B{row}"].Value = schedule.TimeSlots.Count;
             row++;
 
@@ -123,13 +137,13 @@ namespace ProiectOrarV2.Algorithm
                 .Select(ts => ts.ClassSubject.Teacher.Name)
                 .Distinct()
                 .Count();
-            worksheet.Cells[$"A{row}"].Value = "Active Teachers:";
+            worksheet.Cells[$"A{row}"].Value = t.ActiveTeachers;
             worksheet.Cells[$"B{row}"].Value = uniqueTeachers;
             row++;
 
             // Conflicts
             row++;
-            worksheet.Cells[$"A{row}"].Value = "CONFLICTS";
+            worksheet.Cells[$"A{row}"].Value = t.ConflictsHeader;
             worksheet.Cells[$"A{row}:B{row}"].Merge = true;
             worksheet.Cells[$"A{row}"].Style.Font.Bold = true;
             worksheet.Cells[$"A{row}"].Style.Font.Size = 14;
@@ -138,7 +152,7 @@ namespace ProiectOrarV2.Algorithm
             var conflicts = schedule.GetConflicts();
             if (conflicts.Count == 0)
             {
-                worksheet.Cells[$"A{row}"].Value = "No conflicts found!";
+                worksheet.Cells[$"A{row}"].Value = t.NoConflictsFound;
                 worksheet.Cells[$"A{row}"].Style.Font.Color.SetColor(Color.Green);
             }
             else
@@ -161,28 +175,31 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         private void CreateClassScheduleSheet(ExcelPackage package, Schedule schedule, Class classEntity)
         {
-            var worksheet = package.Workbook.Worksheets.Add($"Class {classEntity.Name}");
+            var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
+            var t = _translations;
+            var worksheet = package.Workbook.Worksheets.Add($"{t.ClassSheetPrefix} {classEntity.Name}");
 
             // Title
-            worksheet.Cells["A1"].Value = $"Schedule for Class {classEntity.Name}";
+            worksheet.Cells["A1"].Value = $"{t.ScheduleForClass} {classEntity.Name}";
             worksheet.Cells["A1:F1"].Merge = true;
             worksheet.Cells["A1"].Style.Font.Size = 14;
             worksheet.Cells["A1"].Style.Font.Bold = true;
             worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Shift info
-            worksheet.Cells["A2"].Value = $"Profile: {classEntity.Profile} | Shift: {(classEntity.IsMorningShift ? "Morning" : "Afternoon")}";
+            worksheet.Cells["A2"].Value = $"{t.ProfileLabel}: {classEntity.Profile} | {t.ShiftLabel}: {(classEntity.IsMorningShift ? t.Morning : t.Afternoon)}";
             worksheet.Cells["A2:F2"].Merge = true;
             worksheet.Cells["A2"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Create timetable headers
             int headerRow = 4;
-            worksheet.Cells[headerRow, 1].Value = "Hour";
-            worksheet.Cells[headerRow, 2].Value = "Monday";
-            worksheet.Cells[headerRow, 3].Value = "Tuesday";
-            worksheet.Cells[headerRow, 4].Value = "Wednesday";
-            worksheet.Cells[headerRow, 5].Value = "Thursday";
-            worksheet.Cells[headerRow, 6].Value = "Friday";
+            worksheet.Cells[headerRow, 1].Value = t.HourLabel;
+            // Localized day names
+            worksheet.Cells[headerRow, 2].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Monday);
+            worksheet.Cells[headerRow, 3].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Tuesday);
+            worksheet.Cells[headerRow, 4].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Wednesday);
+            worksheet.Cells[headerRow, 5].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Thursday);
+            worksheet.Cells[headerRow, 6].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Friday);
 
             // Style header row
             using (var range = worksheet.Cells[headerRow, 1, headerRow, 6])
@@ -200,15 +217,15 @@ namespace ProiectOrarV2.Algorithm
                 .ToList();
 
             // Determine hour range
-            int maxHour = classTimeSlots.Any() ? classTimeSlots.Max(ts => ts.Hour) : classEntity.MaxHoursPerDay;
+            int periodCount = classTimeSlots.Any() ? classTimeSlots.Max(ts => ts.Hour) + 1 : classEntity.MaxHoursPerDay;
             
             // Fill in the timetable
-            for (int hour = 1; hour <= maxHour; hour++)
+            for (int periodIndex = 0; periodIndex < periodCount; periodIndex++)
             {
-                int row = headerRow + hour;
+                int row = headerRow + periodIndex + 1;
+                int clockHour = _settings.GetClockHour(classEntity, periodIndex);
                 
-                // Hour label (e.g., "1 (8:00-9:00)")
-                worksheet.Cells[row, 1].Value = $"{hour} ({StartHour + hour - 1}:00-{StartHour + hour}:00)";
+                worksheet.Cells[row, 1].Value = $"{periodIndex} ({clockHour}:00-{clockHour + 1}:00)";
                 worksheet.Cells[row, 1].Style.Font.Bold = true;
 
                 // Fill in lessons for each day
@@ -217,14 +234,14 @@ namespace ProiectOrarV2.Algorithm
                     DayOfWeek day = (DayOfWeek)((int)DayOfWeek.Monday + dayOffset);
                     int col = 2 + dayOffset;
 
-                    var lesson = classTimeSlots.FirstOrDefault(ts => ts.Day == day && ts.Hour == hour);
+                    var lesson = classTimeSlots.FirstOrDefault(ts => ts.Day == day && ts.Hour == periodIndex);
                     
                     if (lesson != null)
                     {
                         string cellValue = $"{lesson.ClassSubject.Subject.Name}\n{lesson.ClassSubject.Teacher.Name}";
                         if (!string.IsNullOrEmpty(lesson.Classroom))
                         {
-                            cellValue += $"\nRoom: {lesson.Classroom}";
+                            cellValue += $"\n{t.RoomLabel} {lesson.Classroom}";
                         }
                         
                         worksheet.Cells[row, col].Value = cellValue;
@@ -250,7 +267,7 @@ namespace ProiectOrarV2.Algorithm
             }
 
             // Set row heights
-            for (int row = headerRow + 1; row <= headerRow + maxHour; row++)
+            for (int row = headerRow + 1; row <= headerRow + periodCount; row++)
             {
                 worksheet.Row(row).Height = 50;
             }
@@ -261,10 +278,12 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         private void CreateTeacherScheduleSheet(ExcelPackage package, Schedule schedule)
         {
-            var worksheet = package.Workbook.Worksheets.Add("Teachers");
+            var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
+            var t = _translations;
+            var worksheet = package.Workbook.Worksheets.Add(t.TeachersSheetName);
 
             // Title
-            worksheet.Cells["A1"].Value = "TEACHER SCHEDULES";
+            worksheet.Cells["A1"].Value = t.TeachersTitle;
             worksheet.Cells["A1:D1"].Merge = true;
             worksheet.Cells["A1"].Style.Font.Size = 14;
             worksheet.Cells["A1"].Style.Font.Bold = true;
@@ -283,7 +302,7 @@ namespace ProiectOrarV2.Algorithm
                 var teacher = teacherGroup.Key;
                 
                 // Teacher name header
-                worksheet.Cells[currentRow, 1].Value = $"Teacher: {teacher.Name}";
+                worksheet.Cells[currentRow, 1].Value = $"{t.TeacherLabel} {teacher.Name}";
                 worksheet.Cells[currentRow, 1, currentRow, 4].Merge = true;
                 worksheet.Cells[currentRow, 1].Style.Font.Bold = true;
                 worksheet.Cells[currentRow, 1].Style.Fill.PatternType = ExcelFillStyle.Solid;
@@ -291,10 +310,10 @@ namespace ProiectOrarV2.Algorithm
                 currentRow++;
 
                 // Column headers
-                worksheet.Cells[currentRow, 1].Value = "Day";
-                worksheet.Cells[currentRow, 2].Value = "Hour";
-                worksheet.Cells[currentRow, 3].Value = "Class";
-                worksheet.Cells[currentRow, 4].Value = "Subject";
+                worksheet.Cells[currentRow, 1].Value = t.DayLabel;
+                worksheet.Cells[currentRow, 2].Value = t.HourLabel;
+                worksheet.Cells[currentRow, 3].Value = t.ClassLabel;
+                worksheet.Cells[currentRow, 4].Value = t.SubjectLabel;
                 
                 using (var range = worksheet.Cells[currentRow, 1, currentRow, 4])
                 {
@@ -307,8 +326,9 @@ namespace ProiectOrarV2.Algorithm
                 // Lessons sorted by day and hour
                 foreach (var lesson in teacherGroup.OrderBy(ts => ts.Day).ThenBy(ts => ts.Hour))
                 {
-                    worksheet.Cells[currentRow, 1].Value = lesson.Day.ToString();
-                    worksheet.Cells[currentRow, 2].Value = $"{lesson.Hour} ({StartHour + lesson.Hour - 1}:00)";
+                    int clockHour = _settings.GetClockHour(lesson.Class, lesson.Hour);
+                    worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(lesson.Day);
+                    worksheet.Cells[currentRow, 2].Value = $"{lesson.Hour} ({clockHour}:00-{clockHour + 1}:00)";
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
                     currentRow++;

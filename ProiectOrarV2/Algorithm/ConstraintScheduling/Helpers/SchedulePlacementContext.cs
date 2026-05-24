@@ -29,7 +29,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
                 if (scheduledHours < targetHours)
                 {
-                    return (day, scheduledHours + 1);
+                    return (day, scheduledHours);
                 }
             }
 
@@ -150,7 +150,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private bool KeepsClassDayCompact(int classId, DayOfWeek day, int startHour)
         {
             int existingHours = GetClassHoursForDay(classId, day);
-            return startHour == existingHours + 1;
+            return startHour == existingHours;
         }
 
         private int GetSubjectHoursForDay(int classSubjectId, DayOfWeek day)

@@ -11,4 +11,10 @@
     <PackageReference Include="EPPlus" Version="5.8.14" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="UnireaSettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>

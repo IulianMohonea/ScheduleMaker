@@ -1,6 +1,10 @@
-﻿using ProiectOrarV2.Examples;
+using ProiectOrarV2.Algorithm.Settings;
+using ProiectOrarV2.Examples;
 
 Console.WriteLine("=== SCHOOL SCHEDULE MANAGEMENT SYSTEM ===\n");
+
+RuntimeSchoolSettings.Current = SettingsSelector.SelectFromConsole();
+Console.WriteLine();
 
 // Run the example demonstration
 ScheduleExample.DemonstrateUsage();

@@ -154,7 +154,7 @@ namespace ProiectOrarV2.Algorithm.Models
 
                 for (int index = 0; index < scheduledHours.Count; index++)
                 {
-                    int expectedHour = index + 1;
+                    int expectedHour = index;
                     if (scheduledHours[index] != expectedHour)
                     {
                         conflicts.Add($"Class {classDay.Key.Name} has a hole on {classDay.Key.Day}: expected Hour {expectedHour} before Hour {scheduledHours[index]}");
