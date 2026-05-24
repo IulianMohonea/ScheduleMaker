@@ -10,6 +10,9 @@ namespace ProiectOrarV2.Algorithm.Models
         // All scheduled lessons
         public List<TimeSlot> TimeSlots { get; set; } = new List<TimeSlot>();
 
+        // Expected class-subject assignments used for complete validation
+        public List<ClassSubject> RequiredClassSubjects { get; set; } = new List<ClassSubject>();
+
         // Metadata
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public bool IsValid { get; set; } = false;
@@ -21,6 +24,18 @@ namespace ProiectOrarV2.Algorithm.Models
         /// Validates the schedule for conflicts
         /// </summary>
         public List<string> GetConflicts()
+        {
+            var requiredClassSubjects = RequiredClassSubjects.Any()
+                ? RequiredClassSubjects
+                : TimeSlots.Select(ts => ts.ClassSubject).DistinctBy(cs => cs.Id);
+
+            return GetConflicts(requiredClassSubjects);
+        }
+
+        /// <summary>
+        /// Validates the schedule for conflicts and checks every required class-subject assignment.
+        /// </summary>
+        public List<string> GetConflicts(IEnumerable<ClassSubject> requiredClassSubjects)
         {
             var conflicts = new List<string>();
 
@@ -48,20 +63,46 @@ namespace ProiectOrarV2.Algorithm.Models
                 conflicts.Add($"Class {className} has multiple subjects at {conflict.Key.Day} Hour {conflict.Key.Hour}");
             }
 
-            // Check if all required hours are scheduled
-            var classSubjects = TimeSlots
-                .GroupBy(ts => ts.ClassSubjectId)
-                .Select(g => new { 
-                    ClassSubjectId = g.Key, 
-                    ScheduledCount = g.Count(),
-                    Required = g.First().ClassSubject.NumberOfHoursPerWeek
-                })
-                .Where(cs => cs.ScheduledCount != cs.Required)
+            foreach (var classSubject in requiredClassSubjects.OrderBy(cs => cs.Class.Name).ThenBy(cs => cs.Subject.Name))
+            {
+                int scheduledCount = TimeSlots.Count(ts => ts.ClassSubjectId == classSubject.Id);
+                if (scheduledCount != classSubject.NumberOfHoursPerWeek)
+                {
+                    conflicts.Add($"{classSubject.Class.Name} - {classSubject.Subject.Name} has {scheduledCount} hours scheduled but requires {classSubject.NumberOfHoursPerWeek}");
+                }
+            }
+
+            var subjectDailyLimitViolations = TimeSlots
+                .GroupBy(ts => new { ts.ClassSubjectId, ts.Day })
+                .Where(g => g.Count() > g.First().ClassSubject.Subject.MaxHoursPerDay)
                 .ToList();
 
-            foreach (var cs in classSubjects)
+            foreach (var violation in subjectDailyLimitViolations)
             {
-                conflicts.Add($"ClassSubject {cs.ClassSubjectId} has {cs.ScheduledCount} hours scheduled but requires {cs.Required}");
+                var classSubject = violation.First().ClassSubject;
+                conflicts.Add($"{classSubject.Class.Name} - {classSubject.Subject.Name} has {violation.Count()} hours on {violation.Key.Day} but allows {classSubject.Subject.MaxHoursPerDay}");
+            }
+
+            var classDailyLimitViolations = TimeSlots
+                .GroupBy(ts => new { ts.ClassId, ts.Day })
+                .Where(g => g.Count() > g.First().Class.MaxHoursPerDay)
+                .ToList();
+
+            foreach (var violation in classDailyLimitViolations)
+            {
+                var classEntity = violation.First().Class;
+                conflicts.Add($"Class {classEntity.Name} has {violation.Count()} hours on {violation.Key.Day} but allows {classEntity.MaxHoursPerDay}");
+            }
+
+            var teacherUnavailableViolations = TimeSlots
+                .Where(ts =>
+                    ts.ClassSubject.Teacher.UnavailableDays.Contains(ts.Day) ||
+                    ts.ClassSubject.Teacher.UnavailableHours.Contains(ts.Hour))
+                .ToList();
+
+            foreach (var violation in teacherUnavailableViolations)
+            {
+                conflicts.Add($"Teacher {violation.ClassSubject.Teacher.Name} is unavailable at {violation.Day} Hour {violation.Hour}");
             }
 
             IsValid = conflicts.Count == 0;
