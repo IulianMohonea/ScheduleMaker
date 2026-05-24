@@ -32,6 +32,7 @@ ScheduleMaker/
     |   |   +-- Helpers/
     |   |       +-- ScheduleBlock.cs
     |   |       +-- ScheduleBlockFactory.cs
+    |   |       +-- ClassDailyLoadPlan.cs
     |   |       +-- SchedulePlacement.cs
     |   |       +-- SchedulePlacementContext.cs
     |   |       +-- ScheduleSearch.cs
@@ -76,6 +77,11 @@ EarlyFirstScheduleAlgorithm.Generate(...)
     |       9A + Mathematics + Teacher X = 4h/week
     |       becomes several ScheduleBlock items.
     |
+    +-- Build class daily load targets
+    |       Example:
+    |       31h/week becomes Monday 7h,
+    |       Tuesday-Friday 6h.
+    |
     +-- Search for valid placements
     |       Uses Monday-Friday, Hour 1..MaxHoursPerDay.
     |       Candidate slots are always tried earliest first.
@@ -83,6 +89,7 @@ EarlyFirstScheduleAlgorithm.Generate(...)
     +-- Place blocks into SchedulePlacementContext
     |       Tracks occupied classes, occupied teachers,
     |       subject hours per day, class hours per day,
+    |       daily load targets, compact class days,
     |       and total scheduled hours.
     |
     +-- Backtrack when blocked
@@ -99,6 +106,8 @@ The algorithm treats these as mandatory constraints:
 - A class cannot have two lessons in the same day/hour.
 - A teacher cannot teach two classes in the same day/hour.
 - Every `ClassSubject` must be scheduled for exactly `NumberOfHoursPerWeek`.
+- Each class must match its planned daily hour load.
+- Each class day must have no holes: if a class has 6 hours that day, they must be Hours 1-6.
 - A subject cannot exceed `Subject.MaxHoursPerDay` for the same class.
 - A class cannot exceed `Class.MaxHoursPerDay`.
 - Teacher unavailable days and unavailable hours are respected.
@@ -120,6 +129,38 @@ Friday Hour N
 ```
 
 For each scheduling block, valid placements are tried in this order. This means the algorithm naturally fills earlier hours before later ones, while still respecting teacher and class conflicts.
+
+### Daily Load Priority
+
+Each class receives a planned number of hours for each school day. The weekly total is divided as evenly as possible across Monday-Friday, and any remainder is assigned to earlier days.
+
+Examples:
+
+```text
+30 hours/week -> Monday 6, Tuesday 6, Wednesday 6, Thursday 6, Friday 6
+31 hours/week -> Monday 7, Tuesday 6, Wednesday 6, Thursday 6, Friday 6
+33 hours/week -> Monday 7, Tuesday 7, Wednesday 7, Thursday 6, Friday 6
+```
+
+This keeps Friday at a normal load instead of allowing the schedule to overfill earlier days and leave Friday too short.
+
+### No Class Holes
+
+Class schedules are compact from the first hour of the day. If a class has lessons on a day, they must start at Hour 1 and continue without empty periods until that day's planned load is complete.
+
+Valid:
+
+```text
+Hour 1, Hour 2, Hour 3, Hour 4, Hour 5, Hour 6
+```
+
+Invalid:
+
+```text
+Hour 1, Hour 2, Hour 4, Hour 5, Hour 6
+```
+
+The placement context enforces this while generating, and final validation checks it again.
 
 ### Search Strategy
 
@@ -152,6 +193,8 @@ if the rest fails:
 - teacher overlaps,
 - class overlaps,
 - missing or extra weekly hours,
+- class daily load targets,
+- class schedule holes,
 - subject daily limits,
 - class daily limits,
 - teacher unavailable slots.

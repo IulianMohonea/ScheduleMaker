@@ -4,6 +4,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 {
     internal class SchedulePlacementContext
     {
+        private readonly ClassDailyLoadPlan _dailyLoadPlan;
         private readonly HashSet<string> _occupiedClasses = new HashSet<string>();
         private readonly HashSet<string> _occupiedTeachers = new HashSet<string>();
         private readonly Dictionary<string, int> _classHoursPerDay = new Dictionary<string, int>();
@@ -12,7 +13,28 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private readonly List<TimeSlot> _timeSlots = new List<TimeSlot>();
         private int _timeSlotIdCounter = 1;
 
+        public SchedulePlacementContext(ClassDailyLoadPlan dailyLoadPlan)
+        {
+            _dailyLoadPlan = dailyLoadPlan;
+        }
+
         public IReadOnlyList<TimeSlot> TimeSlots => _timeSlots;
+
+        public (DayOfWeek Day, int Hour)? GetNextClassCell(int classId)
+        {
+            foreach (var day in ClassDailyLoadPlan.SchoolDays)
+            {
+                int scheduledHours = GetClassHoursForDay(classId, day);
+                int targetHours = _dailyLoadPlan.GetTargetHours(classId, day);
+
+                if (scheduledHours < targetHours)
+                {
+                    return (day, scheduledHours + 1);
+                }
+            }
+
+            return null;
+        }
 
         public int GetScheduledHours(int classSubjectId)
         {
@@ -33,7 +55,13 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 return false;
             }
 
-            if (GetClassHoursForDay(classSubject.ClassId, placement.Day) + placement.Block.Length > classSubject.Class.MaxHoursPerDay)
+            int plannedClassHours = _dailyLoadPlan.GetTargetHours(classSubject.ClassId, placement.Day);
+            if (GetClassHoursForDay(classSubject.ClassId, placement.Day) + placement.Block.Length > plannedClassHours)
+            {
+                return false;
+            }
+
+            if (!KeepsClassDayCompact(classSubject.ClassId, placement.Day, placement.StartHour))
             {
                 return false;
             }
@@ -117,6 +145,12 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private int GetClassHoursForDay(int classId, DayOfWeek day)
         {
             return _classHoursPerDay.TryGetValue(BuildDayKey(classId, day), out int hours) ? hours : 0;
+        }
+
+        private bool KeepsClassDayCompact(int classId, DayOfWeek day, int startHour)
+        {
+            int existingHours = GetClassHoursForDay(classId, day);
+            return startHour == existingHours + 1;
         }
 
         private int GetSubjectHoursForDay(int classSubjectId, DayOfWeek day)

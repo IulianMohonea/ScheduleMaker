@@ -1,3 +1,5 @@
+using ProiectOrarV2.Algorithm.Models;
+
 namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 {
     internal class ScheduleSearch
@@ -16,7 +18,92 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         public bool TryPlaceAllBlocks(List<ScheduleBlock> blocks, SchedulePlacementContext context)
         {
             _failureReasons.Clear();
-            return TryPlaceRemainingBlocks(blocks, context);
+            return TryPlaceClassesInOrder(blocks, context);
+        }
+
+        private bool TryPlaceClassesInOrder(List<ScheduleBlock> blocks, SchedulePlacementContext context)
+        {
+            var classGroups = blocks
+                .GroupBy(block => block.ClassId)
+                .OrderByDescending(group => group.Sum(block => block.Length))
+                .ThenBy(group => group.First().Class.Name)
+                .ToList();
+
+            foreach (var classGroup in classGroups)
+            {
+                if (!TryPlaceClassBlocks(classGroup.ToList(), context))
+                {
+                    AddFailureReason(classGroup.First());
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private bool TryPlaceClassBlocks(List<ScheduleBlock> classBlocks, SchedulePlacementContext context)
+        {
+            var remainingHoursByClassSubject = classBlocks
+                .GroupBy(block => block.ClassSubject.Id)
+                .ToDictionary(
+                    group => group.Key,
+                    group => new ClassSubjectState(
+                        group.First().ClassSubject,
+                        group.Sum(block => block.Length)));
+
+            return TryPlaceNextClassCell(classBlocks.First().Class, remainingHoursByClassSubject, context);
+        }
+
+        private bool TryPlaceNextClassCell(
+            Class classEntity,
+            Dictionary<int, ClassSubjectState> remainingHoursByClassSubject,
+            SchedulePlacementContext context)
+        {
+            var nextCell = context.GetNextClassCell(classEntity.Id);
+            if (nextCell == null)
+            {
+                return remainingHoursByClassSubject.Values.All(state => state.RemainingHours == 0);
+            }
+
+            foreach (var state in GetCandidateSubjects(remainingHoursByClassSubject.Values))
+            {
+                int blockLength = GetBlockLength(state);
+                var block = new ScheduleBlock(state.ClassSubject, blockLength, state.RemainingHours);
+                var placement = new SchedulePlacement(block, nextCell.Value.Day, nextCell.Value.Hour);
+
+                if (!context.CanPlace(placement))
+                {
+                    continue;
+                }
+
+                var addedSlots = context.Place(placement, _classroomResolver(block));
+                state.RemainingHours -= blockLength;
+
+                if (TryPlaceNextClassCell(classEntity, remainingHoursByClassSubject, context))
+                {
+                    return true;
+                }
+
+                state.RemainingHours += blockLength;
+                context.Undo(placement, addedSlots);
+            }
+
+            return false;
+        }
+
+        private IEnumerable<ClassSubjectState> GetCandidateSubjects(IEnumerable<ClassSubjectState> states)
+        {
+            return states
+                .Where(state => state.RemainingHours > 0)
+                .OrderByDescending(state => state.ClassSubject.Subject.MinConsecutiveHours)
+                .ThenByDescending(state => state.RemainingHours)
+                .ThenBy(state => state.ClassSubject.SubjectId);
+        }
+
+        private int GetBlockLength(ClassSubjectState state)
+        {
+            int minimumLength = Math.Max(1, state.ClassSubject.Subject.MinConsecutiveHours);
+            return state.RemainingHours >= minimumLength ? minimumLength : state.RemainingHours;
         }
 
         private bool TryPlaceRemainingBlocks(List<ScheduleBlock> remainingBlocks, SchedulePlacementContext context)
@@ -92,6 +179,18 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             {
                 _failureReasons.Add(reason);
             }
+        }
+
+        private class ClassSubjectState
+        {
+            public ClassSubjectState(ClassSubject classSubject, int remainingHours)
+            {
+                ClassSubject = classSubject;
+                RemainingHours = remainingHours;
+            }
+
+            public ClassSubject ClassSubject { get; }
+            public int RemainingHours { get; set; }
         }
     }
 }

@@ -20,12 +20,18 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
 
             ResetScheduledHours(selectedClassSubjects);
 
+            var dailyLoadPlan = BuildDailyLoadPlan(selectedClasses, selectedClassSubjects);
             var blocks = BuildScheduleBlocks(selectedClassSubjects);
-            var context = CreatePlacementContext();
+            var context = CreatePlacementContext(dailyLoadPlan);
             var search = CreateSearch();
             bool isComplete = PlaceBlocks(search, blocks, context);
 
-            return BuildSchedule(context, selectedClassSubjects, search.FailureReasons, isComplete);
+            return BuildSchedule(context, selectedClassSubjects, dailyLoadPlan, search.FailureReasons, isComplete);
+        }
+
+        private ClassDailyLoadPlan BuildDailyLoadPlan(List<Class> classes, List<ClassSubject> classSubjects)
+        {
+            return new ClassDailyLoadPlan(classes, classSubjects);
         }
 
         private List<ScheduleBlock> BuildScheduleBlocks(List<ClassSubject> classSubjects)
@@ -33,9 +39,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
             return _blockFactory.BuildBlocks(classSubjects);
         }
 
-        private SchedulePlacementContext CreatePlacementContext()
+        private SchedulePlacementContext CreatePlacementContext(ClassDailyLoadPlan dailyLoadPlan)
         {
-            return new SchedulePlacementContext();
+            return new SchedulePlacementContext(dailyLoadPlan);
         }
 
         private ScheduleSearch CreateSearch()
@@ -51,6 +57,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
         private Schedule BuildSchedule(
             SchedulePlacementContext context,
             List<ClassSubject> classSubjects,
+            ClassDailyLoadPlan dailyLoadPlan,
             IReadOnlyList<string> searchFailures,
             bool isComplete)
         {
@@ -65,6 +72,8 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
             };
 
             var conflicts = schedule.GetConflicts(classSubjects);
+            conflicts.AddRange(schedule.GetDailyLoadConflicts(dailyLoadPlan));
+            conflicts.AddRange(schedule.GetClassScheduleHoleConflicts());
             conflicts.AddRange(searchFailures);
 
             schedule.IsValid = isComplete && conflicts.Count == 0;

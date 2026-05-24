@@ -1,3 +1,5 @@
+using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
+
 namespace ProiectOrarV2.Algorithm.Models
 {
     /// <summary>
@@ -107,6 +109,70 @@ namespace ProiectOrarV2.Algorithm.Models
 
             IsValid = conflicts.Count == 0;
             return conflicts;
+        }
+
+        internal List<string> GetDailyLoadConflicts(ClassDailyLoadPlan dailyLoadPlan)
+        {
+            var conflicts = new List<string>();
+            var classes = RequiredClassSubjects
+                .Select(classSubject => classSubject.Class)
+                .DistinctBy(classEntity => classEntity.Id)
+                .OrderBy(classEntity => classEntity.Name)
+                .ToList();
+
+            foreach (var classEntity in classes)
+            {
+                foreach (var day in GetSchoolDays())
+                {
+                    int scheduledHours = TimeSlots.Count(timeSlot => timeSlot.ClassId == classEntity.Id && timeSlot.Day == day);
+                    int targetHours = dailyLoadPlan.GetTargetHours(classEntity.Id, day);
+
+                    if (scheduledHours != targetHours)
+                    {
+                        conflicts.Add($"Class {classEntity.Name} has {scheduledHours} hours on {day} but should have {targetHours}");
+                    }
+                }
+            }
+
+            return conflicts;
+        }
+
+        internal List<string> GetClassScheduleHoleConflicts()
+        {
+            var conflicts = new List<string>();
+            var classDays = TimeSlots
+                .GroupBy(timeSlot => new { timeSlot.ClassId, timeSlot.Class.Name, timeSlot.Day })
+                .OrderBy(group => group.Key.Name)
+                .ThenBy(group => group.Key.Day);
+
+            foreach (var classDay in classDays)
+            {
+                var scheduledHours = classDay
+                    .Select(timeSlot => timeSlot.Hour)
+                    .OrderBy(hour => hour)
+                    .ToList();
+
+                for (int index = 0; index < scheduledHours.Count; index++)
+                {
+                    int expectedHour = index + 1;
+                    if (scheduledHours[index] != expectedHour)
+                    {
+                        conflicts.Add($"Class {classDay.Key.Name} has a hole on {classDay.Key.Day}: expected Hour {expectedHour} before Hour {scheduledHours[index]}");
+                        break;
+                    }
+                }
+            }
+
+            return conflicts;
+        }
+
+        private static IEnumerable<DayOfWeek> GetSchoolDays()
+        {
+            yield return DayOfWeek.Monday;
+            yield return DayOfWeek.Tuesday;
+            yield return DayOfWeek.Wednesday;
+            yield return DayOfWeek.Thursday;
+            yield return DayOfWeek.Friday;
         }
     }
 }
