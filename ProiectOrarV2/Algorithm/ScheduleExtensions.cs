@@ -14,7 +14,7 @@ namespace ProiectOrarV2.Algorithm
         /// <param name="classes">List of classes in the schedule</param>
         /// <param name="filePath">Optional file path</param>
         /// <returns>Path to the created Excel file</returns>
-        public static string ExportToExcel(this Schedule schedule, List<Class> classes, string filePath = null)
+        public static string ExportToExcel(this Schedule schedule, List<Class> classes, string? filePath = null)
         {
             var exporter = new ScheduleExporter();
             return exporter.ExportToExcel(schedule, classes, filePath);
@@ -26,7 +26,7 @@ namespace ProiectOrarV2.Algorithm
         /// <param name="schedule">The schedule to export</param>
         /// <param name="classes">List of classes in the schedule</param>
         /// <param name="filePath">Optional file path</param>
-        public static void ExportAndOpen(this Schedule schedule, List<Class> classes, string filePath = null)
+        public static void ExportAndOpen(this Schedule schedule, List<Class> classes, string? filePath = null)
         {
             var path = schedule.ExportToExcel(classes, filePath);
             

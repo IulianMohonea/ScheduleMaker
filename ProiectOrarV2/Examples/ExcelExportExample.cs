@@ -25,7 +25,7 @@ namespace ProiectOrarV2.Examples
             // 3. Export to Excel
             var exporter = new ScheduleExporter();
             
-            // Option A: Let the exporter generate a filename (saves to C:\Me\ExampleofSchedules)
+            // Option A: Let the exporter generate a filename (saves to C:\Users\alexa\Desktop\ExampleofSchedules)
             string autoFilePath = exporter.ExportToExcel(schedule, data.Classes);
             Console.WriteLine($"Schedule exported to: {autoFilePath}\n");
 
