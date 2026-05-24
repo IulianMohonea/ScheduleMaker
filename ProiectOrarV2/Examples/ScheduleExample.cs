@@ -35,6 +35,7 @@ namespace ProiectOrarV2.Examples
             foreach (var classEntity in data.Classes)
             {
                 Console.WriteLine($"  {classEntity.Name} (ID: {classEntity.Id})");
+                Console.WriteLine($"    Profile: {classEntity.Profile}");
                 Console.WriteLine($"    Shift: {(classEntity.IsMorningShift ? "Morning" : "Afternoon")}");
                 Console.WriteLine($"    Max hours/day: {classEntity.MaxHoursPerDay}");
                 Console.WriteLine($"    Subjects:");

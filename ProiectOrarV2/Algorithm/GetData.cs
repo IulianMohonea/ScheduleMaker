@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using ProiectOrarV2.Algorithm.Models;
@@ -12,7 +12,9 @@ namespace ProiectOrarV2.Algorithm
         public List<Subject> Subjects { get; private set; } = new List<Subject>();
         public List<ClassSubject> ClassSubjects { get; private set; } = new List<ClassSubject>();
 
-        public GetData(string GivenData = null)
+        private readonly Dictionary<int, int[]> _teacherPoolsBySubject = new Dictionary<int, int[]>();
+
+        public GetData(string? GivenData = null)
         {
             if (!string.IsNullOrEmpty(GivenData))
             {
@@ -21,7 +23,7 @@ namespace ProiectOrarV2.Algorithm
             }
             else
             {
-                // Otherwise load hardcoded sample data
+                // Otherwise load realistic Romanian high-school sample data
                 LoadHardcodedData();
             }
         }
@@ -32,197 +34,335 @@ namespace ProiectOrarV2.Algorithm
             // Intentionally left empty per requirements
         }
 
-        // Populate the models with hardcoded sample data
+        // Populate the models with realistic sample data for grades 9-12, classes A-F.
         private void LoadHardcodedData()
         {
-            // 20 Subjects
+            LoadSubjects();
+            LoadTeachers();
+            LoadTeacherPools();
+            LoadClasses();
+            LoadClassSubjects();
+        }
+
+        private void LoadSubjects()
+        {
             Subjects = new List<Subject>
             {
-                new Subject { Id = 1, Name = "Mathematics", MaxHoursPerDay = 2, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 2, Name = "Romanian", MaxHoursPerDay = 2, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 3, Name = "English", MaxHoursPerDay = 2, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 4, Name = "Physics", MaxHoursPerDay = 2, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 5, Name = "Chemistry", MaxHoursPerDay = 2, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 6, Name = "Biology", MaxHoursPerDay = 2, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 7, Name = "History", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 8, Name = "Geography", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 9, Name = "Informatics", MaxHoursPerDay = 2, MinConsecutiveHours = 2, PreferDistributedSchedule = false },
-                new Subject { Id = 10, Name = "French", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 11, Name = "Physical Education", MaxHoursPerDay = 2, MinConsecutiveHours = 2, PreferDistributedSchedule = false },
-                new Subject { Id = 12, Name = "Music", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 13, Name = "Art", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 14, Name = "Religion", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 15, Name = "Civic Education", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 16, Name = "Logic", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 17, Name = "Economics", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 18, Name = "Psychology", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 19, Name = "Philosophy", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true },
-                new Subject { Id = 20, Name = "Latin", MaxHoursPerDay = 1, MinConsecutiveHours = 1, PreferDistributedSchedule = true }
+                new Subject { Id = 1, Name = "Limba si literatura romana", MaxHoursPerDay = 2 },
+                new Subject { Id = 2, Name = "Matematica", MaxHoursPerDay = 2 },
+                new Subject { Id = 3, Name = "Informatica", MaxHoursPerDay = 2, MinConsecutiveHours = 2, PreferDistributedSchedule = false },
+                new Subject { Id = 4, Name = "TIC", MaxHoursPerDay = 1 },
+                new Subject { Id = 5, Name = "Fizica", MaxHoursPerDay = 2 },
+                new Subject { Id = 6, Name = "Chimie", MaxHoursPerDay = 2 },
+                new Subject { Id = 7, Name = "Biologie", MaxHoursPerDay = 2 },
+                new Subject { Id = 8, Name = "Istorie", MaxHoursPerDay = 1 },
+                new Subject { Id = 9, Name = "Geografie", MaxHoursPerDay = 1 },
+                new Subject { Id = 10, Name = "Limba engleza", MaxHoursPerDay = 1 },
+                new Subject { Id = 11, Name = "Limba franceza", MaxHoursPerDay = 1 },
+                new Subject { Id = 12, Name = "Limba germana", MaxHoursPerDay = 1 },
+                new Subject { Id = 13, Name = "Limba latina", MaxHoursPerDay = 1 },
+                new Subject { Id = 14, Name = "Logica", MaxHoursPerDay = 1 },
+                new Subject { Id = 15, Name = "Psihologie", MaxHoursPerDay = 1 },
+                new Subject { Id = 16, Name = "Economie", MaxHoursPerDay = 1 },
+                new Subject { Id = 17, Name = "Filosofie", MaxHoursPerDay = 1 },
+                new Subject { Id = 18, Name = "Sociologie", MaxHoursPerDay = 1 },
+                new Subject { Id = 19, Name = "Educatie antreprenoriala", MaxHoursPerDay = 1 },
+                new Subject { Id = 20, Name = "Educatie fizica", MaxHoursPerDay = 2, MinConsecutiveHours = 2, PreferDistributedSchedule = false },
+                new Subject { Id = 21, Name = "Religie", MaxHoursPerDay = 1 },
+                new Subject { Id = 22, Name = "Educatie muzicala", MaxHoursPerDay = 1 },
+                new Subject { Id = 23, Name = "Educatie plastica", MaxHoursPerDay = 1 },
+                new Subject { Id = 24, Name = "Consiliere si orientare", MaxHoursPerDay = 1 }
             };
+        }
 
-            // 20 Teachers
+        private void LoadTeachers()
+        {
             Teachers = new List<Teacher>
             {
-                new Teacher { Id = 1, Name = "Ion Popescu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 2, Name = "Maria Ionescu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 3, Name = "Elena Dumitrescu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 4, Name = "Andrei Georgescu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 5, Name = "Ana Popa", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 6, Name = "Cristian Radu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 7, Name = "Mihai Stanescu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 8, Name = "Laura Marin", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 9, Name = "Alexandru Florea", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 10, Name = "Sophie Martin", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 11, Name = "Dan Voicu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 12, Name = "Ioana Moldovan", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 13, Name = "Victor Barbu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 14, Name = "Nicolae Dinu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 15, Name = "Carmen Nistor", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 16, Name = "Adrian Lungu", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 17, Name = "Daniela Cojocaru", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 18, Name = "George Matei", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 19, Name = "Raluca Enache", IsLocked = false, UnavailableDays = new List<DayOfWeek>() },
-                new Teacher { Id = 20, Name = "John Williams", IsLocked = false, UnavailableDays = new List<DayOfWeek>() }
+                new Teacher { Id = 1, Name = "Ana Popescu" },
+                new Teacher { Id = 2, Name = "Mihai Ionescu" },
+                new Teacher { Id = 3, Name = "Elena Dumitrescu" },
+                new Teacher { Id = 4, Name = "Radu Georgescu" },
+                new Teacher { Id = 5, Name = "Ioana Stan" },
+                new Teacher { Id = 6, Name = "Cristina Marinescu" },
+                new Teacher { Id = 7, Name = "Andrei Radu" },
+                new Teacher { Id = 8, Name = "Diana Ilie" },
+                new Teacher { Id = 9, Name = "Vlad Enache" },
+                new Teacher { Id = 10, Name = "Raluca Matei" },
+                new Teacher { Id = 11, Name = "Sorin Pavel" },
+                new Teacher { Id = 12, Name = "Laura Dobre" },
+                new Teacher { Id = 13, Name = "Gabriel Neagu" },
+                new Teacher { Id = 14, Name = "Monica Serban" },
+                new Teacher { Id = 15, Name = "Alexandru Florea" },
+                new Teacher { Id = 16, Name = "Irina Toma" },
+                new Teacher { Id = 17, Name = "Carmen Nistor" },
+                new Teacher { Id = 18, Name = "Bogdan Voicu" },
+                new Teacher { Id = 19, Name = "Adina Barbu" },
+                new Teacher { Id = 20, Name = "Florin Preda" },
+                new Teacher { Id = 21, Name = "Simona Dragomir" },
+                new Teacher { Id = 22, Name = "Daniela Cojocaru" },
+                new Teacher { Id = 23, Name = "Catalin Munteanu" },
+                new Teacher { Id = 24, Name = "Oana Petrescu" },
+                new Teacher { Id = 25, Name = "Adrian Lungu" },
+                new Teacher { Id = 26, Name = "Madalina Tudor" },
+                new Teacher { Id = 27, Name = "George Matei" },
+                new Teacher { Id = 28, Name = "Camelia Dinu" },
+                new Teacher { Id = 29, Name = "Victor Barbu" },
+                new Teacher { Id = 30, Name = "Nicoleta Sandu" },
+                new Teacher { Id = 31, Name = "Dan Voinea" },
+                new Teacher { Id = 32, Name = "Alina Oprea" },
+                new Teacher { Id = 33, Name = "Lucian Marin" },
+                new Teacher { Id = 34, Name = "Roxana Grigore" },
+                new Teacher { Id = 35, Name = "Teodor Anghel" },
+                new Teacher { Id = 36, Name = "Mihaela Popa" },
+                new Teacher { Id = 37, Name = "Stefan Vasile" },
+                new Teacher { Id = 38, Name = "Anca Moraru" },
+                new Teacher { Id = 39, Name = "Paul Sima" },
+                new Teacher { Id = 40, Name = "Lavinia Tudorache" },
+                new Teacher { Id = 41, Name = "Iulia Lazar" },
+                new Teacher { Id = 42, Name = "Octavian Dima" },
+                new Teacher { Id = 43, Name = "Mirela Zaharia" },
+                new Teacher { Id = 44, Name = "Claudiu Iordache" },
+                new Teacher { Id = 45, Name = "Nadia Florescu" },
+                new Teacher { Id = 46, Name = "Tiberiu Badea" },
+                new Teacher { Id = 47, Name = "Loredana Manea" },
+                new Teacher { Id = 48, Name = "Robert Petcu" },
+                new Teacher { Id = 49, Name = "Sorina Avram" },
+                new Teacher { Id = 50, Name = "Marius Diaconu" },
+                new Teacher { Id = 51, Name = "Bianca Stancu" },
+                new Teacher { Id = 52, Name = "Eugen Olaru" },
+                new Teacher { Id = 53, Name = "Paula Neacsu" },
+                new Teacher { Id = 54, Name = "Cristian Balan" },
+                new Teacher { Id = 55, Name = "Andreea Mocanu" },
+                new Teacher { Id = 56, Name = "Marian Dumbrava" },
+                new Teacher { Id = 57, Name = "Ruxandra Pavel" },
+                new Teacher { Id = 58, Name = "Silviu Ene" },
+                new Teacher { Id = 59, Name = "Eliza Bucur" },
+                new Teacher { Id = 60, Name = "Horia Constantinescu" }
             };
+        }
 
-            // 8 Classes (grades 9-12, A and B sections)
-            Classes = new List<Class>
+        private void LoadTeacherPools()
+        {
+            _teacherPoolsBySubject.Clear();
+
+            _teacherPoolsBySubject[1] = new[] { 1, 2, 3, 4, 5, 6 };
+            _teacherPoolsBySubject[2] = new[] { 7, 8, 9, 10, 11, 12 };
+            _teacherPoolsBySubject[3] = new[] { 13, 14, 15, 16, 17, 18 };
+            _teacherPoolsBySubject[4] = new[] { 13, 14, 15, 16, 17, 18 };
+            _teacherPoolsBySubject[5] = new[] { 19, 20, 21, 22 };
+            _teacherPoolsBySubject[6] = new[] { 23, 24, 25, 26 };
+            _teacherPoolsBySubject[7] = new[] { 27, 28, 29, 30 };
+            _teacherPoolsBySubject[8] = new[] { 31, 32, 33, 34 };
+            _teacherPoolsBySubject[9] = new[] { 35, 36, 37, 38 };
+            _teacherPoolsBySubject[10] = new[] { 39, 40, 41, 42 };
+            _teacherPoolsBySubject[11] = new[] { 43, 44, 45 };
+            _teacherPoolsBySubject[12] = new[] { 46, 47 };
+            _teacherPoolsBySubject[13] = new[] { 48, 49 };
+            _teacherPoolsBySubject[14] = new[] { 50, 51 };
+            _teacherPoolsBySubject[15] = new[] { 50, 51 };
+            _teacherPoolsBySubject[16] = new[] { 52, 53 };
+            _teacherPoolsBySubject[17] = new[] { 50, 51 };
+            _teacherPoolsBySubject[18] = new[] { 52, 53 };
+            _teacherPoolsBySubject[19] = new[] { 52, 53 };
+            _teacherPoolsBySubject[20] = new[] { 54, 55, 56, 57 };
+            _teacherPoolsBySubject[21] = new[] { 58, 59 };
+            _teacherPoolsBySubject[22] = new[] { 60 };
+            _teacherPoolsBySubject[23] = new[] { 60 };
+            _teacherPoolsBySubject[24] = new[] { 1, 7, 13, 19, 23, 27, 31, 35, 39, 43 };
+        }
+
+        private void LoadClasses()
+        {
+            Classes = new List<Class>();
+            int classId = 1;
+
+            for (int grade = 9; grade <= 12; grade++)
             {
-                new Class { Id = 1, Name = "9A", IsMorningShift = true, MaxHoursPerDay = 7 },
-                new Class { Id = 2, Name = "9B", IsMorningShift = true, MaxHoursPerDay = 7 },
-                new Class { Id = 3, Name = "10A", IsMorningShift = true, MaxHoursPerDay = 7 },
-                new Class { Id = 4, Name = "10B", IsMorningShift = false, MaxHoursPerDay = 7 },
-                new Class { Id = 5, Name = "11A", IsMorningShift = false, MaxHoursPerDay = 7 },
-                new Class { Id = 6, Name = "11B", IsMorningShift = false, MaxHoursPerDay = 7 },
-                new Class { Id = 7, Name = "12A", IsMorningShift = true, MaxHoursPerDay = 6 },
-                new Class { Id = 8, Name = "12B", IsMorningShift = true, MaxHoursPerDay = 6 }
-            };
-
-            // Create ClassSubjects with full curriculum
-            int csId = 1;
-            ClassSubjects = new List<ClassSubject>();
-
-            foreach (var cls in Classes)
-            {
-                var curriculum = GetCurriculumForClass(cls.Name);
-                foreach (var (subjectId, teacherId, hours) in curriculum)
+                foreach (char section in new[] { 'A', 'B', 'C', 'D', 'E', 'F' })
                 {
-                    ClassSubjects.Add(new ClassSubject
+                    Classes.Add(new Class
                     {
-                        Id = csId++,
-                        ClassId = cls.Id,
-                        SubjectId = subjectId,
-                        TeacherId = teacherId,
-                        NumberOfHoursPerWeek = hours,
-                        Class = cls,
-                        Subject = Subjects.First(s => s.Id == subjectId),
-                        Teacher = Teachers.First(t => t.Id == teacherId)
+                        Id = classId++,
+                        Name = $"{grade}{section}",
+                        Profile = GetProfileForSection(section),
+                        IsMorningShift = grade == 9 || grade == 12 || section <= 'C',
+                        MaxHoursPerDay = 7
                     });
                 }
             }
+        }
 
-            // Link ClassSubjects to Classes and Teachers
-            foreach (var cs in ClassSubjects)
+        private void LoadClassSubjects()
+        {
+            int classSubjectId = 1;
+            ClassSubjects = new List<ClassSubject>();
+
+            foreach (var classEntity in Classes)
             {
-                Classes.First(c => c.Id == cs.ClassId).ClassSubjects.Add(cs);
-                Teachers.First(t => t.Id == cs.TeacherId).ClassSubjects.Add(cs);
+                var curriculum = GetCurriculumForClass(classEntity);
+
+                foreach (var (subjectId, hours) in curriculum)
+                {
+                    var classSubject = new ClassSubject
+                    {
+                        Id = classSubjectId++,
+                        ClassId = classEntity.Id,
+                        SubjectId = subjectId,
+                        TeacherId = GetTeacherForSubject(subjectId, classEntity.Id),
+                        NumberOfHoursPerWeek = hours,
+                        Class = classEntity,
+                        Subject = Subjects.First(subject => subject.Id == subjectId)
+                    };
+
+                    classSubject.Teacher = Teachers.First(teacher => teacher.Id == classSubject.TeacherId);
+                    ClassSubjects.Add(classSubject);
+                }
+            }
+
+            foreach (var classSubject in ClassSubjects)
+            {
+                Classes.First(classEntity => classEntity.Id == classSubject.ClassId).ClassSubjects.Add(classSubject);
+                Teachers.First(teacher => teacher.Id == classSubject.TeacherId).ClassSubjects.Add(classSubject);
             }
         }
 
-        private List<(int subjectId, int teacherId, int hours)> GetCurriculumForClass(string className)
+        private string GetProfileForSection(char section)
         {
-            bool isA = className.EndsWith("A");
-            
-            // Teachers: 1=Math, 2=Romanian, 3=English, 4=Physics, 5=Chemistry, 6=Biology
-            // 7=History, 8=Geography, 9=Informatics, 10=French, 11=PE, 12=Music
-            // 13=Art, 14=Religion, 15=Civic/Logic/Econ, 16=Psych/Phil, 17=Latin
-            // 18=Math2, 19=Romanian2, 20=English2
+            return section switch
+            {
+                'A' => "Matematica-Informatica intensiv informatica",
+                'B' => "Matematica-Informatica",
+                'C' => "Stiintele Naturii",
+                'D' => "Stiintele Naturii",
+                'E' => "Filologie",
+                'F' => "Stiinte Sociale",
+                _ => "Teoretic"
+            };
+        }
 
-            if (className.StartsWith("9"))
+        private int GetTeacherForSubject(int subjectId, int classId)
+        {
+            var teachers = _teacherPoolsBySubject[subjectId];
+            return teachers[(classId - 1) % teachers.Length];
+        }
+
+        private List<(int subjectId, int hours)> GetCurriculumForClass(Class classEntity)
+        {
+            int grade = int.Parse(classEntity.Name.Substring(0, classEntity.Name.Length - 1));
+            char section = classEntity.Name.Last();
+
+            var curriculum = GetCommonCurriculum(grade, section);
+
+            switch (section)
             {
-                // 9th grade: 35 hours/week (7 hours × 5 days)
-                return new List<(int, int, int)>
-                {
-                    (1, isA ? 1 : 18, 4),   // Math - 4h
-                    (2, isA ? 2 : 19, 4),   // Romanian - 4h
-                    (3, isA ? 3 : 20, 3),   // English - 3h
-                    (4, 4, 3),               // Physics - 3h
-                    (5, 5, 2),               // Chemistry - 2h
-                    (6, 6, 2),               // Biology - 2h
-                    (7, 7, 2),               // History - 2h
-                    (8, 8, 2),               // Geography - 2h
-                    (9, 9, 2),               // Informatics - 2h
-                    (10, 10, 2),             // French - 2h
-                    (11, 11, 2),             // PE - 2h
-                    (12, 12, 1),             // Music - 1h
-                    (13, 13, 1),             // Art - 1h
-                    (14, 14, 1),             // Religion - 1h
-                    (15, 15, 2),             // Civic - 2h
-                    (20, 17, 2)              // Latin - 2h
-                }; // Total = 35h
+                case 'A':
+                    AddProfileSubjects(curriculum, math: grade >= 11 ? 5 : 4, informatics: grade >= 11 ? 4 : 3, physics: 3, chemistry: 2, biology: 2);
+                    break;
+                case 'B':
+                    AddProfileSubjects(curriculum, math: grade >= 11 ? 5 : 4, informatics: grade >= 11 ? 3 : 2, physics: 3, chemistry: 2, biology: 2);
+                    break;
+                case 'C':
+                case 'D':
+                    AddProfileSubjects(curriculum, math: 4, informatics: 1, physics: 3, chemistry: grade >= 11 ? 3 : 2, biology: grade >= 11 ? 3 : 2);
+                    break;
+                case 'E':
+                    AddProfileSubjects(curriculum, math: 2, informatics: 1, physics: 1, chemistry: 1, biology: 1);
+                    AddOrIncrease(curriculum, 1, 1); // Romanian
+                    AddOrIncrease(curriculum, 10, 1); // English
+                    AddOrIncrease(curriculum, 11, 1); // French
+                    AddOrIncrease(curriculum, 8, 1); // History
+                    AddOrIncrease(curriculum, 9, 1); // Geography
+                    AddOrIncrease(curriculum, 13, grade <= 10 ? 1 : 0); // Latin in early high school
+                    AddOrIncrease(curriculum, grade >= 11 ? 17 : 14, 1); // Humanities focus
+                    break;
+                case 'F':
+                    AddProfileSubjects(curriculum, math: 3, informatics: 1, physics: 1, chemistry: 1, biology: 1);
+                    AddOrIncrease(curriculum, 8, 1); // History
+                    AddOrIncrease(curriculum, 9, 1); // Geography
+                    AddOrIncrease(curriculum, 16, grade >= 11 ? 1 : 0); // Economics
+                    AddOrIncrease(curriculum, 18, grade >= 11 ? 1 : 0); // Sociology
+                    AddOrIncrease(curriculum, 19, grade <= 10 ? 1 : 0); // Entrepreneurial education
+                    break;
             }
-            else if (className.StartsWith("10"))
+
+            return curriculum
+                .Where(item => item.Value > 0)
+                .Select(item => (item.Key, item.Value))
+                .ToList();
+        }
+
+        private Dictionary<int, int> GetCommonCurriculum(int grade, char section)
+        {
+            int secondLanguageId = section == 'D' || section == 'F' ? 12 : 11;
+
+            var curriculum = new Dictionary<int, int>
             {
-                // 10th grade: 35 hours/week
-                return new List<(int, int, int)>
-                {
-                    (1, isA ? 1 : 18, 4),   // Math - 4h
-                    (2, isA ? 2 : 19, 4),   // Romanian - 4h
-                    (3, isA ? 3 : 20, 3),   // English - 3h
-                    (4, 4, 3),               // Physics - 3h
-                    (5, 5, 3),               // Chemistry - 3h
-                    (6, 6, 2),               // Biology - 2h
-                    (7, 7, 2),               // History - 2h
-                    (8, 8, 2),               // Geography - 2h
-                    (9, 9, 2),               // Informatics - 2h
-                    (10, 10, 2),             // French - 2h
-                    (11, 11, 2),             // PE - 2h
-                    (12, 12, 1),             // Music - 1h
-                    (14, 14, 1),             // Religion - 1h
-                    (16, 15, 2),             // Logic - 2h
-                    (20, 17, 2)              // Latin - 2h
-                }; // Total = 35h
+                [1] = 4, // Romanian
+                [8] = 1, // History
+                [9] = 1, // Geography
+                [10] = 2, // English
+                [secondLanguageId] = 2,
+                [20] = 2, // PE
+                [21] = 1, // Religion
+                [24] = 1 // Counseling
+            };
+
+            if (grade == 9)
+            {
+                curriculum[22] = 1; // Music
+                curriculum[23] = 1; // Visual arts
+                curriculum[14] = 1; // Logic
             }
-            else if (className.StartsWith("11"))
+            else if (grade == 10)
             {
-                // 11th grade: 35 hours/week
-                return new List<(int, int, int)>
-                {
-                    (1, isA ? 1 : 18, 5),   // Math - 5h
-                    (2, isA ? 2 : 19, 4),   // Romanian - 4h
-                    (3, isA ? 3 : 20, 3),   // English - 3h
-                    (4, 4, 3),               // Physics - 3h
-                    (5, 5, 3),               // Chemistry - 3h
-                    (6, 6, 2),               // Biology - 2h
-                    (7, 7, 2),               // History - 2h
-                    (8, 8, 1),               // Geography - 1h
-                    (9, 9, 3),               // Informatics - 3h
-                    (10, 10, 2),             // French - 2h
-                    (11, 11, 2),             // PE - 2h
-                    (14, 14, 1),             // Religion - 1h
-                    (18, 16, 1),             // Psychology - 1h
-                    (17, 15, 2),             // Economics - 2h
-                    (20, 17, 1)              // Latin - 1h
-                }; // Total = 35h
+                curriculum[14] = 1; // Logic
+                curriculum[19] = 1; // Entrepreneurial education
             }
-            else // 12th grade
+            else if (grade == 11)
             {
-                // 12th grade: 30 hours/week (6 hours × 5 days)
-                return new List<(int, int, int)>
-                {
-                    (1, isA ? 1 : 18, 5),   // Math - 5h
-                    (2, isA ? 2 : 19, 4),   // Romanian - 4h
-                    (3, isA ? 3 : 20, 3),   // English - 3h
-                    (4, 4, 3),               // Physics - 3h
-                    (5, 5, 2),               // Chemistry - 2h
-                    (6, 6, 2),               // Biology - 2h
-                    (7, 7, 2),               // History - 2h
-                    (9, 9, 3),               // Informatics - 3h
-                    (10, 10, 1),             // French - 1h
-                    (11, 11, 2),             // PE - 2h
-                    (19, 16, 2),             // Philosophy - 2h
-                    (14, 14, 1)              // Religion - 1h
-                }; // Total = 30h
+                curriculum[15] = 1; // Psychology
+                curriculum[16] = 1; // Economics
+            }
+            else
+            {
+                curriculum[17] = 1; // Philosophy
+                curriculum[18] = section == 'F' ? 2 : 1; // Sociology
+            }
+
+            return curriculum;
+        }
+
+        private void AddProfileSubjects(
+            Dictionary<int, int> curriculum,
+            int math,
+            int informatics,
+            int physics,
+            int chemistry,
+            int biology)
+        {
+            AddOrIncrease(curriculum, 2, math);
+            AddOrIncrease(curriculum, 3, informatics);
+            AddOrIncrease(curriculum, 4, 1);
+            AddOrIncrease(curriculum, 5, physics);
+            AddOrIncrease(curriculum, 6, chemistry);
+            AddOrIncrease(curriculum, 7, biology);
+        }
+
+        private void AddOrIncrease(Dictionary<int, int> curriculum, int subjectId, int hours)
+        {
+            if (hours <= 0)
+            {
+                return;
+            }
+
+            if (curriculum.ContainsKey(subjectId))
+            {
+                curriculum[subjectId] += hours;
+            }
+            else
+            {
+                curriculum[subjectId] = hours;
             }
         }
     }

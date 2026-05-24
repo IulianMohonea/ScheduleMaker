@@ -8,6 +8,9 @@
         public int Id { get; set; }
         public string Name { get; set; }
 
+        // Romanian high-school profile, e.g. "Matematica-Informatica"
+        public string Profile { get; set; } = string.Empty;
+
         // Determines if class attends morning (8-14) or afternoon (14-20) shift
         public bool IsMorningShift { get; set; } = true;
 

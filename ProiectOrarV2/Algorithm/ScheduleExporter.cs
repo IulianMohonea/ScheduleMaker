@@ -15,32 +15,21 @@ namespace ProiectOrarV2.Algorithm
     {
         private const int DaysInWeek = 5; // Monday to Friday
         private const int StartHour = 8; // School starts at 8:00 AM
-        private const string DefaultOutputFolder = @"C:\Me\ExampleofSchedules";
+        private const string DefaultOutputFolder = @"C:\Users\alexa\Desktop\ExampleofSchedules";
         
         /// <summary>
         /// Exports the schedule to an Excel file
         /// </summary>
         /// <param name="schedule">The schedule to export</param>
         /// <param name="classes">List of all classes</param>
-        /// <param name="filePath">Output file path (if null, generates timestamp-based filename)</param>
+        /// <param name="filePath">Output file path or folder (if null, generates timestamp-based filename)</param>
         /// <returns>The full path of the created Excel file</returns>
-        public string ExportToExcel(Schedule schedule, List<Class> classes, string filePath = null)
+        public string ExportToExcel(Schedule schedule, List<Class> classes, string? filePath = null)
         {
             // Set EPPlus license context (required for EPPlus 5.0+)
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
             
-            // Generate filename if not provided
-            if (string.IsNullOrEmpty(filePath))
-            {
-                // Ensure the output folder exists
-                if (!Directory.Exists(DefaultOutputFolder))
-                {
-                    Directory.CreateDirectory(DefaultOutputFolder);
-                }
-                
-                string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                filePath = Path.Combine(DefaultOutputFolder, $"Schedule_{timestamp}.xlsx");
-            }
+            filePath = ResolveOutputFilePath(filePath);
 
             using (var package = new ExcelPackage())
             {
@@ -59,6 +48,31 @@ namespace ProiectOrarV2.Algorithm
                 // Save the package
                 FileInfo fileInfo = new FileInfo(filePath);
                 package.SaveAs(fileInfo);
+            }
+
+            return filePath;
+        }
+
+        private string ResolveOutputFilePath(string? filePath)
+        {
+            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                Directory.CreateDirectory(DefaultOutputFolder);
+                return Path.Combine(DefaultOutputFolder, $"Schedule_{timestamp}.xlsx");
+            }
+
+            if (Directory.Exists(filePath) || string.IsNullOrEmpty(Path.GetExtension(filePath)))
+            {
+                Directory.CreateDirectory(filePath);
+                return Path.Combine(filePath, $"Schedule_{timestamp}.xlsx");
+            }
+
+            string? directory = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                Directory.CreateDirectory(directory);
             }
 
             return filePath;
@@ -157,7 +171,7 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Shift info
-            worksheet.Cells["A2"].Value = $"Shift: {(classEntity.IsMorningShift ? "Morning" : "Afternoon")}";
+            worksheet.Cells["A2"].Value = $"Profile: {classEntity.Profile} | Shift: {(classEntity.IsMorningShift ? "Morning" : "Afternoon")}";
             worksheet.Cells["A2:F2"].Merge = true;
             worksheet.Cells["A2"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 

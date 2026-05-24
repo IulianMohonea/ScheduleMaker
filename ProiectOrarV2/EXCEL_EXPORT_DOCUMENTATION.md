@@ -41,9 +41,9 @@ string resultPath = exporter.ExportToExcel(schedule, data.Classes, customPath);
 ```
 
 ### Auto-Generated Filename
-If no file path is provided, the exporter automatically generates a timestamped filename and saves to the Desktop:
+If no file path is provided, the exporter automatically generates a timestamped filename:
 - Format: `Schedule_YYYYMMDD_HHMMSS.xlsx`
-- Location: Desktop
+- Location: `C:\Users\alexa\Desktop\ExampleofSchedules`
 
 ## Excel File Structure
 
