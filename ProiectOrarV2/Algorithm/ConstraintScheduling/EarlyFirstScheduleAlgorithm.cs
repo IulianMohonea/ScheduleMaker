@@ -83,6 +83,16 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
             return new SchedulePlacementContext(dailyLoadPlan, _teacherRestrictions);
         }
 
+        private SchedulePlacementContext CreatePlacementContext(
+            ClassDailyLoadPlan dailyLoadPlan,
+            ScheduleSearchRandomizer randomizer)
+        {
+            return new SchedulePlacementContext(
+                dailyLoadPlan,
+                _teacherRestrictions,
+                randomizer.ShuffleDays(ClassDailyLoadPlan.SchoolDays));
+        }
+
         private ScheduleSearch CreateSearch(bool useRandomization)
         {
             return new ScheduleSearch(GetClassroom, new ScheduleSearchRandomizer(useRandomization));
@@ -108,8 +118,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
 
             for (int attempt = 0; attempt < maximumAttempts && schedules.Count < maximumSchedules; attempt++)
             {
-                var context = CreatePlacementContext(dailyLoadPlan);
-                var search = CreateSearch(useRandomization: true);
+                var randomizer = new ScheduleSearchRandomizer();
+                var context = CreatePlacementContext(dailyLoadPlan, randomizer);
+                var search = new ScheduleSearch(GetClassroom, randomizer);
                 var attemptSchedules = CollectScheduledTimeSlots(search, blocks, context, 1);
 
                 foreach (var schedule in attemptSchedules)

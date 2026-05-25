@@ -7,6 +7,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
     {
         private readonly ClassDailyLoadPlan _dailyLoadPlan;
         private readonly TeacherRestrictionHelper _teacherRestrictions;
+        private readonly IReadOnlyList<DayOfWeek> _daySearchOrder;
         private readonly HashSet<string> _occupiedClasses = new HashSet<string>();
         private readonly HashSet<string> _occupiedTeachers = new HashSet<string>();
         private readonly Dictionary<string, int> _classHoursPerDay = new Dictionary<string, int>();
@@ -15,10 +16,14 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private readonly List<TimeSlot> _timeSlots = new List<TimeSlot>();
         private int _timeSlotIdCounter = 1;
 
-        public SchedulePlacementContext(ClassDailyLoadPlan dailyLoadPlan, TeacherRestrictionHelper teacherRestrictions)
+        public SchedulePlacementContext(
+            ClassDailyLoadPlan dailyLoadPlan,
+            TeacherRestrictionHelper teacherRestrictions,
+            IReadOnlyList<DayOfWeek>? daySearchOrder = null)
         {
             _dailyLoadPlan = dailyLoadPlan;
             _teacherRestrictions = teacherRestrictions;
+            _daySearchOrder = daySearchOrder ?? ClassDailyLoadPlan.SchoolDays;
         }
 
         public IReadOnlyList<TimeSlot> TimeSlots => _timeSlots;
@@ -65,7 +70,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
         public (DayOfWeek Day, int Hour)? GetNextClassCell(int classId)
         {
-            foreach (var day in ClassDailyLoadPlan.SchoolDays)
+            foreach (var day in _daySearchOrder)
             {
                 int scheduledHours = GetClassHoursForDay(classId, day);
                 int targetHours = _dailyLoadPlan.GetTargetHours(classId, day);

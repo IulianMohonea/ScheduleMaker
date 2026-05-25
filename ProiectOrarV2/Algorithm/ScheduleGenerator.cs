@@ -1,5 +1,6 @@
 using ProiectOrarV2.Algorithm.ConstraintScheduling;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.ScheduleSelection;
 
 namespace ProiectOrarV2.Algorithm
 {
@@ -10,6 +11,7 @@ namespace ProiectOrarV2.Algorithm
     {
         private readonly GetData _data;
         private readonly EarlyFirstScheduleAlgorithm _algorithm = new EarlyFirstScheduleAlgorithm();
+        private readonly ScheduleCandidateSelector _candidateSelector = new ScheduleCandidateSelector();
 
         public ScheduleGenerator(GetData data)
         {
@@ -30,6 +32,11 @@ namespace ProiectOrarV2.Algorithm
             return _algorithm.GenerateMany(_data.Classes, _data.ClassSubjects, maximumSchedules);
         }
 
+        public List<Schedule> GenerateBestSchedules(int maximumSchedules, int candidatePoolSize)
+        {
+            return GenerateBestSchedulesForClasses(_data.Classes, maximumSchedules, candidatePoolSize);
+        }
+
         /// <summary>
         /// Generates a schedule for a specific class only
         /// </summary>
@@ -45,6 +52,11 @@ namespace ProiectOrarV2.Algorithm
             return _algorithm.GenerateMany(new[] { classEntity }, _data.ClassSubjects, maximumSchedules);
         }
 
+        public List<Schedule> GenerateBestSchedulesForClass(Class classEntity, int maximumSchedules, int candidatePoolSize)
+        {
+            return GenerateBestSchedulesForClasses(new[] { classEntity }, maximumSchedules, candidatePoolSize);
+        }
+
         /// <summary>
         /// Generates a schedule for specific classes
         /// </summary>
@@ -58,6 +70,19 @@ namespace ProiectOrarV2.Algorithm
         public List<Schedule> GenerateSchedulesForClasses(IEnumerable<Class> classes, int maximumSchedules)
         {
             return _algorithm.GenerateMany(classes, _data.ClassSubjects, maximumSchedules);
+        }
+
+        public List<Schedule> GenerateBestSchedulesForClasses(IEnumerable<Class> classes, int maximumSchedules, int candidatePoolSize)
+        {
+            if (maximumSchedules <= 0)
+            {
+                return new List<Schedule>();
+            }
+
+            int resolvedCandidatePoolSize = Math.Max(maximumSchedules, candidatePoolSize);
+            var candidates = _algorithm.GenerateMany(classes, _data.ClassSubjects, resolvedCandidatePoolSize);
+
+            return _candidateSelector.SelectForExport(candidates, maximumSchedules);
         }
 
         /// <summary>

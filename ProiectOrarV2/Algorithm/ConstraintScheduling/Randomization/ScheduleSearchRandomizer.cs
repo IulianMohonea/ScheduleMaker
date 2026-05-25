@@ -16,7 +16,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Randomization
         {
             if (!Enabled)
             {
-                return items;
+                return items.ToList();
             }
 
             return items
@@ -24,6 +24,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Randomization
                 .OrderBy(item => item.Sort)
                 .Select(item => item.Item)
                 .ToList();
+        }
+
+        public IReadOnlyList<DayOfWeek> ShuffleDays(IEnumerable<DayOfWeek> days)
+        {
+            return Shuffle(days).ToList();
         }
 
         public IEnumerable<T> ShuffleWithinPriority<T, TPriority>(

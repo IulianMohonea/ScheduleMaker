@@ -49,10 +49,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 .Select(group => group.ToList())
                 .ToList();
 
-            var classGroups = _randomizer.ShuffleWithinPriority(
-                    orderedClassGroups,
-                    group => -group.Sum(block => block.Length))
-                .ToList();
+            var classGroups = _randomizer.Enabled
+                ? _randomizer.Shuffle(orderedClassGroups).ToList()
+                : orderedClassGroups;
 
             var trackedClassSubjects = blocks
                 .Select(block => block.ClassSubject)
