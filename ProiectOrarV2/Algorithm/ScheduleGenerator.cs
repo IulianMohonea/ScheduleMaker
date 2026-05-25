@@ -25,6 +25,11 @@ namespace ProiectOrarV2.Algorithm
             return _algorithm.Generate(_data.Classes, _data.ClassSubjects);
         }
 
+        public List<Schedule> GenerateSchedules(int maximumSchedules)
+        {
+            return _algorithm.GenerateMany(_data.Classes, _data.ClassSubjects, maximumSchedules);
+        }
+
         /// <summary>
         /// Generates a schedule for a specific class only
         /// </summary>
@@ -35,6 +40,11 @@ namespace ProiectOrarV2.Algorithm
             return _algorithm.Generate(new[] { classEntity }, _data.ClassSubjects);
         }
 
+        public List<Schedule> GenerateSchedulesForClass(Class classEntity, int maximumSchedules)
+        {
+            return _algorithm.GenerateMany(new[] { classEntity }, _data.ClassSubjects, maximumSchedules);
+        }
+
         /// <summary>
         /// Generates a schedule for specific classes
         /// </summary>
@@ -43,6 +53,11 @@ namespace ProiectOrarV2.Algorithm
         public Schedule GenerateScheduleForClasses(IEnumerable<Class> classes)
         {
             return _algorithm.Generate(classes, _data.ClassSubjects);
+        }
+
+        public List<Schedule> GenerateSchedulesForClasses(IEnumerable<Class> classes, int maximumSchedules)
+        {
+            return _algorithm.GenerateMany(classes, _data.ClassSubjects, maximumSchedules);
         }
 
         /// <summary>

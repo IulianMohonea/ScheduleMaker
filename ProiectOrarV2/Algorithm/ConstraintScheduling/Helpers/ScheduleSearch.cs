@@ -18,30 +18,101 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         public bool TryPlaceAllBlocks(List<ScheduleBlock> blocks, SchedulePlacementContext context)
         {
             _failureReasons.Clear();
-            return TryPlaceClassesInOrder(blocks, context);
+            return CollectSchedules(blocks, context, 1).Count > 0;
         }
 
-        private bool TryPlaceClassesInOrder(List<ScheduleBlock> blocks, SchedulePlacementContext context)
+        public List<List<TimeSlot>> CollectSchedules(List<ScheduleBlock> blocks, SchedulePlacementContext context, int maximumSchedules)
         {
+            _failureReasons.Clear();
+
+            var schedules = new List<List<TimeSlot>>();
+            var scheduleFingerprints = new HashSet<string>();
+            if (maximumSchedules <= 0)
+            {
+                return schedules;
+            }
+
             var classGroups = blocks
                 .GroupBy(block => block.ClassId)
                 .OrderByDescending(group => group.Sum(block => block.Length))
                 .ThenBy(group => group.First().Class.Name)
+                .Select(group => group.ToList())
                 .ToList();
 
-            foreach (var classGroup in classGroups)
+            var trackedClassSubjects = blocks
+                .Select(block => block.ClassSubject)
+                .DistinctBy(classSubject => classSubject.Id)
+                .ToList();
+
+            TryPlaceClassGroup(classGroups, 0, context, trackedClassSubjects, maximumSchedules, schedules, scheduleFingerprints);
+            return schedules;
+        }
+
+        private bool TryPlaceClassGroup(
+            List<List<ScheduleBlock>> classGroups,
+            int classGroupIndex,
+            SchedulePlacementContext context,
+            List<ClassSubject> trackedClassSubjects,
+            int maximumSchedules,
+            List<List<TimeSlot>> schedules,
+            HashSet<string> scheduleFingerprints)
+        {
+            if (schedules.Count >= maximumSchedules)
             {
-                if (!TryPlaceClassBlocks(classGroup.ToList(), context))
-                {
-                    AddFailureReason(classGroup.First());
-                    return false;
-                }
+                return true;
             }
 
-            return true;
+            if (classGroupIndex >= classGroups.Count)
+            {
+                string fingerprint = BuildScheduleFingerprint(context.TimeSlots);
+                if (scheduleFingerprints.Add(fingerprint))
+                {
+                    schedules.Add(context.TimeSlots.ToList());
+                }
+
+                return schedules.Count >= maximumSchedules;
+            }
+
+            var classGroup = classGroups[classGroupIndex];
+            var checkpoint = context.CreateCheckpoint(trackedClassSubjects);
+
+            bool foundAnyPlacement = false;
+            bool reachedLimit = TryPlaceClassBlocks(
+                classGroup,
+                context,
+                () =>
+                {
+                    foundAnyPlacement = true;
+                    return TryPlaceClassGroup(
+                        classGroups,
+                        classGroupIndex + 1,
+                        context,
+                        trackedClassSubjects,
+                        maximumSchedules,
+                        schedules,
+                        scheduleFingerprints);
+                });
+
+            if (!foundAnyPlacement)
+            {
+                AddFailureReason(classGroup.First());
+                context.Restore(checkpoint, trackedClassSubjects);
+                return false;
+            }
+
+            context.Restore(checkpoint, trackedClassSubjects);
+            return reachedLimit;
         }
 
         private bool TryPlaceClassBlocks(List<ScheduleBlock> classBlocks, SchedulePlacementContext context)
+        {
+            return TryPlaceClassBlocks(classBlocks, context, () => true);
+        }
+
+        private bool TryPlaceClassBlocks(
+            List<ScheduleBlock> classBlocks,
+            SchedulePlacementContext context,
+            Func<bool> onClassPlaced)
         {
             var remainingHoursByClassSubject = classBlocks
                 .GroupBy(block => block.ClassSubject.Id)
@@ -51,18 +122,19 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                         group.First().ClassSubject,
                         group.Sum(block => block.Length)));
 
-            return TryPlaceNextClassCell(classBlocks.First().Class, remainingHoursByClassSubject, context);
+            return TryPlaceNextClassCell(classBlocks.First().Class, remainingHoursByClassSubject, context, onClassPlaced);
         }
 
         private bool TryPlaceNextClassCell(
             Class classEntity,
             Dictionary<int, ClassSubjectState> remainingHoursByClassSubject,
-            SchedulePlacementContext context)
+            SchedulePlacementContext context,
+            Func<bool> onClassPlaced)
         {
             var nextCell = context.GetNextClassCell(classEntity.Id);
             if (nextCell == null)
             {
-                return remainingHoursByClassSubject.Values.All(state => state.RemainingHours == 0);
+                return remainingHoursByClassSubject.Values.All(state => state.RemainingHours == 0) && onClassPlaced();
             }
 
             foreach (var state in GetCandidateSubjects(remainingHoursByClassSubject.Values))
@@ -79,7 +151,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 var addedSlots = context.Place(placement, _classroomResolver(block));
                 state.RemainingHours -= blockLength;
 
-                if (TryPlaceNextClassCell(classEntity, remainingHoursByClassSubject, context))
+                if (TryPlaceNextClassCell(classEntity, remainingHoursByClassSubject, context, onClassPlaced))
                 {
                     return true;
                 }
@@ -179,6 +251,18 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             {
                 _failureReasons.Add(reason);
             }
+        }
+
+        private static string BuildScheduleFingerprint(IEnumerable<TimeSlot> timeSlots)
+        {
+            return string.Join(
+                "|",
+                timeSlots
+                    .OrderBy(timeSlot => timeSlot.ClassId)
+                    .ThenBy(timeSlot => timeSlot.Day)
+                    .ThenBy(timeSlot => timeSlot.Hour)
+                    .ThenBy(timeSlot => timeSlot.ClassSubjectId)
+                    .Select(timeSlot => $"{timeSlot.ClassId}:{timeSlot.Day}:{timeSlot.Hour}:{timeSlot.ClassSubjectId}:{timeSlot.ClassSubject.TeacherId}:{timeSlot.Classroom}"));
         }
 
         private class ClassSubjectState

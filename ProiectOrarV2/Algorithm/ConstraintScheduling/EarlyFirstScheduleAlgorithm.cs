@@ -12,6 +12,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
 
         public Schedule Generate(IEnumerable<Class> classes, IEnumerable<ClassSubject> allClassSubjects)
         {
+            return GenerateMany(classes, allClassSubjects, 1).FirstOrDefault() ?? new Schedule();
+        }
+
+        public List<Schedule> GenerateMany(IEnumerable<Class> classes, IEnumerable<ClassSubject> allClassSubjects, int maximumSchedules)
+        {
             var selectedClasses = classes.ToList();
             var selectedClassIds = selectedClasses.Select(classEntity => classEntity.Id).ToHashSet();
             var selectedClassSubjects = allClassSubjects
@@ -24,9 +29,19 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
             var blocks = BuildScheduleBlocks(selectedClassSubjects);
             var context = CreatePlacementContext(dailyLoadPlan);
             var search = CreateSearch();
-            bool isComplete = PlaceBlocks(search, blocks, context);
+            var scheduledTimeSlots = CollectScheduledTimeSlots(search, blocks, context, maximumSchedules);
 
-            return BuildSchedule(context, selectedClassSubjects, dailyLoadPlan, search.FailureReasons, isComplete);
+            if (scheduledTimeSlots.Count == 0)
+            {
+                return new List<Schedule>
+                {
+                    BuildSchedule(context.TimeSlots, selectedClassSubjects, dailyLoadPlan, search.FailureReasons, false)
+                };
+            }
+
+            return scheduledTimeSlots
+                .Select(timeSlots => BuildSchedule(timeSlots, selectedClassSubjects, dailyLoadPlan, Array.Empty<string>(), true))
+                .ToList();
         }
 
         private ClassDailyLoadPlan BuildDailyLoadPlan(List<Class> classes, List<ClassSubject> classSubjects)
@@ -49,13 +64,17 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
             return new ScheduleSearch(GetClassroom);
         }
 
-        private bool PlaceBlocks(ScheduleSearch search, List<ScheduleBlock> blocks, SchedulePlacementContext context)
+        private List<List<TimeSlot>> CollectScheduledTimeSlots(
+            ScheduleSearch search,
+            List<ScheduleBlock> blocks,
+            SchedulePlacementContext context,
+            int maximumSchedules)
         {
-            return search.TryPlaceAllBlocks(blocks, context);
+            return search.CollectSchedules(blocks, context, maximumSchedules);
         }
 
         private Schedule BuildSchedule(
-            SchedulePlacementContext context,
+            IEnumerable<TimeSlot> timeSlots,
             List<ClassSubject> classSubjects,
             ClassDailyLoadPlan dailyLoadPlan,
             IReadOnlyList<string> searchFailures,
@@ -64,7 +83,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
             var schedule = new Schedule
             {
                 RequiredClassSubjects = classSubjects,
-                TimeSlots = context.TimeSlots
+                TimeSlots = timeSlots
                     .OrderBy(timeSlot => timeSlot.Class.Name)
                     .ThenBy(timeSlot => timeSlot.Day)
                     .ThenBy(timeSlot => timeSlot.Hour)

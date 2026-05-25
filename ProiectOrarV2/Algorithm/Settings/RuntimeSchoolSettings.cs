@@ -3,5 +3,7 @@ namespace ProiectOrarV2.Algorithm.Settings
     public static class RuntimeSchoolSettings
     {
         public static SchoolSettings Current { get; set; } = new SchoolSettings();
+        public static SettingsProfile CurrentProfile { get; set; } = SettingsProfile.DefaultSettings;
+        public static string CurrentProfileName => CurrentProfile.ToString();
     }
 }

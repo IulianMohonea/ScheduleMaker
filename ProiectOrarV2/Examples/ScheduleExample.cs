@@ -1,5 +1,6 @@
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.ScheduleSelection;
 using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Examples
@@ -66,9 +67,12 @@ namespace ProiectOrarV2.Examples
             Console.WriteLine("\n\n=== GENERATING SCHEDULE ===\n");
             
             var generator = new ScheduleGenerator(data);
-            var schedule = generator.GenerateSchedule();
+            var generatedSchedules = generator.GenerateSchedules(settings.ScheduleExportCount);
+            var selector = new ScheduleCandidateSelector();
+            var schedulesToExport = selector.SelectForExport(generatedSchedules, settings.ScheduleExportCount);
+            var schedule = schedulesToExport.FirstOrDefault() ?? new Schedule();
 
-            Console.WriteLine("Schedule generated:");
+            Console.WriteLine($"{schedulesToExport.Count} schedule(s) generated for export. Showing the first one:");
             foreach (var slot in schedule.TimeSlots.OrderBy(s => s.Class.Name).ThenBy(s => s.Day).ThenBy(s => s.Hour))
             {
                 int clockHour = settings.GetClockHour(slot.Class, slot.Hour);
@@ -97,9 +101,10 @@ namespace ProiectOrarV2.Examples
             try
             {
                 var exporter = new ScheduleExporter();
-                string outputPath = exporter.ExportToExcel(schedule, data.Classes);
-                Console.WriteLine($"? Schedule exported successfully to:");
-                Console.WriteLine($"  {outputPath}");
+                var exportBatch = new ScheduleExportBatch(exporter);
+                var outputPaths = exportBatch.Export(schedulesToExport, data.Classes, RuntimeSchoolSettings.CurrentProfileName);
+                Console.WriteLine($"? {outputPaths.Count} schedule(s) exported successfully to:");
+                Console.WriteLine($"  {Path.GetDirectoryName(outputPaths.FirstOrDefault() ?? string.Empty)}");
             }
             catch (Exception ex)
             {

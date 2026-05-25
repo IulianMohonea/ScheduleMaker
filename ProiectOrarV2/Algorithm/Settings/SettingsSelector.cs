@@ -24,6 +24,7 @@ namespace ProiectOrarV2.Algorithm.Settings
 
             string? input = ReadConsoleInput();
             var selectedProfile = ParseProfile(input);
+            RuntimeSchoolSettings.CurrentProfile = selectedProfile;
 
             Console.WriteLine($"Using settings profile: {selectedProfile}");
             return Load(selectedProfile);

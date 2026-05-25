@@ -20,6 +20,46 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
         public IReadOnlyList<TimeSlot> TimeSlots => _timeSlots;
 
+        public SchedulePlacementCheckpoint CreateCheckpoint(IEnumerable<ClassSubject> trackedClassSubjects)
+        {
+            return new SchedulePlacementCheckpoint(
+                _occupiedClasses.ToHashSet(),
+                _occupiedTeachers.ToHashSet(),
+                new Dictionary<string, int>(_classHoursPerDay),
+                new Dictionary<string, int>(_subjectHoursPerDay),
+                new Dictionary<int, int>(_scheduledHours),
+                _timeSlots.Count,
+                _timeSlotIdCounter,
+                trackedClassSubjects.ToDictionary(classSubject => classSubject.Id, classSubject => classSubject.ScheduledHours));
+        }
+
+        public void Restore(SchedulePlacementCheckpoint checkpoint, IEnumerable<ClassSubject> trackedClassSubjects)
+        {
+            _occupiedClasses.Clear();
+            _occupiedClasses.UnionWith(checkpoint.OccupiedClasses);
+
+            _occupiedTeachers.Clear();
+            _occupiedTeachers.UnionWith(checkpoint.OccupiedTeachers);
+
+            ReplaceValues(_classHoursPerDay, checkpoint.ClassHoursPerDay);
+            ReplaceValues(_subjectHoursPerDay, checkpoint.SubjectHoursPerDay);
+            ReplaceValues(_scheduledHours, checkpoint.ScheduledHours);
+
+            if (_timeSlots.Count > checkpoint.TimeSlotCount)
+            {
+                _timeSlots.RemoveRange(checkpoint.TimeSlotCount, _timeSlots.Count - checkpoint.TimeSlotCount);
+            }
+
+            _timeSlotIdCounter = checkpoint.TimeSlotIdCounter;
+
+            foreach (var classSubject in trackedClassSubjects)
+            {
+                classSubject.ScheduledHours = checkpoint.ClassSubjectScheduledHours.TryGetValue(classSubject.Id, out int scheduledHours)
+                    ? scheduledHours
+                    : 0;
+            }
+        }
+
         public (DayOfWeek Day, int Hour)? GetNextClassCell(int classId)
         {
             foreach (var day in ClassDailyLoadPlan.SchoolDays)
@@ -172,6 +212,17 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             values[key] = next;
         }
 
+        private static void ReplaceValues<TKey, TValue>(Dictionary<TKey, TValue> target, IReadOnlyDictionary<TKey, TValue> source)
+            where TKey : notnull
+        {
+            target.Clear();
+
+            foreach (var item in source)
+            {
+                target[item.Key] = item.Value;
+            }
+        }
+
         private static string BuildSlotKey(int ownerId, DayOfWeek day, int hour)
         {
             return $"{ownerId}:{day}:{hour}";
@@ -180,6 +231,38 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private static string BuildDayKey(int ownerId, DayOfWeek day)
         {
             return $"{ownerId}:{day}";
+        }
+
+        public class SchedulePlacementCheckpoint
+        {
+            public SchedulePlacementCheckpoint(
+                HashSet<string> occupiedClasses,
+                HashSet<string> occupiedTeachers,
+                Dictionary<string, int> classHoursPerDay,
+                Dictionary<string, int> subjectHoursPerDay,
+                Dictionary<int, int> scheduledHours,
+                int timeSlotCount,
+                int timeSlotIdCounter,
+                Dictionary<int, int> classSubjectScheduledHours)
+            {
+                OccupiedClasses = occupiedClasses;
+                OccupiedTeachers = occupiedTeachers;
+                ClassHoursPerDay = classHoursPerDay;
+                SubjectHoursPerDay = subjectHoursPerDay;
+                ScheduledHours = scheduledHours;
+                TimeSlotCount = timeSlotCount;
+                TimeSlotIdCounter = timeSlotIdCounter;
+                ClassSubjectScheduledHours = classSubjectScheduledHours;
+            }
+
+            public HashSet<string> OccupiedClasses { get; }
+            public HashSet<string> OccupiedTeachers { get; }
+            public Dictionary<string, int> ClassHoursPerDay { get; }
+            public Dictionary<string, int> SubjectHoursPerDay { get; }
+            public Dictionary<int, int> ScheduledHours { get; }
+            public int TimeSlotCount { get; }
+            public int TimeSlotIdCounter { get; }
+            public Dictionary<int, int> ClassSubjectScheduledHours { get; }
         }
     }
 }
