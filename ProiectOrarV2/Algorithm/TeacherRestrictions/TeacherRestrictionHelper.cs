@@ -1,0 +1,136 @@
+using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
+
+namespace ProiectOrarV2.Algorithm.TeacherRestrictions
+{
+    public class TeacherRestrictionHelper
+    {
+        private readonly SchoolSettings _settings;
+
+        public TeacherRestrictionHelper(SchoolSettings settings)
+        {
+            _settings = settings;
+        }
+
+        public bool CanTeach(ClassSubject classSubject, DayOfWeek day, int periodIndex)
+        {
+            return CanTeach(classSubject.Teacher, classSubject.Class, day, periodIndex);
+        }
+
+        public bool CanTeach(Teacher teacher, Class classEntity, DayOfWeek day, int periodIndex)
+        {
+            return GetRestrictionViolation(teacher, classEntity, day, periodIndex) == null;
+        }
+
+        public bool CanTeachBlock(ClassSubject classSubject, DayOfWeek day, IEnumerable<int> periodIndexes)
+        {
+            return periodIndexes.All(periodIndex => CanTeach(classSubject, day, periodIndex));
+        }
+
+        public int CountAvailableSchoolSlots(Teacher teacher, IEnumerable<Class> classes)
+        {
+            return classes
+                .SelectMany(classEntity => ClassDailySlots(classEntity))
+                .Where(slot => CanTeach(teacher, slot.Class, slot.Day, slot.PeriodIndex))
+                .Select(slot => new
+                {
+                    slot.Day,
+                    ClockHour = _settings.GetClockHour(slot.Class, slot.PeriodIndex)
+                })
+                .Distinct()
+                .Count();
+        }
+
+        public int CountAvailableClassSubjectSlots(ClassSubject classSubject)
+        {
+            return ClassDailySlots(classSubject.Class)
+                .Count(slot => CanTeach(classSubject, slot.Day, slot.PeriodIndex));
+        }
+
+        public int CountAvailableClassSubjectDays(ClassSubject classSubject)
+        {
+            return ClassDailySlots(classSubject.Class)
+                .Where(slot => CanTeach(classSubject, slot.Day, slot.PeriodIndex))
+                .Select(slot => slot.Day)
+                .Distinct()
+                .Count();
+        }
+
+        public string? GetRestrictionViolation(ClassSubject classSubject, DayOfWeek day, int periodIndex)
+        {
+            return GetRestrictionViolation(classSubject.Teacher, classSubject.Class, day, periodIndex);
+        }
+
+        public string? GetRestrictionViolation(Teacher teacher, Class classEntity, DayOfWeek day, int periodIndex)
+        {
+            int clockHour = _settings.GetClockHour(classEntity, periodIndex);
+
+            if (teacher.UnavailableDays.Contains(day))
+            {
+                return $"unavailable on {day}";
+            }
+
+            if (teacher.UnavailableHours.Contains(periodIndex))
+            {
+                return $"unavailable during period {periodIndex}";
+            }
+
+            var blockedRule = teacher.Restrictions
+                .FirstOrDefault(restriction => restriction.Blocks(day, clockHour));
+
+            return blockedRule == null
+                ? null
+                : BuildRuleDescription(blockedRule, $"no teaching on {day} at {clockHour}:00");
+        }
+
+        public static TeacherRestriction NoTeachingIn(DayOfWeek day, string? reason = null)
+        {
+            return new TeacherRestriction
+            {
+                Day = day,
+                Reason = reason ?? $"No teaching on {day}"
+            };
+        }
+
+        public static TeacherRestriction NoTeachingIn(
+            DayOfWeek day,
+            int startClockHour,
+            int endClockHourExclusive,
+            string? reason = null)
+        {
+            return new TeacherRestriction
+            {
+                Day = day,
+                StartClockHour = startClockHour,
+                EndClockHourExclusive = endClockHourExclusive,
+                Reason = reason ?? $"No teaching on {day} from {startClockHour}:00 until before {endClockHourExclusive}:00"
+            };
+        }
+
+        private static string BuildRuleDescription(TeacherRestriction restriction, string fallback)
+        {
+            return string.IsNullOrWhiteSpace(restriction.Reason) ? fallback : restriction.Reason;
+        }
+
+        private static IEnumerable<(Class Class, DayOfWeek Day, int PeriodIndex)> ClassDailySlots(Class classEntity)
+        {
+            foreach (var day in GetSchoolDays())
+            {
+                for (int periodIndex = 0; periodIndex < classEntity.MaxHoursPerDay; periodIndex++)
+                {
+                    yield return (classEntity, day, periodIndex);
+                }
+            }
+        }
+
+        private static IEnumerable<DayOfWeek> GetSchoolDays()
+        {
+            yield return DayOfWeek.Monday;
+            yield return DayOfWeek.Tuesday;
+            yield return DayOfWeek.Wednesday;
+            yield return DayOfWeek.Thursday;
+            yield return DayOfWeek.Friday;
+        }
+    }
+
+}

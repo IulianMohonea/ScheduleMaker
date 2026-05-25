@@ -1,4 +1,6 @@
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
+using ProiectOrarV2.Algorithm.Settings;
+using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
 namespace ProiectOrarV2.Algorithm.Models
 {
@@ -14,6 +16,9 @@ namespace ProiectOrarV2.Algorithm.Models
 
         // Expected class-subject assignments used for complete validation
         public List<ClassSubject> RequiredClassSubjects { get; set; } = new List<ClassSubject>();
+
+        // Errors that stopped or blocked the generation search.
+        public List<string> GenerationErrors { get; set; } = new List<string>();
 
         // Metadata
         public DateTime CreatedAt { get; set; } = DateTime.Now;
@@ -39,7 +44,14 @@ namespace ProiectOrarV2.Algorithm.Models
         /// </summary>
         public List<string> GetConflicts(IEnumerable<ClassSubject> requiredClassSubjects)
         {
-            var conflicts = new List<string>();
+            return GetConflicts(requiredClassSubjects, new TeacherRestrictionHelper(RuntimeSchoolSettings.Current));
+        }
+
+        public List<string> GetConflicts(
+            IEnumerable<ClassSubject> requiredClassSubjects,
+            TeacherRestrictionHelper teacherRestrictions)
+        {
+            var conflicts = GenerationErrors.ToList();
 
             // Check for teacher conflicts (same teacher, same time)
             var teacherConflicts = TimeSlots
@@ -97,14 +109,17 @@ namespace ProiectOrarV2.Algorithm.Models
             }
 
             var teacherUnavailableViolations = TimeSlots
-                .Where(ts =>
-                    ts.ClassSubject.Teacher.UnavailableDays.Contains(ts.Day) ||
-                    ts.ClassSubject.Teacher.UnavailableHours.Contains(ts.Hour))
+                .Select(ts => new
+                {
+                    TimeSlot = ts,
+                    Violation = teacherRestrictions.GetRestrictionViolation(ts.ClassSubject, ts.Day, ts.Hour)
+                })
+                .Where(item => item.Violation != null)
                 .ToList();
 
             foreach (var violation in teacherUnavailableViolations)
             {
-                conflicts.Add($"Teacher {violation.ClassSubject.Teacher.Name} is unavailable at {violation.Day} Hour {violation.Hour}");
+                conflicts.Add($"Teacher {violation.TimeSlot.ClassSubject.Teacher.Name} is unavailable at {violation.TimeSlot.Day} Hour {violation.TimeSlot.Hour}: {violation.Violation}");
             }
 
             IsValid = conflicts.Count == 0;

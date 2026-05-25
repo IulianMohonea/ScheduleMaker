@@ -1,16 +1,23 @@
+using ProiectOrarV2.Algorithm.ConstraintScheduling.Randomization;
 using ProiectOrarV2.Algorithm.Models;
 
 namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 {
     internal class ScheduleSearch
     {
+        private const int MaximumVisitedStates = 1000000;
         private readonly SchedulingGrid _grid = new SchedulingGrid();
         private readonly Func<ScheduleBlock, string> _classroomResolver;
+        private readonly ScheduleSearchRandomizer _randomizer;
         private readonly List<string> _failureReasons = new List<string>();
+        private int _visitedStates;
+        private bool _searchBudgetExceeded;
+        private bool _addedSearchBudgetDetails;
 
-        public ScheduleSearch(Func<ScheduleBlock, string> classroomResolver)
+        public ScheduleSearch(Func<ScheduleBlock, string> classroomResolver, ScheduleSearchRandomizer randomizer)
         {
             _classroomResolver = classroomResolver;
+            _randomizer = randomizer;
         }
 
         public IReadOnlyList<string> FailureReasons => _failureReasons;
@@ -24,6 +31,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         public List<List<TimeSlot>> CollectSchedules(List<ScheduleBlock> blocks, SchedulePlacementContext context, int maximumSchedules)
         {
             _failureReasons.Clear();
+            _visitedStates = 0;
+            _searchBudgetExceeded = false;
+            _addedSearchBudgetDetails = false;
 
             var schedules = new List<List<TimeSlot>>();
             var scheduleFingerprints = new HashSet<string>();
@@ -32,11 +42,16 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 return schedules;
             }
 
-            var classGroups = blocks
+            var orderedClassGroups = blocks
                 .GroupBy(block => block.ClassId)
                 .OrderByDescending(group => group.Sum(block => block.Length))
                 .ThenBy(group => group.First().Class.Name)
                 .Select(group => group.ToList())
+                .ToList();
+
+            var classGroups = _randomizer.ShuffleWithinPriority(
+                    orderedClassGroups,
+                    group => -group.Sum(block => block.Length))
                 .ToList();
 
             var trackedClassSubjects = blocks
@@ -57,6 +72,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             List<List<TimeSlot>> schedules,
             HashSet<string> scheduleFingerprints)
         {
+            if (ExceededSearchBudget())
+            {
+                return false;
+            }
+
             if (schedules.Count >= maximumSchedules)
             {
                 return true;
@@ -131,6 +151,12 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             SchedulePlacementContext context,
             Func<bool> onClassPlaced)
         {
+            if (ExceededSearchBudget())
+            {
+                AddRemainingFailureReasons(classEntity, remainingHoursByClassSubject.Values);
+                return false;
+            }
+
             var nextCell = context.GetNextClassCell(classEntity.Id);
             if (nextCell == null)
             {
@@ -165,11 +191,47 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
         private IEnumerable<ClassSubjectState> GetCandidateSubjects(IEnumerable<ClassSubjectState> states)
         {
-            return states
+            var candidateGroups = states
                 .Where(state => state.RemainingHours > 0)
-                .OrderByDescending(state => state.ClassSubject.Subject.MinConsecutiveHours)
-                .ThenByDescending(state => state.RemainingHours)
-                .ThenBy(state => state.ClassSubject.SubjectId);
+                .GroupBy(GetCandidatePriority)
+                .OrderByDescending(group => group.Key.HasTeacherRestrictions)
+                .ThenByDescending(group => group.Key.RestrictionCount)
+                .ThenByDescending(group => group.Key.UnavailableDayCount)
+                .ThenByDescending(group => group.Key.UnavailableHourCount)
+                .ThenByDescending(group => group.Key.MinimumConsecutiveHours)
+                .ThenByDescending(group => group.Key.RemainingHours);
+
+            foreach (var group in candidateGroups)
+            {
+                var candidates = _randomizer.Enabled
+                    ? _randomizer.Shuffle(group)
+                    : group.OrderBy(state => state.ClassSubject.SubjectId);
+
+                foreach (var candidate in candidates)
+                {
+                    yield return candidate;
+                }
+            }
+        }
+
+        private static CandidatePriority GetCandidatePriority(ClassSubjectState state)
+        {
+            var teacher = state.ClassSubject.Teacher;
+            return new CandidatePriority(
+                HasTeacherRestrictions(state.ClassSubject),
+                teacher.Restrictions.Count,
+                teacher.UnavailableDays.Count,
+                teacher.UnavailableHours.Count,
+                state.ClassSubject.Subject.MinConsecutiveHours,
+                state.RemainingHours);
+        }
+
+        private static bool HasTeacherRestrictions(ClassSubject classSubject)
+        {
+            var teacher = classSubject.Teacher;
+            return teacher.Restrictions.Count > 0 ||
+                teacher.UnavailableDays.Count > 0 ||
+                teacher.UnavailableHours.Count > 0;
         }
 
         private int GetBlockLength(ClassSubjectState state)
@@ -180,6 +242,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
         private bool TryPlaceRemainingBlocks(List<ScheduleBlock> remainingBlocks, SchedulePlacementContext context)
         {
+            if (ExceededSearchBudget())
+            {
+                return false;
+            }
+
             if (remainingBlocks.Count == 0)
             {
                 return true;
@@ -253,6 +320,71 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             }
         }
 
+        private void AddRemainingFailureReasons(Class classEntity, IEnumerable<ClassSubjectState> remainingStates)
+        {
+            if (_addedSearchBudgetDetails)
+            {
+                return;
+            }
+
+            _addedSearchBudgetDetails = true;
+
+            var remainingItems = remainingStates
+                .Where(state => state.RemainingHours > 0)
+                .OrderByDescending(state => state.RemainingHours)
+                .ThenBy(state => state.ClassSubject.Teacher.Name)
+                .ThenBy(state => state.ClassSubject.Subject.Name)
+                .Take(10)
+                .ToList();
+
+            if (remainingItems.Count == 0)
+            {
+                return;
+            }
+
+            string header = $"Generation stopped while scheduling {classEntity.Name}. Largest remaining teacher/subject/class requirements:";
+            if (!_failureReasons.Contains(header))
+            {
+                _failureReasons.Add(header);
+            }
+
+            foreach (var state in remainingItems)
+            {
+                var classSubject = state.ClassSubject;
+                string reason =
+                    $"  {classSubject.Teacher.Name} - {classSubject.Subject.Name} - {classSubject.Class.Name}: {state.RemainingHours} hour(s) remaining.";
+
+                if (!_failureReasons.Contains(reason))
+                {
+                    _failureReasons.Add(reason);
+                }
+            }
+        }
+
+        private bool ExceededSearchBudget()
+        {
+            if (_searchBudgetExceeded)
+            {
+                return true;
+            }
+
+            _visitedStates++;
+            if (_visitedStates <= MaximumVisitedStates)
+            {
+                return false;
+            }
+
+            _searchBudgetExceeded = true;
+            string reason = $"Schedule generation stopped after checking {MaximumVisitedStates} placement states. The active restrictions are likely too tight or require a different placement strategy.";
+
+            if (!_failureReasons.Contains(reason))
+            {
+                _failureReasons.Add(reason);
+            }
+
+            return true;
+        }
+
         private static string BuildScheduleFingerprint(IEnumerable<TimeSlot> timeSlots)
         {
             return string.Join(
@@ -276,5 +408,13 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             public ClassSubject ClassSubject { get; }
             public int RemainingHours { get; set; }
         }
+
+        private readonly record struct CandidatePriority(
+            bool HasTeacherRestrictions,
+            int RestrictionCount,
+            int UnavailableDayCount,
+            int UnavailableHourCount,
+            int MinimumConsecutiveHours,
+            int RemainingHours);
     }
 }

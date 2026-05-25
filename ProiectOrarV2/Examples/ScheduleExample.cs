@@ -68,6 +68,23 @@ namespace ProiectOrarV2.Examples
             
             var generator = new ScheduleGenerator(data);
             var generatedSchedules = generator.GenerateSchedules(settings.ScheduleExportCount);
+            var firstGeneratedSchedule = generatedSchedules.FirstOrDefault() ?? new Schedule();
+
+            if (!firstGeneratedSchedule.IsValid)
+            {
+                var generationErrors = firstGeneratedSchedule.GenerationErrors.Any()
+                    ? firstGeneratedSchedule.GenerationErrors
+                    : firstGeneratedSchedule.GetConflicts();
+
+                Console.WriteLine("Schedule generation stopped because the input restrictions cannot be satisfied:");
+                foreach (var error in generationErrors)
+                {
+                    Console.WriteLine($"  - {error}");
+                }
+
+                return;
+            }
+
             var selector = new ScheduleCandidateSelector();
             var schedulesToExport = selector.SelectForExport(generatedSchedules, settings.ScheduleExportCount);
             var schedule = schedulesToExport.FirstOrDefault() ?? new Schedule();

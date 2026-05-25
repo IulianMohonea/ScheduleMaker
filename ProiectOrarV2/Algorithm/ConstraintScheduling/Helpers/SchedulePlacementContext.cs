@@ -1,10 +1,12 @@
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
 namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 {
     internal class SchedulePlacementContext
     {
         private readonly ClassDailyLoadPlan _dailyLoadPlan;
+        private readonly TeacherRestrictionHelper _teacherRestrictions;
         private readonly HashSet<string> _occupiedClasses = new HashSet<string>();
         private readonly HashSet<string> _occupiedTeachers = new HashSet<string>();
         private readonly Dictionary<string, int> _classHoursPerDay = new Dictionary<string, int>();
@@ -13,9 +15,10 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private readonly List<TimeSlot> _timeSlots = new List<TimeSlot>();
         private int _timeSlotIdCounter = 1;
 
-        public SchedulePlacementContext(ClassDailyLoadPlan dailyLoadPlan)
+        public SchedulePlacementContext(ClassDailyLoadPlan dailyLoadPlan, TeacherRestrictionHelper teacherRestrictions)
         {
             _dailyLoadPlan = dailyLoadPlan;
+            _teacherRestrictions = teacherRestrictions;
         }
 
         public IReadOnlyList<TimeSlot> TimeSlots => _timeSlots;
@@ -106,14 +109,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 return false;
             }
 
-            if (classSubject.Teacher.UnavailableDays.Contains(placement.Day))
-            {
-                return false;
-            }
-
             foreach (int hour in placement.Hours)
             {
-                if (classSubject.Teacher.UnavailableHours.Contains(hour))
+                if (!_teacherRestrictions.CanTeach(classSubject, placement.Day, hour))
                 {
                     return false;
                 }

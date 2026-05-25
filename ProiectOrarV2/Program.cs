@@ -15,4 +15,7 @@ Console.WriteLine("Open it to see the formatted timetables.");
 Console.WriteLine(new string('=', 60));
 
 Console.WriteLine("\n\nPress any key to exit...");
-Console.ReadKey();
+if (!Console.IsInputRedirected)
+{
+    Console.ReadKey();
+}

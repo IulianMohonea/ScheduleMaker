@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
 namespace ProiectOrarV2.Algorithm
 {
@@ -79,8 +80,27 @@ namespace ProiectOrarV2.Algorithm
         {
             Teachers = new List<Teacher>
             {
-                new Teacher { Id = 1, Name = "Ana Popescu" },
-                new Teacher { Id = 2, Name = "Mihai Ionescu" },
+                new Teacher
+                {
+                    Id = 1,
+                    Name = "Ana Popescu",
+                    Restrictions = new List<TeacherRestriction>
+                    {
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Monday),
+                        TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Tuesday),
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Friday),
+                    }
+                },
+                new Teacher
+                {
+                    Id = 2,
+                    Name = "Mihai Ionescu",
+                    Restrictions = new List<TeacherRestriction>
+                    {
+                        TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Monday, 8, 12),
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Tuesday, 13, 18)
+                    }
+                },
                 new Teacher { Id = 3, Name = "Elena Dumitrescu" },
                 new Teacher { Id = 4, Name = "Radu Georgescu" },
                 new Teacher { Id = 5, Name = "Ioana Stan" },
@@ -138,7 +158,18 @@ namespace ProiectOrarV2.Algorithm
                 new Teacher { Id = 57, Name = "Ruxandra Pavel" },
                 new Teacher { Id = 58, Name = "Silviu Ene" },
                 new Teacher { Id = 59, Name = "Eliza Bucur" },
-                new Teacher { Id = 60, Name = "Horia Constantinescu" }
+                new Teacher
+                {
+                    Id = 60,
+                    Name = "Horia Constantinescu",
+                    Restrictions = new List<TeacherRestriction>
+                    {
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Monday, 8, 13),
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Tuesday, 13, 18),
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Wednesday, 8, 13),
+                        // TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Thursday, 13, 18)
+                    }
+                }
             };
         }
 

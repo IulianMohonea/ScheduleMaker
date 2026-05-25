@@ -39,9 +39,30 @@ Represents a teacher in the school.
 - `IsLocked`: If true, teacher has a fixed schedule that cannot be changed
 - `UnavailableDays`: Days when teacher cannot teach
 - `UnavailableHours`: Specific hours when teacher is unavailable
+- `Restrictions`: Granular no-teaching rules for teacher availability
+  - By default, every teacher is available on every school day and clock hour
+  - `NoTeachingIn(day)` blocks the entire day
+  - `NoTeachingIn(day, startClockHour, endClockHourExclusive)` blocks only that clock-hour interval on that day
 - `ClassSubjects`: Navigation property - all teaching assignments
 
 **Purpose:** Stores teacher information and constraints for scheduling.
+
+---
+
+### 2.1. **TeacherRestriction**
+Represents one blocked teacher availability window.
+
+**Properties:**
+- `Day`: Day when teaching is blocked
+- `StartClockHour` / `EndClockHourExclusive`: Optional real clock-hour window based on class shift settings
+- `Reason`: Optional explanation shown in validation conflicts
+
+**Examples:**
+- `NoTeachingIn(Monday)` means the teacher cannot teach on Monday.
+- `NoTeachingIn(Monday, 8, 12)` means the teacher cannot teach Monday from 8:00 until before 12:00.
+- `NoTeachingIn(Tuesday, 13, 18)` blocks only Tuesday from 13:00 until before 18:00. It does not affect Wednesday or any other day.
+
+**Important:** Teacher no-teaching rules must leave enough real timetable slots for that teacher's weekly assigned hours.
 
 ---
 
