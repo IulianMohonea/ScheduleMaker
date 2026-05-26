@@ -10,13 +10,29 @@ namespace ProiectOrarV2.Examples
     /// </summary>
     public class ScheduleExample
     {
-        public static void DemonstrateUsage()
+        public static bool DemonstrateUsage(string? dataPath = null)
         {
+            dataPath ??= DataPathResolver.Resolve(RuntimeSchoolSettings.Current.DataExcelPath);
+
             // Load data
-            var data = new GetData();
+            var data = new GetData(dataPath);
             var settings = RuntimeSchoolSettings.Current;
 
             Console.WriteLine("=== SCHOOL SCHEDULE DATA ===\n");
+            if (!string.IsNullOrWhiteSpace(dataPath))
+            {
+                Console.WriteLine($"Loaded data from: {dataPath}");
+                if (data.ImportWarnings.Count > 0)
+                {
+                    Console.WriteLine($"Import warnings: {data.ImportWarnings.Count}");
+                    foreach (var warning in data.ImportWarnings.Take(20))
+                    {
+                        Console.WriteLine($"  - {warning}");
+                    }
+
+                    Console.WriteLine();
+                }
+            }
 
             // Display all teachers and their assignments
             Console.WriteLine("TEACHERS:");
@@ -67,7 +83,7 @@ namespace ProiectOrarV2.Examples
             Console.WriteLine("\n\n=== GENERATING SCHEDULE ===\n");
             
             var generator = new ScheduleGenerator(data);
-            int candidatePoolSize = settings.ScheduleExportCount * 4;
+            int candidatePoolSize = settings.ScheduleCandidatePoolSize;
             var generatedSchedules = generator.GenerateBestSchedules(settings.ScheduleExportCount, candidatePoolSize);
             var firstGeneratedSchedule = generatedSchedules.FirstOrDefault() ?? new Schedule();
 
@@ -83,7 +99,7 @@ namespace ProiectOrarV2.Examples
                     Console.WriteLine($"  - {error}");
                 }
 
-                return;
+                return false;
             }
 
             var schedulesToExport = generatedSchedules;
@@ -124,11 +140,14 @@ namespace ProiectOrarV2.Examples
                 var outputPaths = exportBatch.Export(schedulesToExport, data.Classes, RuntimeSchoolSettings.CurrentProfileName);
                 Console.WriteLine($"? {outputPaths.Count} schedule(s) exported successfully to:");
                 Console.WriteLine($"  {Path.GetDirectoryName(outputPaths.FirstOrDefault() ?? string.Empty)}");
+                return outputPaths.Count > 0;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"? Error exporting to Excel: {ex.Message}");
+                return false;
             }
         }
+
     }
 }

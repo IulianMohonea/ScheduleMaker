@@ -24,7 +24,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             foreach (var classEntity in classes)
             {
                 int weeklyHours = classSubjectsByClass.TryGetValue(classEntity.Id, out var subjects)
-                    ? subjects.Sum(classSubject => classSubject.NumberOfHoursPerWeek)
+                    ? CountTimetableHours(subjects)
                     : 0;
 
                 AddClassTargets(classEntity, weeklyHours);
@@ -49,6 +49,15 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 targetHours = Math.Min(targetHours, classEntity.MaxHoursPerDay);
                 _targetHoursByClassDay[BuildKey(classEntity.Id, SchoolDays[dayIndex])] = targetHours;
             }
+        }
+
+        private static int CountTimetableHours(IEnumerable<ClassSubject> classSubjects)
+        {
+            return classSubjects
+                .GroupBy(classSubject => string.IsNullOrWhiteSpace(classSubject.ParallelGroupId)
+                    ? $"ClassSubject:{classSubject.Id}"
+                    : $"Parallel:{classSubject.ParallelGroupId}")
+                .Sum(group => group.Max(classSubject => classSubject.NumberOfHoursPerWeek));
         }
 
         private static string BuildKey(int classId, DayOfWeek day)

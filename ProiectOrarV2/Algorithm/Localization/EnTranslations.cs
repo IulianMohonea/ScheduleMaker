@@ -13,6 +13,8 @@ namespace ProiectOrarV2.Algorithm.Localization
             StatisticsHeader = "STATISTICS",
             TotalClasses = "Total Classes:",
             TotalScheduledLessons = "Total Scheduled Lessons:",
+            TotalScore = "Total Score:",
+            HardSubjectLatePenalty = "Hard Subject Late Penalty:",
             ActiveTeachers = "Active Teachers:",
             ConflictsHeader = "CONFLICTS",
             NoConflictsFound = "No conflicts found!",

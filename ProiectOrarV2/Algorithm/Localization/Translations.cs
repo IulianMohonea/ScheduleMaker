@@ -11,6 +11,8 @@ namespace ProiectOrarV2.Algorithm.Localization
         public string StatisticsHeader { get; set; } = "STATISTICS";
         public string TotalClasses { get; set; } = "Total Classes:";
         public string TotalScheduledLessons { get; set; } = "Total Scheduled Lessons:";
+        public string TotalScore { get; set; } = "Total Score:";
+        public string HardSubjectLatePenalty { get; set; } = "Hard Subject Late Penalty:";
         public string ActiveTeachers { get; set; } = "Active Teachers:";
         public string ConflictsHeader { get; set; } = "CONFLICTS";
         public string NoConflictsFound { get; set; } = "No conflicts found!";

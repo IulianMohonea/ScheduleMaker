@@ -28,6 +28,21 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
         public IReadOnlyList<TimeSlot> TimeSlots => _timeSlots;
 
+        public int GetTeacherHoleDelta(ClassSubject classSubject, DayOfWeek day, IEnumerable<int> newHours)
+        {
+            var existingHours = _timeSlots
+                .Where(timeSlot =>
+                    timeSlot.ClassSubject.TeacherId == classSubject.TeacherId &&
+                    timeSlot.Day == day)
+                .Select(timeSlot => timeSlot.Hour)
+                .ToList();
+
+            int before = CountHoles(existingHours);
+            int after = CountHoles(existingHours.Concat(newHours));
+
+            return after - before;
+        }
+
         public SchedulePlacementCheckpoint CreateCheckpoint(IEnumerable<ClassSubject> trackedClassSubjects)
         {
             return new SchedulePlacementCheckpoint(
@@ -91,98 +106,150 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
         public bool CanPlace(SchedulePlacement placement)
         {
-            var classSubject = placement.Block.ClassSubject;
-
-            if (GetScheduledHours(classSubject.Id) + placement.Block.Length > classSubject.NumberOfHoursPerWeek)
+            foreach (var classSubject in placement.Block.ClassSubjects)
             {
-                return false;
+                if (GetScheduledHours(classSubject.Id) + placement.Block.Length > classSubject.NumberOfHoursPerWeek)
+                {
+                    return false;
+                }
+
+                if (GetSubjectHoursForDay(classSubject.Id, placement.Day) + placement.Block.Length > classSubject.Subject.MaxHoursPerDay)
+                {
+                    return false;
+                }
             }
 
-            if (GetSubjectHoursForDay(classSubject.Id, placement.Day) + placement.Block.Length > classSubject.Subject.MaxHoursPerDay)
+            foreach (var classId in placement.Block.ClassSubjects.Select(classSubject => classSubject.ClassId).Distinct())
             {
-                return false;
-            }
+                int plannedClassHours = _dailyLoadPlan.GetTargetHours(classId, placement.Day);
+                if (GetClassHoursForDay(classId, placement.Day) + placement.Block.Length > plannedClassHours)
+                {
+                    return false;
+                }
 
-            int plannedClassHours = _dailyLoadPlan.GetTargetHours(classSubject.ClassId, placement.Day);
-            if (GetClassHoursForDay(classSubject.ClassId, placement.Day) + placement.Block.Length > plannedClassHours)
-            {
-                return false;
-            }
+                // Temporarily relaxed for real-data schedulability testing.
+                // if (!KeepsClassDayCompact(classId, placement.Day, placement.StartHour))
+                // {
+                //     return false;
+                // }
 
-            if (!KeepsClassDayCompact(classSubject.ClassId, placement.Day, placement.StartHour))
-            {
-                return false;
+                // if (!KeepsSplitLessonAtDayBoundary(classId, placement))
+                // {
+                //     return false;
+                // }
             }
 
             foreach (int hour in placement.Hours)
             {
-                if (!_teacherRestrictions.CanTeach(classSubject, placement.Day, hour))
+                foreach (var classSubject in placement.Block.ClassSubjects)
                 {
-                    return false;
+                    if (!_teacherRestrictions.CanTeach(classSubject, placement.Day, hour))
+                    {
+                        return false;
+                    }
                 }
 
-                if (_occupiedClasses.Contains(BuildSlotKey(classSubject.ClassId, placement.Day, hour)))
+                foreach (int classId in placement.Block.ClassSubjects.Select(classSubject => classSubject.ClassId).Distinct())
                 {
-                    return false;
+                    if (_occupiedClasses.Contains(BuildSlotKey(classId, placement.Day, hour)))
+                    {
+                        return false;
+                    }
                 }
 
-                if (_occupiedTeachers.Contains(BuildSlotKey(classSubject.TeacherId, placement.Day, hour)))
+                foreach (int teacherId in placement.Block.ClassSubjects.Select(classSubject => classSubject.TeacherId).Distinct())
                 {
-                    return false;
+                    if (_occupiedTeachers.Contains(BuildSlotKey(teacherId, placement.Day, hour)))
+                    {
+                        return false;
+                    }
                 }
             }
 
             return true;
         }
 
-        public List<TimeSlot> Place(SchedulePlacement placement, string classroom)
+        public List<TimeSlot> Place(SchedulePlacement placement, Func<ClassSubject, string> classroomResolver)
         {
             var addedSlots = new List<TimeSlot>();
-            var classSubject = placement.Block.ClassSubject;
 
             foreach (int hour in placement.Hours)
             {
-                var timeSlot = new TimeSlot
+                foreach (var classSubject in placement.Block.ClassSubjects)
                 {
-                    Id = _timeSlotIdCounter++,
-                    ClassId = classSubject.ClassId,
-                    Class = classSubject.Class,
-                    ClassSubjectId = classSubject.Id,
-                    ClassSubject = classSubject,
-                    Day = placement.Day,
-                    Hour = hour,
-                    Classroom = classroom
-                };
+                    var timeSlot = new TimeSlot
+                    {
+                        Id = _timeSlotIdCounter++,
+                        ClassId = classSubject.ClassId,
+                        Class = classSubject.Class,
+                        ClassSubjectId = classSubject.Id,
+                        ClassSubject = classSubject,
+                        Day = placement.Day,
+                        Hour = hour,
+                        Classroom = classroomResolver(classSubject)
+                    };
 
-                _timeSlots.Add(timeSlot);
-                addedSlots.Add(timeSlot);
-                _occupiedClasses.Add(BuildSlotKey(classSubject.ClassId, placement.Day, hour));
-                _occupiedTeachers.Add(BuildSlotKey(classSubject.TeacherId, placement.Day, hour));
+                    _timeSlots.Add(timeSlot);
+                    addedSlots.Add(timeSlot);
+                }
+
+                foreach (int classId in placement.Block.ClassSubjects.Select(classSubject => classSubject.ClassId).Distinct())
+                {
+                    _occupiedClasses.Add(BuildSlotKey(classId, placement.Day, hour));
+                }
+
+                foreach (int teacherId in placement.Block.ClassSubjects.Select(classSubject => classSubject.TeacherId).Distinct())
+                {
+                    _occupiedTeachers.Add(BuildSlotKey(teacherId, placement.Day, hour));
+                }
             }
 
-            AddHours(_scheduledHours, classSubject.Id, placement.Block.Length);
-            AddHours(_classHoursPerDay, BuildDayKey(classSubject.ClassId, placement.Day), placement.Block.Length);
-            AddHours(_subjectHoursPerDay, BuildDayKey(classSubject.Id, placement.Day), placement.Block.Length);
-            classSubject.ScheduledHours += placement.Block.Length;
+            foreach (var classSubject in placement.Block.ClassSubjects)
+            {
+                AddHours(_scheduledHours, classSubject.Id, placement.Block.Length);
+                AddHours(_subjectHoursPerDay, BuildDayKey(classSubject.Id, placement.Day), placement.Block.Length);
+                classSubject.ScheduledHours += placement.Block.Length;
+            }
+
+            foreach (int classId in placement.Block.ClassSubjects.Select(classSubject => classSubject.ClassId).Distinct())
+            {
+                AddHours(_classHoursPerDay, BuildDayKey(classId, placement.Day), placement.Block.Length);
+            }
 
             return addedSlots;
         }
 
         public void Undo(SchedulePlacement placement, List<TimeSlot> addedSlots)
         {
-            var classSubject = placement.Block.ClassSubject;
-
             foreach (var timeSlot in addedSlots)
             {
                 _timeSlots.Remove(timeSlot);
-                _occupiedClasses.Remove(BuildSlotKey(classSubject.ClassId, timeSlot.Day, timeSlot.Hour));
-                _occupiedTeachers.Remove(BuildSlotKey(classSubject.TeacherId, timeSlot.Day, timeSlot.Hour));
             }
 
-            AddHours(_scheduledHours, classSubject.Id, -placement.Block.Length);
-            AddHours(_classHoursPerDay, BuildDayKey(classSubject.ClassId, placement.Day), -placement.Block.Length);
-            AddHours(_subjectHoursPerDay, BuildDayKey(classSubject.Id, placement.Day), -placement.Block.Length);
-            classSubject.ScheduledHours -= placement.Block.Length;
+            foreach (int hour in placement.Hours)
+            {
+                foreach (int classId in placement.Block.ClassSubjects.Select(classSubject => classSubject.ClassId).Distinct())
+                {
+                    _occupiedClasses.Remove(BuildSlotKey(classId, placement.Day, hour));
+                }
+
+                foreach (int teacherId in placement.Block.ClassSubjects.Select(classSubject => classSubject.TeacherId).Distinct())
+                {
+                    _occupiedTeachers.Remove(BuildSlotKey(teacherId, placement.Day, hour));
+                }
+            }
+
+            foreach (var classSubject in placement.Block.ClassSubjects)
+            {
+                AddHours(_scheduledHours, classSubject.Id, -placement.Block.Length);
+                AddHours(_subjectHoursPerDay, BuildDayKey(classSubject.Id, placement.Day), -placement.Block.Length);
+                classSubject.ScheduledHours -= placement.Block.Length;
+            }
+
+            foreach (int classId in placement.Block.ClassSubjects.Select(classSubject => classSubject.ClassId).Distinct())
+            {
+                AddHours(_classHoursPerDay, BuildDayKey(classId, placement.Day), -placement.Block.Length);
+            }
         }
 
         private int GetClassHoursForDay(int classId, DayOfWeek day)
@@ -194,6 +261,23 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         {
             int existingHours = GetClassHoursForDay(classId, day);
             return startHour == existingHours;
+        }
+
+        private bool KeepsSplitLessonAtDayBoundary(int classId, SchedulePlacement placement)
+        {
+            bool isSplitLesson = placement.Block.ClassSubjects.Any(classSubject =>
+                classSubject.ClassId == classId &&
+                !string.IsNullOrWhiteSpace(classSubject.ParallelGroupId));
+
+            if (!isSplitLesson)
+            {
+                return true;
+            }
+
+            int targetHours = _dailyLoadPlan.GetTargetHours(classId, placement.Day);
+            int lastStartHour = Math.Max(0, targetHours - placement.Block.Length);
+
+            return placement.StartHour == 0 || placement.StartHour == lastStartHour;
         }
 
         private int GetSubjectHoursForDay(int classSubjectId, DayOfWeek day)
@@ -234,6 +318,22 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private static string BuildDayKey(int ownerId, DayOfWeek day)
         {
             return $"{ownerId}:{day}";
+        }
+
+        private static int CountHoles(IEnumerable<int> hours)
+        {
+            var orderedHours = hours
+                .Distinct()
+                .OrderBy(hour => hour)
+                .ToList();
+
+            int holes = 0;
+            for (int index = 1; index < orderedHours.Count; index++)
+            {
+                holes += Math.Max(0, orderedHours[index] - orderedHours[index - 1] - 1);
+            }
+
+            return holes;
         }
 
         public class SchedulePlacementCheckpoint

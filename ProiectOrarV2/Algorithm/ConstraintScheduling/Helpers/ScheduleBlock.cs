@@ -8,12 +8,24 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
     internal class ScheduleBlock
     {
         public ScheduleBlock(ClassSubject classSubject, int length, int sequence)
+            : this(new[] { classSubject }, length, sequence)
         {
-            ClassSubject = classSubject;
+        }
+
+        public ScheduleBlock(IReadOnlyList<ClassSubject> classSubjects, int length, int sequence)
+        {
+            if (classSubjects.Count == 0)
+            {
+                throw new ArgumentException("A schedule block needs at least one class-subject assignment.", nameof(classSubjects));
+            }
+
+            ClassSubjects = classSubjects;
+            ClassSubject = classSubjects[0];
             Length = length;
             Sequence = sequence;
         }
 
+        public IReadOnlyList<ClassSubject> ClassSubjects { get; }
         public ClassSubject ClassSubject { get; }
         public int Length { get; }
         public int Sequence { get; }

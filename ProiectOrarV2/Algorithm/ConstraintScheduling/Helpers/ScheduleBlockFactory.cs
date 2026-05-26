@@ -8,21 +8,39 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         {
             var blocks = new List<ScheduleBlock>();
 
-            foreach (var classSubject in classSubjects)
+            foreach (var group in classSubjects.GroupBy(GetSchedulingKey))
             {
-                int remainingHours = classSubject.NumberOfHoursPerWeek;
-                int blockLength = Math.Max(1, classSubject.Subject.MinConsecutiveHours);
+                var groupedClassSubjects = group
+                    .OrderBy(classSubject => classSubject.ClassId)
+                    .ThenBy(classSubject => classSubject.SubjectId)
+                    .ToList();
+
+                int requiredHours = groupedClassSubjects[0].NumberOfHoursPerWeek;
+                if (groupedClassSubjects.Any(classSubject => classSubject.NumberOfHoursPerWeek != requiredHours))
+                {
+                    throw new InvalidOperationException($"Synchronized group '{group.Key}' must use the same weekly hours for every assignment.");
+                }
+
+                int remainingHours = requiredHours;
+                int blockLength = Math.Max(1, groupedClassSubjects.Max(classSubject => classSubject.Subject.MinConsecutiveHours));
                 int sequence = 1;
 
                 while (remainingHours > 0)
                 {
                     int length = remainingHours >= blockLength ? blockLength : remainingHours;
-                    blocks.Add(new ScheduleBlock(classSubject, length, sequence++));
+                    blocks.Add(new ScheduleBlock(groupedClassSubjects, length, sequence++));
                     remainingHours -= length;
                 }
             }
 
             return blocks;
+        }
+
+        private static string GetSchedulingKey(ClassSubject classSubject)
+        {
+            return string.IsNullOrWhiteSpace(classSubject.SynchronizedScheduleGroupId)
+                ? $"ClassSubject:{classSubject.Id}"
+                : $"Synchronized:{classSubject.SynchronizedScheduleGroupId}";
         }
     }
 }

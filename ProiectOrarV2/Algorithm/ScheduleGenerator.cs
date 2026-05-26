@@ -1,6 +1,5 @@
 using ProiectOrarV2.Algorithm.ConstraintScheduling;
 using ProiectOrarV2.Algorithm.Models;
-using ProiectOrarV2.Algorithm.ScheduleSelection;
 
 namespace ProiectOrarV2.Algorithm
 {
@@ -11,7 +10,6 @@ namespace ProiectOrarV2.Algorithm
     {
         private readonly GetData _data;
         private readonly EarlyFirstScheduleAlgorithm _algorithm = new EarlyFirstScheduleAlgorithm();
-        private readonly ScheduleCandidateSelector _candidateSelector = new ScheduleCandidateSelector();
 
         public ScheduleGenerator(GetData data)
         {
@@ -74,15 +72,7 @@ namespace ProiectOrarV2.Algorithm
 
         public List<Schedule> GenerateBestSchedulesForClasses(IEnumerable<Class> classes, int maximumSchedules, int candidatePoolSize)
         {
-            if (maximumSchedules <= 0)
-            {
-                return new List<Schedule>();
-            }
-
-            int resolvedCandidatePoolSize = Math.Max(maximumSchedules, candidatePoolSize);
-            var candidates = _algorithm.GenerateMany(classes, _data.ClassSubjects, resolvedCandidatePoolSize);
-
-            return _candidateSelector.SelectForExport(candidates, maximumSchedules);
+            return _algorithm.GenerateBestMany(classes, _data.ClassSubjects, maximumSchedules, candidatePoolSize);
         }
 
         /// <summary>

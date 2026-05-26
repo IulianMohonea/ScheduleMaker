@@ -8,6 +8,8 @@ namespace ProiectOrarV2.Algorithm.Settings
         public int StartingHourAfternoon { get; set; } = 13;
         public string Language { get; set; } = "en-US";
         public int ScheduleExportCount { get; set; } = 10;
+        public int ScheduleCandidatePoolSize { get; set; } = 15;
+        public string? DataExcelPath { get; set; }
 
         public int GetStartingHour(Class classEntity)
         {

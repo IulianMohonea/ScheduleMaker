@@ -1,0 +1,330 @@
+using ProiectOrarV2.Algorithm.Models;
+
+namespace ProiectOrarV2.Algorithm.Import
+{
+    public class ExcelScheduleDataImporter
+    {
+        private const string ClassesSheetName = "Clase - rezumat";
+        private const string TeachersSheetName = "Profesori - rezumat";
+        private const int ClassDailyCapacityDays = 5;
+
+        public ExcelScheduleDataImportResult Import(ExcelWorkbookSnapshot workbook)
+        {
+            var classesRows = ReadClassesRows(GetRequiredWorksheet(workbook, ClassesSheetName));
+            var teacherRows = ReadTeacherRows(GetRequiredWorksheet(workbook, TeachersSheetName));
+
+            var result = new ExcelScheduleDataImportResult();
+            var classNames = classesRows
+                .Select(row => row.ClassName)
+                .Concat(teacherRows.Select(row => row.ClassName))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(GetClassSortKey)
+                .ThenBy(name => name)
+                .ToList();
+
+            var subjectCodes = classesRows
+                .Select(row => row.SubjectCode)
+                .Concat(teacherRows.Select(row => row.SubjectCode))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(code => code)
+                .ToList();
+
+            var teacherNames = teacherRows
+                .Select(row => row.TeacherName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => name)
+                .ToList();
+            var maxHoursBySubject = classesRows
+                .GroupBy(row => row.SubjectCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Max(row => row.HoursPerWeek),
+                    StringComparer.OrdinalIgnoreCase);
+
+            result.Classes = classNames
+                .Select((name, index) => new Class
+                {
+                    Id = index + 1,
+                    Name = name,
+                    Profile = "Import Excel",
+                    IsMorningShift = IsMorningShiftClass(name),
+                    MaxHoursPerDay = 8
+                })
+                .ToList();
+
+            result.Subjects = subjectCodes
+                .Select((code, index) => new Subject
+                {
+                    Id = index + 1,
+                    Name = code,
+                    MaxHoursPerDay = GetDefaultMaxHoursPerDay(code, maxHoursBySubject.TryGetValue(code, out int maxHours) ? maxHours : 1),
+                    MinConsecutiveHours = GetDefaultMinConsecutiveHours(code),
+                    PreferDistributedSchedule = GetDefaultMinConsecutiveHours(code) == 1
+                })
+                .ToList();
+
+            result.Teachers = teacherNames
+                .Select((name, index) => new Teacher
+                {
+                    Id = index + 1,
+                    Name = name
+                })
+                .ToList();
+
+            var classesByName = result.Classes.ToDictionary(item => item.Name, StringComparer.OrdinalIgnoreCase);
+            var subjectsByCode = result.Subjects.ToDictionary(item => item.Name, StringComparer.OrdinalIgnoreCase);
+            var teachersByName = result.Teachers.ToDictionary(item => item.Name, StringComparer.OrdinalIgnoreCase);
+            var classRoomByClassSubject = classesRows
+                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => string.Join(", ", group.Select(row => row.Rooms).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct()),
+                    StringComparer.OrdinalIgnoreCase);
+            var classHoursByClassSubject = classesRows
+                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Sum(row => row.HoursPerWeek),
+                    StringComparer.OrdinalIgnoreCase);
+            var teacherRowsByClassSubject = teacherRows
+                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            int classSubjectId = 1;
+            foreach (var row in teacherRows.OrderBy(row => GetClassSortKey(row.ClassName)).ThenBy(row => row.SubjectCode).ThenBy(row => row.TeacherName))
+            {
+                if (!classesByName.TryGetValue(row.ClassName, out var classEntity) ||
+                    !subjectsByCode.TryGetValue(row.SubjectCode, out var subject) ||
+                    !teachersByName.TryGetValue(row.TeacherName, out var teacher))
+                {
+                    continue;
+                }
+
+                classRoomByClassSubject.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out string? rooms);
+                string key = BuildClassSubjectKey(row.ClassName, row.SubjectCode);
+                bool isParallelSplit = IsParallelSplit(row, classHoursByClassSubject, teacherRowsByClassSubject);
+                var languageGroup = GetLanguageGroup(row.ClassName, row.SubjectCode, row.HoursPerWeek, teacher.Id);
+
+                var classSubject = new ClassSubject
+                {
+                    Id = classSubjectId++,
+                    ClassId = classEntity.Id,
+                    SubjectId = subject.Id,
+                    TeacherId = teacher.Id,
+                    NumberOfHoursPerWeek = row.HoursPerWeek,
+                    ParallelGroupId = languageGroup != null ? $"LANG_CLASS_{row.ClassName}" : isParallelSplit ? key : null,
+                    SharedLessonGroupId = languageGroup?.SharedLessonGroupId,
+                    SynchronizedScheduleGroupId = languageGroup?.SynchronizedScheduleGroupId,
+                    DisplayAlias = languageGroup != null ? "Limba moderna 2" : null,
+                    PreferredClassroom = rooms,
+                    Class = classEntity,
+                    Subject = subject,
+                    Teacher = teacher
+                };
+
+                result.ClassSubjects.Add(classSubject);
+                classEntity.ClassSubjects.Add(classSubject);
+                teacher.ClassSubjects.Add(classSubject);
+            }
+
+            AddConsistencyWarnings(classesRows, teacherRows, result.Warnings);
+
+            return result;
+        }
+
+        private static ExcelWorksheetSnapshot GetRequiredWorksheet(ExcelWorkbookSnapshot workbook, string sheetName)
+        {
+            return workbook.Worksheets.FirstOrDefault(sheet => string.Equals(sheet.Name, sheetName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"Required worksheet '{sheetName}' was not found.");
+        }
+
+        private static List<ClassSummaryRow> ReadClassesRows(ExcelWorksheetSnapshot worksheet)
+        {
+            return worksheet.Cells
+                .Where(cell => cell.Row >= 5)
+                .GroupBy(cell => cell.Row)
+                .Select(group => new ClassSummaryRow(
+                    GetCellText(group, 1),
+                    GetCellText(group, 2),
+                    ParseHours(GetCellText(group, 3)),
+                    GetCellText(group, 4)))
+                .Where(row => !string.IsNullOrWhiteSpace(row.ClassName) &&
+                    !string.IsNullOrWhiteSpace(row.SubjectCode) &&
+                    row.HoursPerWeek > 0)
+                .ToList();
+        }
+
+        private static List<TeacherSummaryRow> ReadTeacherRows(ExcelWorksheetSnapshot worksheet)
+        {
+            return worksheet.Cells
+                .Where(cell => cell.Row >= 5)
+                .GroupBy(cell => cell.Row)
+                .Select(group => new TeacherSummaryRow(
+                    GetCellText(group, 1),
+                    GetCellText(group, 2),
+                    GetCellText(group, 3),
+                    ParseHours(GetCellText(group, 4))))
+                .Where(row => !string.IsNullOrWhiteSpace(row.TeacherName) &&
+                    !string.IsNullOrWhiteSpace(row.ClassName) &&
+                    !string.IsNullOrWhiteSpace(row.SubjectCode) &&
+                    row.HoursPerWeek > 0)
+                .ToList();
+        }
+
+        private static void AddConsistencyWarnings(
+            List<ClassSummaryRow> classesRows,
+            List<TeacherSummaryRow> teacherRows,
+            List<string> warnings)
+        {
+            var teacherHours = teacherRows
+                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Count() > 1 ? group.Max(row => row.HoursPerWeek) : group.Sum(row => row.HoursPerWeek),
+                    StringComparer.OrdinalIgnoreCase);
+
+            foreach (var row in classesRows.OrderBy(row => GetClassSortKey(row.ClassName)).ThenBy(row => row.SubjectCode))
+            {
+                teacherHours.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out int assignedHours);
+                if (assignedHours != row.HoursPerWeek)
+                {
+                    warnings.Add($"{row.ClassName} - {row.SubjectCode}: class summary has {row.HoursPerWeek}h, teacher summary has {assignedHours}h.");
+                }
+            }
+        }
+
+        private static string GetCellText(IEnumerable<ExcelCellSnapshot> rowCells, int column)
+        {
+            return rowCells.FirstOrDefault(cell => cell.Column == column)?.Text.Trim() ?? string.Empty;
+        }
+
+        private static int ParseHours(string text)
+        {
+            return int.TryParse(text, out int hours) ? hours : 0;
+        }
+
+        private static string BuildClassSubjectKey(string className, string subjectCode)
+        {
+            return $"{className.Trim()}|{subjectCode.Trim()}";
+        }
+
+        private static bool IsParallelSplit(
+            TeacherSummaryRow row,
+            IReadOnlyDictionary<string, int> classHoursByClassSubject,
+            IReadOnlyDictionary<string, List<TeacherSummaryRow>> teacherRowsByClassSubject)
+        {
+            string key = BuildClassSubjectKey(row.ClassName, row.SubjectCode);
+            if (!classHoursByClassSubject.TryGetValue(key, out int classHours) ||
+                !teacherRowsByClassSubject.TryGetValue(key, out var rows) ||
+                rows.Count <= 1)
+            {
+                return false;
+            }
+
+            int teacherHoursSum = rows.Sum(item => item.HoursPerWeek);
+            int largestTeacherHours = rows.Max(item => item.HoursPerWeek);
+
+            return teacherHoursSum > classHours && largestTeacherHours == classHours;
+        }
+
+        private static LanguageGroup? GetLanguageGroup(string className, string subjectCode, int hoursPerWeek, int teacherId)
+        {
+            if (!IsSecondForeignLanguageSubject(subjectCode) ||
+                !TryParseClassName(className, out int grade, out char section) ||
+                !TryGetLanguageChunk(grade, section, out int chunk))
+            {
+                return null;
+            }
+
+            return new LanguageGroup(
+                $"LANG_SYNC_{grade}_{chunk}_{hoursPerWeek}H",
+                $"LANG_SHARED_T{teacherId}_{grade}_{chunk}_{hoursPerWeek}H");
+        }
+
+        private static bool IsSecondForeignLanguageSubject(string subjectCode)
+        {
+            return subjectCode.Equals("FR", StringComparison.OrdinalIgnoreCase) ||
+                subjectCode.Equals("GER", StringComparison.OrdinalIgnoreCase) ||
+                subjectCode.Equals("FR/GER", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryGetLanguageChunk(int grade, char section, out int chunk)
+        {
+            char normalizedSection = char.ToUpperInvariant(section);
+            chunk = 0;
+
+            char lastSectionInFirstChunk = grade switch
+            {
+                9 => 'B',
+                10 => 'C',
+                11 => 'D',
+                12 => 'D',
+                _ => '\0'
+            };
+
+            if (lastSectionInFirstChunk == '\0')
+            {
+                return false;
+            }
+
+            chunk = normalizedSection <= lastSectionInFirstChunk ? 1 : 2;
+            return true;
+        }
+
+        private static bool TryParseClassName(string className, out int grade, out char section)
+        {
+            grade = 0;
+            section = '\0';
+
+            string trimmedClassName = className.Trim();
+            string digits = new string(trimmedClassName.TakeWhile(char.IsDigit).ToArray());
+            if (!int.TryParse(digits, out grade) || digits.Length >= trimmedClassName.Length)
+            {
+                return false;
+            }
+
+            section = trimmedClassName[digits.Length];
+            return char.IsLetter(section);
+        }
+
+        private static bool IsMorningShiftClass(string className)
+        {
+            if (!TryParseClassName(className, out int grade, out _))
+            {
+                return true;
+            }
+
+            return (grade >= 5 && grade <= 8) || grade >= 11;
+        }
+
+        private static int GetDefaultMaxHoursPerDay(string subjectCode, int maxWeeklyHours)
+        {
+            int minimumPossibleDailyLimit = Math.Max(1, (int)Math.Ceiling(maxWeeklyHours / (double)ClassDailyCapacityDays));
+
+            if (subjectCode.Equals("EDF", StringComparison.OrdinalIgnoreCase))
+            {
+                return Math.Max(2, minimumPossibleDailyLimit);
+            }
+
+            return minimumPossibleDailyLimit;
+        }
+
+        private static int GetDefaultMinConsecutiveHours(string subjectCode)
+        {
+            return subjectCode.Equals("EDF", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+        }
+
+        private static int GetClassSortKey(string className)
+        {
+            string digits = new string(className.TakeWhile(char.IsDigit).ToArray());
+            return int.TryParse(digits, out int grade) ? grade : int.MaxValue;
+        }
+
+        private readonly record struct ClassSummaryRow(string ClassName, string SubjectCode, int HoursPerWeek, string Rooms);
+        private readonly record struct TeacherSummaryRow(string TeacherName, string ClassName, string SubjectCode, int HoursPerWeek);
+        private readonly record struct LanguageGroup(string SynchronizedScheduleGroupId, string SharedLessonGroupId);
+    }
+}

@@ -56,7 +56,7 @@ namespace ProiectOrarV2.Algorithm.Models
             // Check for teacher conflicts (same teacher, same time)
             var teacherConflicts = TimeSlots
                 .GroupBy(ts => new { ts.ClassSubject.TeacherId, ts.Day, ts.Hour })
-                .Where(g => g.Count() > 1)
+                .Where(g => g.Count() > 1 && !IsAllowedSharedLesson(g.Select(timeSlot => timeSlot.ClassSubject)))
                 .ToList();
 
             foreach (var conflict in teacherConflicts)
@@ -68,7 +68,7 @@ namespace ProiectOrarV2.Algorithm.Models
             // Check for class conflicts (same class, same time)
             var classConflicts = TimeSlots
                 .GroupBy(ts => new { ts.ClassId, ts.Day, ts.Hour })
-                .Where(g => g.Count() > 1)
+                .Where(g => g.Count() > 1 && !IsAllowedParallelLesson(g.Select(timeSlot => timeSlot.ClassSubject)))
                 .ToList();
 
             foreach (var conflict in classConflicts)
@@ -99,13 +99,13 @@ namespace ProiectOrarV2.Algorithm.Models
 
             var classDailyLimitViolations = TimeSlots
                 .GroupBy(ts => new { ts.ClassId, ts.Day })
-                .Where(g => g.Count() > g.First().Class.MaxHoursPerDay)
+                .Where(g => CountTimetableHours(g) > g.First().Class.MaxHoursPerDay)
                 .ToList();
 
             foreach (var violation in classDailyLimitViolations)
             {
                 var classEntity = violation.First().Class;
-                conflicts.Add($"Class {classEntity.Name} has {violation.Count()} hours on {violation.Key.Day} but allows {classEntity.MaxHoursPerDay}");
+                conflicts.Add($"Class {classEntity.Name} has {CountTimetableHours(violation)} hours on {violation.Key.Day} but allows {classEntity.MaxHoursPerDay}");
             }
 
             var teacherUnavailableViolations = TimeSlots
@@ -139,7 +139,7 @@ namespace ProiectOrarV2.Algorithm.Models
             {
                 foreach (var day in GetSchoolDays())
                 {
-                    int scheduledHours = TimeSlots.Count(timeSlot => timeSlot.ClassId == classEntity.Id && timeSlot.Day == day);
+                    int scheduledHours = CountTimetableHours(TimeSlots.Where(timeSlot => timeSlot.ClassId == classEntity.Id && timeSlot.Day == day));
                     int targetHours = dailyLoadPlan.GetTargetHours(classEntity.Id, day);
 
                     if (scheduledHours != targetHours)
@@ -164,6 +164,7 @@ namespace ProiectOrarV2.Algorithm.Models
             {
                 var scheduledHours = classDay
                     .Select(timeSlot => timeSlot.Hour)
+                    .Distinct()
                     .OrderBy(hour => hour)
                     .ToList();
 
@@ -188,6 +189,33 @@ namespace ProiectOrarV2.Algorithm.Models
             yield return DayOfWeek.Wednesday;
             yield return DayOfWeek.Thursday;
             yield return DayOfWeek.Friday;
+        }
+
+        private static bool IsAllowedParallelLesson(IEnumerable<ClassSubject> classSubjects)
+        {
+            var groups = classSubjects
+                .Select(classSubject => classSubject.ParallelGroupId)
+                .Distinct()
+                .ToList();
+
+            return groups.Count == 1 && !string.IsNullOrWhiteSpace(groups[0]);
+        }
+
+        private static bool IsAllowedSharedLesson(IEnumerable<ClassSubject> classSubjects)
+        {
+            var groups = classSubjects
+                .Select(classSubject => classSubject.SharedLessonGroupId)
+                .Distinct()
+                .ToList();
+
+            return groups.Count == 1 && !string.IsNullOrWhiteSpace(groups[0]);
+        }
+
+        private static int CountTimetableHours(IEnumerable<TimeSlot> timeSlots)
+        {
+            return timeSlots
+                .GroupBy(timeSlot => new { timeSlot.ClassId, timeSlot.Day, timeSlot.Hour })
+                .Count();
         }
     }
 }

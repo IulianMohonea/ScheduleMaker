@@ -7,6 +7,7 @@ using OfficeOpenXml.Style;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.Localization;
+using ProiectOrarV2.Algorithm.ScheduleGrading;
 using System.Drawing;
 
 namespace ProiectOrarV2.Algorithm
@@ -133,6 +134,15 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells[$"B{row}"].Value = schedule.TimeSlots.Count;
             row++;
 
+            var grade = schedule.Grade();
+            worksheet.Cells[$"A{row}"].Value = t.TotalScore;
+            worksheet.Cells[$"B{row}"].Value = grade.TotalScore;
+            row++;
+
+            worksheet.Cells[$"A{row}"].Value = t.HardSubjectLatePenalty;
+            worksheet.Cells[$"B{row}"].Value = grade.HardSubjectLatePenalty;
+            row++;
+
             var uniqueTeachers = schedule.TimeSlots
                 .Select(ts => ts.ClassSubject.Teacher.Name)
                 .Distinct()
@@ -234,22 +244,32 @@ namespace ProiectOrarV2.Algorithm
                     DayOfWeek day = (DayOfWeek)((int)DayOfWeek.Monday + dayOffset);
                     int col = 2 + dayOffset;
 
-                    var lesson = classTimeSlots.FirstOrDefault(ts => ts.Day == day && ts.Hour == periodIndex);
+                    var lessons = classTimeSlots
+                        .Where(ts => ts.Day == day && ts.Hour == periodIndex)
+                        .OrderBy(ts => ts.ClassSubject.Subject.Name)
+                        .ToList();
                     
-                    if (lesson != null)
+                    if (lessons.Count > 0)
                     {
-                        string cellValue = $"{lesson.ClassSubject.Subject.Name}\n{lesson.ClassSubject.Teacher.Name}";
-                        if (!string.IsNullOrEmpty(lesson.Classroom))
-                        {
-                            cellValue += $"\n{t.RoomLabel} {lesson.Classroom}";
-                        }
+                        string cellValue = string.Join(
+                            "\n\n",
+                            lessons.Select(lesson =>
+                            {
+                                string value = $"{lesson.ClassSubject.Subject.Name}\n{lesson.ClassSubject.Teacher.Name}";
+                                if (!string.IsNullOrEmpty(lesson.Classroom))
+                                {
+                                    value += $"\n{t.RoomLabel} {lesson.Classroom}";
+                                }
+
+                                return value;
+                            }));
                         
                         worksheet.Cells[row, col].Value = cellValue;
                         worksheet.Cells[row, col].Style.WrapText = true;
                         worksheet.Cells[row, col].Style.VerticalAlignment = ExcelVerticalAlignment.Top;
                         
                         // Color code by subject (simple hash-based coloring)
-                        var color = GetSubjectColor(lesson.ClassSubject.Subject.Name);
+                        var color = GetSubjectColor(lessons[0].ClassSubject.Subject.Name);
                         worksheet.Cells[row, col].Style.Fill.PatternType = ExcelFillStyle.Solid;
                         worksheet.Cells[row, col].Style.Fill.BackgroundColor.SetColor(color);
                     }

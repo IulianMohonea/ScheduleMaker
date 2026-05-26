@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ProiectOrarV2.Algorithm.Import;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
@@ -12,6 +13,8 @@ namespace ProiectOrarV2.Algorithm
         public List<Teacher> Teachers { get; private set; } = new List<Teacher>();
         public List<Subject> Subjects { get; private set; } = new List<Subject>();
         public List<ClassSubject> ClassSubjects { get; private set; } = new List<ClassSubject>();
+        public ExcelWorkbookSnapshot? SourceWorkbook { get; private set; }
+        public List<string> ImportWarnings { get; private set; } = new List<string>();
 
         private readonly Dictionary<int, int[]> _teacherPoolsBySubject = new Dictionary<int, int[]>();
 
@@ -19,8 +22,14 @@ namespace ProiectOrarV2.Algorithm
         {
             if (!string.IsNullOrEmpty(GivenData))
             {
-                // If data is provided, read from CSV (placeholder)
-                ReadFromCSV();
+                if (IsExcelFile(GivenData))
+                {
+                    ReadFromExcel(GivenData);
+                }
+                else
+                {
+                    ReadFromCSV(GivenData);
+                }
             }
             else
             {
@@ -30,9 +39,29 @@ namespace ProiectOrarV2.Algorithm
         }
 
         // Placeholder for CSV reading implementation
-        private void ReadFromCSV()
+        private void ReadFromCSV(string filePath)
         {
-            // Intentionally left empty per requirements
+            throw new NotSupportedException($"CSV import is not implemented yet. Unsupported input: {filePath}");
+        }
+
+        private void ReadFromExcel(string filePath)
+        {
+            SourceWorkbook = new ExcelScheduleDataReader().ReadWorkbook(filePath);
+            var importResult = new ExcelScheduleDataImporter().Import(SourceWorkbook);
+
+            Classes = importResult.Classes;
+            Teachers = importResult.Teachers;
+            Subjects = importResult.Subjects;
+            ClassSubjects = importResult.ClassSubjects;
+            ImportWarnings = importResult.Warnings;
+        }
+
+        private static bool IsExcelFile(string filePath)
+        {
+            string extension = Path.GetExtension(filePath);
+            return string.Equals(extension, ".xlsx", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".xlsm", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".xls", StringComparison.OrdinalIgnoreCase);
         }
 
         // Populate the models with realistic sample data for grades 9-12, classes A-F.
@@ -257,7 +286,6 @@ namespace ProiectOrarV2.Algorithm
                 Teachers.First(teacher => teacher.Id == classSubject.TeacherId).ClassSubjects.Add(classSubject);
             }
         }
-
         private string GetProfileForSection(char section)
         {
             return section switch
@@ -271,6 +299,7 @@ namespace ProiectOrarV2.Algorithm
                 _ => "Teoretic"
             };
         }
+
 
         private int GetTeacherForSubject(int subjectId, int classId)
         {
@@ -318,6 +347,15 @@ namespace ProiectOrarV2.Algorithm
             }
 
             return curriculum
+                .Select(item =>
+                {
+                    if (grade == 9 && (item.Key == 11 || item.Key == 12))
+                    {
+                        return new KeyValuePair<int, int>(item.Key, 2);
+                    }
+
+                    return item;
+                })
                 .Where(item => item.Value > 0)
                 .Select(item => (item.Key, item.Value))
                 .ToList();
@@ -396,5 +434,6 @@ namespace ProiectOrarV2.Algorithm
                 curriculum[subjectId] = hours;
             }
         }
+
     }
 }

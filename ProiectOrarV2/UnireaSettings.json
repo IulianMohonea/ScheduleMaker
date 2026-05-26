@@ -1,6 +1,8 @@
 {
   "StartingHourMorning": 8,
-  "StartingHourAfternoon": 14,
+  "StartingHourAfternoon": 16,
   "Language": "ro-RO",
-  "ScheduleExportCount": 10
+  "ScheduleExportCount": 10,
+  "ScheduleCandidatePoolSize": 15,
+  "DataExcelPath": "Date_Reale.xlsx"
 }
