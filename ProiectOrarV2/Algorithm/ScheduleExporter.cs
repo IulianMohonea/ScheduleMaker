@@ -343,8 +343,12 @@ namespace ProiectOrarV2.Algorithm
                 }
                 currentRow++;
 
-                // Lessons sorted by day and hour
-                foreach (var lesson in teacherGroup.OrderBy(ts => ts.Day).ThenBy(ts => ts.Hour))
+                // Lessons sorted by day, then by actual clock hour (period index alone
+                // misorders teachers who mix morning- and afternoon-shift classes).
+                foreach (var lesson in teacherGroup
+                    .OrderBy(ts => ts.Day)
+                    .ThenBy(ts => _settings.GetClockHour(ts.Class, ts.Hour))
+                    .ThenBy(ts => ts.Hour))
                 {
                     int clockHour = _settings.GetClockHour(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(lesson.Day);
