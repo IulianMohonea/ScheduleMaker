@@ -18,7 +18,7 @@ namespace ProiectOrarV2.Algorithm
     public class ScheduleExporter
     {
         private const int DaysInWeek = 5; // Monday to Friday
-        private const string DefaultOutputFolder = @"C:\Users\alexa\Desktop\ExampleofSchedules";
+        private const string DefaultOutputFolder = @"C:\Users\IulianMohonea\PersonalStuff\Generated Schedules";
         private readonly SchoolSettings _settings;
         private readonly Translations _translations;
 

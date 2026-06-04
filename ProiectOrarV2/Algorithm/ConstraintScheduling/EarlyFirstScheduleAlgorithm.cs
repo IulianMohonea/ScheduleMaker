@@ -10,7 +10,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
     /// <summary>
     /// Builds complete schedules by trying the earliest valid time slots first.
     /// </summary>
-    public class EarlyFirstScheduleAlgorithm
+    public class EarlyFirstScheduleAlgorithm : IScheduleAlgorithm
     {
         private readonly ScheduleBlockFactory _blockFactory = new ScheduleBlockFactory();
         private readonly TeacherRestrictionHelper _teacherRestrictions = new TeacherRestrictionHelper(RuntimeSchoolSettings.Current);

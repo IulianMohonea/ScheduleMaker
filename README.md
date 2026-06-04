@@ -250,7 +250,7 @@ dotnet run --project ProiectOrarV2
 The app prints the sample data, generates a timetable, validates it, and exports an `.xlsx` file. By default, Excel files are created under:
 
 ```text
-C:\Users\alexa\Desktop\ExampleofSchedules
+C:\Users\IulianMohonea\PersonalStuff\Generated Schedules
 ```
 
 ## Still To Be Done
