@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="EPPlus" Version="5.8.14" />
+    <PackageReference Include="Google.OrTools" Version="9.15.6755" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,6 +2,7 @@ using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.ConstraintScheduling;
 using ProiectOrarV2.Algorithm.Import;
+using ProiectOrarV2.Algorithm.OrToolsScheduling;
 using ProiectOrarV2.Examples;
 
 Console.WriteLine("=== SCHOOL SCHEDULE MANAGEMENT SYSTEM ===\n");
@@ -162,7 +163,50 @@ if (args.Contains("--verify-best-generation"))
     return;
 }
 
+if (args.Contains("--verify-ortools-generation"))
+{
+    RuntimeSchoolSettings.Current = SettingsSelector.Load(SettingsProfile.UnireaSettings);
+    RuntimeSchoolSettings.CurrentAlgorithm = AlgorithmChoice.Google;
+
+    var startedAt = DateTime.Now;
+    var data = new GetData(DataPathResolver.Resolve(RuntimeSchoolSettings.Current.DataExcelPath));
+    var algorithm = new OrToolsScheduleAlgorithm();
+    // Smoke test: a couple of schedules is enough to exercise the solve + no-good-cut path.
+    int requestedIndex = Array.IndexOf(args, "--verify-ortools-generation") + 1;
+    int scheduleExportCount = requestedIndex > 0 && requestedIndex < args.Length && int.TryParse(args[requestedIndex], out int requested)
+        ? requested
+        : 2;
+    int candidatePoolSize = RuntimeSchoolSettings.Current.ScheduleCandidatePoolSize;
+    var schedules = algorithm.GenerateBestMany(data.Classes, data.ClassSubjects, scheduleExportCount, candidatePoolSize);
+    var schedule = schedules.FirstOrDefault();
+    var elapsed = DateTime.Now - startedAt;
+
+    int totalRequiredHours = data.ClassSubjects.Sum(classSubject => classSubject.NumberOfHoursPerWeek);
+
+    Console.WriteLine($"OR-Tools generation verification: requested={scheduleExportCount}, candidates={candidatePoolSize}, count={schedules.Count}, valid={schedule?.IsValid}, slots={schedule?.TimeSlots.Count ?? 0}, requiredHours~{totalRequiredHours}, elapsed={elapsed.TotalSeconds:0.0}s");
+
+    if (schedule != null)
+    {
+        Console.WriteLine($"Best grade (teacher gaps + hard-subject-late): {ProiectOrarV2.Algorithm.ScheduleGrading.ScheduleGradingExtensions.Grade(schedule).TotalScore}");
+
+        foreach (var error in schedule.GenerationErrors.Take(10))
+        {
+            Console.WriteLine($"Generation error: {error}");
+        }
+
+        foreach (var conflict in schedule.GetConflicts().Take(10))
+        {
+            Console.WriteLine($"Conflict: {conflict}");
+        }
+    }
+
+    return;
+}
+
 RuntimeSchoolSettings.Current = SettingsSelector.SelectFromConsole();
+Console.WriteLine();
+
+RuntimeSchoolSettings.CurrentAlgorithm = AlgorithmSelector.SelectFromConsole();
 Console.WriteLine();
 
 string? dataExcelPath = null;

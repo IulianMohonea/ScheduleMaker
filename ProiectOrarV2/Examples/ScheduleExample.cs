@@ -82,7 +82,8 @@ namespace ProiectOrarV2.Examples
             // Generate schedule using the ScheduleGenerator
             Console.WriteLine("\n\n=== GENERATING SCHEDULE ===\n");
             
-            var generator = new ScheduleGenerator(data);
+            var algorithm = ScheduleAlgorithmFactory.Create(RuntimeSchoolSettings.CurrentAlgorithm);
+            var generator = new ScheduleGenerator(data, algorithm);
             int candidatePoolSize = settings.ScheduleCandidatePoolSize;
             var generatedSchedules = generator.GenerateBestSchedules(settings.ScheduleExportCount, candidatePoolSize);
             var firstGeneratedSchedule = generatedSchedules.FirstOrDefault() ?? new Schedule();

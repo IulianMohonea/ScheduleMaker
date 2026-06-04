@@ -9,11 +9,17 @@ namespace ProiectOrarV2.Algorithm
     public class ScheduleGenerator
     {
         private readonly GetData _data;
-        private readonly EarlyFirstScheduleAlgorithm _algorithm = new EarlyFirstScheduleAlgorithm();
+        private readonly IScheduleAlgorithm _algorithm;
 
         public ScheduleGenerator(GetData data)
+            : this(data, new EarlyFirstScheduleAlgorithm())
+        {
+        }
+
+        public ScheduleGenerator(GetData data, IScheduleAlgorithm algorithm)
         {
             _data = data;
+            _algorithm = algorithm;
         }
 
         /// <summary>

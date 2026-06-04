@@ -18,7 +18,7 @@ namespace ProiectOrarV2.Algorithm
     public class ScheduleExporter
     {
         private const int DaysInWeek = 5; // Monday to Friday
-        private const string DefaultOutputFolder = @"C:\Users\alexa\Desktop\ExampleofSchedules";
+        private const string DefaultOutputFolder = @"C:\Users\IulianMohonea\PersonalStuff\Generated Schedules";
         private readonly SchoolSettings _settings;
         private readonly Translations _translations;
 
@@ -235,7 +235,7 @@ namespace ProiectOrarV2.Algorithm
                 int row = headerRow + periodIndex + 1;
                 int clockHour = _settings.GetClockHour(classEntity, periodIndex);
                 
-                worksheet.Cells[row, 1].Value = $"{periodIndex} ({clockHour}:00-{clockHour + 1}:00)";
+                worksheet.Cells[row, 1].Value = $"{clockHour}:00-{clockHour + 1}:00";
                 worksheet.Cells[row, 1].Style.Font.Bold = true;
 
                 // Fill in lessons for each day
@@ -343,12 +343,16 @@ namespace ProiectOrarV2.Algorithm
                 }
                 currentRow++;
 
-                // Lessons sorted by day and hour
-                foreach (var lesson in teacherGroup.OrderBy(ts => ts.Day).ThenBy(ts => ts.Hour))
+                // Lessons sorted by day, then by actual clock hour (period index alone
+                // misorders teachers who mix morning- and afternoon-shift classes).
+                foreach (var lesson in teacherGroup
+                    .OrderBy(ts => ts.Day)
+                    .ThenBy(ts => _settings.GetClockHour(ts.Class, ts.Hour))
+                    .ThenBy(ts => ts.Hour))
                 {
                     int clockHour = _settings.GetClockHour(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(lesson.Day);
-                    worksheet.Cells[currentRow, 2].Value = $"{lesson.Hour} ({clockHour}:00-{clockHour + 1}:00)";
+                    worksheet.Cells[currentRow, 2].Value = $"{clockHour}:00-{clockHour + 1}:00";
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
                     currentRow++;

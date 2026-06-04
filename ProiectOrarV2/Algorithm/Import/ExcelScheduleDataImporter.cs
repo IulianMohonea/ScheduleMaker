@@ -216,6 +216,15 @@ namespace ProiectOrarV2.Algorithm.Import
             IReadOnlyDictionary<string, int> classHoursByClassSubject,
             IReadOnlyDictionary<string, List<TeacherSummaryRow>> teacherRowsByClassSubject)
         {
+            // Only genuinely split subjects are co-taught in the same hour: the school
+            // encodes these as combined codes ("FR/GER", "MUZ/DES"). Single-code subjects
+            // such as MAT/INF/IST/ROM never run two teachers in parallel — when they list a
+            // second teacher it is an extra/auxiliary assignment that must occupy its own hour.
+            if (!IsCombinedSplitSubject(row.SubjectCode))
+            {
+                return false;
+            }
+
             string key = BuildClassSubjectKey(row.ClassName, row.SubjectCode);
             if (!classHoursByClassSubject.TryGetValue(key, out int classHours) ||
                 !teacherRowsByClassSubject.TryGetValue(key, out var rows) ||
@@ -242,6 +251,13 @@ namespace ProiectOrarV2.Algorithm.Import
             return new LanguageGroup(
                 $"LANG_SYNC_{grade}_{chunk}_{hoursPerWeek}H",
                 $"LANG_SHARED_T{teacherId}_{grade}_{chunk}_{hoursPerWeek}H");
+        }
+
+        // Combined codes ("FR/GER", "MUZ/DES") denote a class that splits into groups taught
+        // different subjects in the same hour — the only case where two teachers may overlap.
+        private static bool IsCombinedSplitSubject(string subjectCode)
+        {
+            return subjectCode.Contains('/');
         }
 
         private static bool IsSecondForeignLanguageSubject(string subjectCode)
