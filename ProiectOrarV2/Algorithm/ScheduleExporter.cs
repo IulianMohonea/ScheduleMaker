@@ -235,7 +235,7 @@ namespace ProiectOrarV2.Algorithm
                 int row = headerRow + periodIndex + 1;
                 int clockHour = _settings.GetClockHour(classEntity, periodIndex);
                 
-                worksheet.Cells[row, 1].Value = $"{periodIndex} ({clockHour}:00-{clockHour + 1}:00)";
+                worksheet.Cells[row, 1].Value = $"{clockHour}:00-{clockHour + 1}:00";
                 worksheet.Cells[row, 1].Style.Font.Bold = true;
 
                 // Fill in lessons for each day
@@ -348,7 +348,7 @@ namespace ProiectOrarV2.Algorithm
                 {
                     int clockHour = _settings.GetClockHour(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(lesson.Day);
-                    worksheet.Cells[currentRow, 2].Value = $"{lesson.Hour} ({clockHour}:00-{clockHour + 1}:00)";
+                    worksheet.Cells[currentRow, 2].Value = $"{clockHour}:00-{clockHour + 1}:00";
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
                     currentRow++;
