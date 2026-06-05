@@ -31,7 +31,14 @@ namespace ProiectOrarV2.Algorithm.Localization
             TeacherLabel = "Profesor:",
             DayLabel = "Zi",
             ClassLabel = "Clasa",
-            SubjectLabel = "Materie"
+            SubjectLabel = "Materie",
+            ClassesGridSheetPrefix = "Clase",
+            TeachersGridSheetPrefix = "Profesori",
+            RoomHeader = "SALA",
+            TeacherNumberHeader = "Nr.",
+            TeacherNameHeader = "Profesor",
+            ObservationsLabel = "Obs:",
+            GermanGroupsNote = "Grupele de germana la sala"
         };
     }
 }

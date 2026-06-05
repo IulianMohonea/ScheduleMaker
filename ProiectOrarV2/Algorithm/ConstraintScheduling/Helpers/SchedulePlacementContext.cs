@@ -157,9 +157,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                     }
                 }
 
-                foreach (int teacherId in placement.Block.ClassSubjects.Select(classSubject => classSubject.TeacherId).Distinct())
+                foreach (var teacherGroup in placement.Block.ClassSubjects.GroupBy(classSubject => classSubject.TeacherId))
                 {
-                    if (_occupiedTeachers.Contains(BuildSlotKey(teacherId, placement.Day, hour)))
+                    if (_occupiedTeachers.Contains(BuildTeacherSlotKey(teacherGroup.Key, teacherGroup.First().Class, placement.Day, hour)))
                     {
                         return false;
                     }
@@ -198,9 +198,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                     _occupiedClasses.Add(BuildSlotKey(classId, placement.Day, hour));
                 }
 
-                foreach (int teacherId in placement.Block.ClassSubjects.Select(classSubject => classSubject.TeacherId).Distinct())
+                foreach (var teacherGroup in placement.Block.ClassSubjects.GroupBy(classSubject => classSubject.TeacherId))
                 {
-                    _occupiedTeachers.Add(BuildSlotKey(teacherId, placement.Day, hour));
+                    _occupiedTeachers.Add(BuildTeacherSlotKey(teacherGroup.Key, teacherGroup.First().Class, placement.Day, hour));
                 }
             }
 
@@ -233,9 +233,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                     _occupiedClasses.Remove(BuildSlotKey(classId, placement.Day, hour));
                 }
 
-                foreach (int teacherId in placement.Block.ClassSubjects.Select(classSubject => classSubject.TeacherId).Distinct())
+                foreach (var teacherGroup in placement.Block.ClassSubjects.GroupBy(classSubject => classSubject.TeacherId))
                 {
-                    _occupiedTeachers.Remove(BuildSlotKey(teacherId, placement.Day, hour));
+                    _occupiedTeachers.Remove(BuildTeacherSlotKey(teacherGroup.Key, teacherGroup.First().Class, placement.Day, hour));
                 }
             }
 
@@ -313,6 +313,13 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private static string BuildSlotKey(int ownerId, DayOfWeek day, int hour)
         {
             return $"{ownerId}:{day}:{hour}";
+        }
+
+        // Teachers are booked against wall-clock time so a morning and an afternoon class that
+        // overlap (e.g. both at 13:00) collide even though their local period indices differ.
+        private string BuildTeacherSlotKey(int teacherId, Class classEntity, DayOfWeek day, int hour)
+        {
+            return BuildSlotKey(teacherId, day, _teacherRestrictions.GetClockHour(classEntity, hour));
         }
 
         private static string BuildDayKey(int ownerId, DayOfWeek day)

@@ -48,13 +48,13 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             var restrictions = new TeacherRestrictionHelper(RuntimeSchoolSettings.Current);
             var dailyLoadPlan = new ClassDailyLoadPlan(selectedClasses, selectedClassSubjects);
 
-            var blocks = OrToolsBlockBuilder.Build(selectedClassSubjects, out var blockErrors);
+            var blocks = OrToolsBlockBuilder.Build(selectedClassSubjects, RuntimeSchoolSettings.Current, out var blockErrors);
             if (blockErrors.Count > 0)
             {
                 return new List<Schedule> { BuildInvalidSchedule(selectedClassSubjects, blockErrors) };
             }
 
-            var model = OrToolsModelBuilder.Build(selectedClasses, selectedClassSubjects, blocks, dailyLoadPlan, restrictions);
+            var model = OrToolsModelBuilder.Build(selectedClasses, selectedClassSubjects, blocks, dailyLoadPlan, restrictions, RuntimeSchoolSettings.Current);
             if (model.HasErrors)
             {
                 return new List<Schedule> { BuildInvalidSchedule(selectedClassSubjects, model.BuildErrors) };

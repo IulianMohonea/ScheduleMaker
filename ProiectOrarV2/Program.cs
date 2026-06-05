@@ -203,10 +203,40 @@ if (args.Contains("--verify-ortools-generation"))
     return;
 }
 
+if (args.Contains("--verify-unirea-export"))
+{
+    RuntimeSchoolSettings.Current = SettingsSelector.Load(SettingsProfile.UnireaSettings);
+    RuntimeSchoolSettings.CurrentProfile = SettingsProfile.UnireaSettings;
+    RuntimeSchoolSettings.CurrentExcelFormat = ExcelFormat.OrarUnirea;
+
+    var verifyData = new GetData(DataPathResolver.Resolve(RuntimeSchoolSettings.Current.DataExcelPath));
+    var verifyAlgorithm = new EarlyFirstScheduleAlgorithm();
+    var verifySchedule = verifyAlgorithm.GenerateMany(verifyData.Classes, verifyData.ClassSubjects, 1).FirstOrDefault();
+
+    if (verifySchedule == null)
+    {
+        Console.WriteLine("Unirea export verification: no schedule generated.");
+        return;
+    }
+
+    string outputDirectory = Path.Combine(Path.GetTempPath(), "UnireaExportVerify");
+    Directory.CreateDirectory(outputDirectory);
+    string outputPath = Path.Combine(outputDirectory, "Orar_Unirea_Verify.xlsx");
+
+    var unireaExporter = new UnireaScheduleExporter();
+    string writtenPath = unireaExporter.ExportToExcel(verifySchedule, verifyData.Classes, outputPath);
+
+    Console.WriteLine($"Unirea export verification: valid={verifySchedule.IsValid}, slots={verifySchedule.TimeSlots.Count}, file={writtenPath}");
+    return;
+}
+
 RuntimeSchoolSettings.Current = SettingsSelector.SelectFromConsole();
 Console.WriteLine();
 
 RuntimeSchoolSettings.CurrentAlgorithm = AlgorithmSelector.SelectFromConsole();
+Console.WriteLine();
+
+RuntimeSchoolSettings.CurrentExcelFormat = ExcelFormatSelector.SelectFromConsole();
 Console.WriteLine();
 
 string? dataExcelPath = null;

@@ -15,7 +15,7 @@ namespace ProiectOrarV2.Algorithm
     /// <summary>
     /// Exports a schedule to an Excel file with formatted timetables for each class
     /// </summary>
-    public class ScheduleExporter
+    public class ScheduleExporter : IScheduleExporter
     {
         private const int DaysInWeek = 5; // Monday to Friday
         private const string DefaultOutputFolder = @"C:\Users\IulianMohonea\PersonalStuff\Generated Schedules";

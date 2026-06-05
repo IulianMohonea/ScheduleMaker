@@ -136,7 +136,7 @@ namespace ProiectOrarV2.Examples
             Console.WriteLine("\n\n=== EXPORTING TO EXCEL ===\n");
             try
             {
-                var exporter = new ScheduleExporter();
+                var exporter = ScheduleExporterFactory.Create(RuntimeSchoolSettings.CurrentExcelFormat);
                 var exportBatch = new ScheduleExportBatch(exporter);
                 var outputPaths = exportBatch.Export(schedulesToExport, data.Classes, RuntimeSchoolSettings.CurrentProfileName);
                 Console.WriteLine($"? {outputPaths.Count} schedule(s) exported successfully to:");
