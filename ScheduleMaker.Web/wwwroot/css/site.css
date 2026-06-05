@@ -1,0 +1,661 @@
+:root {
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --border: #d8dce0;
+    --accent: #2d6cdf;
+    --accent-dark: #1f4fa8;
+    --ok: #1c7c39;
+    --bad: #b3261e;
+    --muted: #5f6b76;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: #1c2127;
+}
+
+.page {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 1.5rem;
+}
+
+.app-title {
+    font-size: 1.6rem;
+    margin: 0 0 0.5rem;
+}
+
+.header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.zoom-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.zoom-control .zoom-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-weight: 600;
+    margin-right: 0.2rem;
+}
+
+.zoom-control .zoom-value {
+    min-width: 42px;
+    text-align: center;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.zoom-control button {
+    border: 1px solid var(--border);
+    background: #fff;
+    border-radius: 6px;
+    padding: 0.2rem 0.55rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    line-height: 1.1;
+}
+
+.zoom-control button:hover {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+}
+
+.top-nav {
+    display: flex;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.5rem;
+}
+
+.top-nav a {
+    text-decoration: none;
+    color: var(--muted);
+    font-weight: 600;
+    padding: 0.35rem 0.75rem;
+    border-radius: 6px;
+}
+
+.top-nav a:hover {
+    background: #eef1f5;
+    color: #1c2127;
+}
+
+.top-nav a.active {
+    background: var(--accent);
+    color: #fff;
+}
+
+.sub-nav {
+    display: flex;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.25rem;
+}
+
+.sub-nav a {
+    text-decoration: none;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 0.9rem;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: #fff;
+}
+
+.sub-nav a:hover {
+    border-color: var(--accent);
+    color: #1c2127;
+}
+
+.sub-nav a.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+}
+
+.menu-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 1rem;
+    margin-top: 0.75rem;
+}
+
+.menu-card {
+    display: block;
+    text-decoration: none;
+    color: inherit;
+    background: #f7f9fc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    position: relative;
+}
+
+.menu-card:hover {
+    border-color: var(--accent);
+    box-shadow: 0 1px 4px rgba(45, 108, 223, 0.18);
+}
+
+.menu-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--accent-dark);
+}
+
+.menu-desc {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 0.25rem;
+}
+
+.menu-count {
+    position: absolute;
+    top: 0.75rem;
+    right: 1rem;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: var(--muted);
+}
+
+.entity {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.85rem 1rem;
+    margin-bottom: 0.85rem;
+    background: #fcfdfe;
+}
+
+.entity-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.6rem;
+}
+
+.entity-name {
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.entity-meta {
+    font-size: 0.82rem;
+    color: var(--muted);
+}
+
+.add-assignment {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed var(--border);
+}
+
+.add-assignment .field {
+    min-width: 160px;
+}
+
+.panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.25rem;
+    margin-bottom: 1.25rem;
+}
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: flex-end;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 240px;
+}
+
+.field label {
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
+.field select,
+.field input[type="checkbox"] {
+    padding: 0.45rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 0.95rem;
+    background: #fff;
+}
+
+.checkbox-field {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: auto;
+}
+
+button.primary {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 0.6rem 1.4rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button.primary:hover {
+    background: var(--accent-dark);
+}
+
+button.primary:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+button.danger {
+    background: #fff;
+    color: var(--bad);
+    border: 1px solid #e7b4b0;
+    border-radius: 6px;
+    padding: 0.25rem 0.7rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    margin-left: auto;
+}
+
+button.danger:hover {
+    background: #fbe5e3;
+}
+
+.badge {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.badge.ok { background: #e2f3e7; color: var(--ok); }
+.badge.bad { background: #fbe5e3; color: var(--bad); }
+
+.summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+}
+
+.summary-grid .cell {
+    background: #f7f9fc;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.6rem 0.75rem;
+}
+
+.summary-grid .cell .label {
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+
+.summary-grid .cell .value {
+    font-size: 1.3rem;
+    font-weight: 700;
+}
+
+table.schedule {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+}
+
+table.schedule th,
+table.schedule td {
+    border: 1px solid var(--border);
+    padding: 0.4rem 0.6rem;
+    text-align: left;
+}
+
+table.schedule th {
+    background: #eef1f5;
+    position: sticky;
+    top: 0;
+}
+
+table.schedule tbody tr:nth-child(even) {
+    background: #fafbfc;
+}
+
+.list-warn {
+    margin: 0;
+    padding-left: 1.2rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.primary-link {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.primary-link:hover {
+    text-decoration: underline;
+}
+
+/* Timetable grid (Class / Teacher / Classroom views) */
+table.timetable {
+    border-collapse: collapse;
+    width: 100%;
+    table-layout: fixed;
+    font-size: 0.82rem;
+}
+
+table.timetable th,
+table.timetable td {
+    border: 1px solid var(--border);
+    vertical-align: top;
+    padding: 0.3rem;
+}
+
+table.timetable thead th {
+    background: #eef1f5;
+    text-align: center;
+    padding: 0.45rem 0.3rem;
+}
+
+.timetable .time-col {
+    width: 64px;
+    background: #f7f9fc;
+    text-align: center;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.tt-cell {
+    height: 56px;
+}
+
+/* Master grid: rows = entities, columns = day x hour */
+table.timetable.master {
+    table-layout: auto;
+}
+
+.timetable.master .day-head {
+    text-align: center;
+    border-left: 2px solid var(--muted);
+}
+
+.timetable.master .hour-head {
+    width: 46px;
+    min-width: 46px;
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-align: center;
+    font-weight: 600;
+}
+
+.timetable.master .row-head-col {
+    background: #eef1f5;
+    text-align: left;
+    min-width: 180px;
+}
+
+.timetable.master .row-head {
+    background: #f7f9fc;
+    text-align: left;
+    white-space: nowrap;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    font-weight: 600;
+    min-width: 180px;
+}
+
+.timetable.master .tt-cell {
+    width: 46px;
+    min-width: 46px;
+    height: auto;
+    font-size: 0.7rem;
+}
+
+/* Start each day's first hour with a heavier divider */
+.timetable.master .day-start {
+    border-left: 2px solid var(--muted);
+}
+
+/* ---- Post-its + drag/drop board ---- */
+.palette {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.postit {
+    position: relative;
+    width: 96px;
+    height: 68px;
+    border-radius: 6px;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+    padding: 4px 6px;
+    cursor: grab;
+    user-select: none;
+    overflow: hidden;
+}
+
+.postit:active {
+    cursor: grabbing;
+}
+
+.postit.disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.postit.selected {
+    outline: 3px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.postit .pi-class {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    transform: translateY(-50%);
+    text-align: center;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #1c2127;
+}
+
+.postit .pi-hours {
+    position: absolute;
+    bottom: 3px;
+    left: 5px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #1c2127;
+}
+
+.postit .pi-subject {
+    position: absolute;
+    bottom: 3px;
+    right: 5px;
+    font-size: 0.68rem;
+    color: #333;
+    max-width: 64px;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.postit.placed {
+    width: 100%;
+    height: 46px;
+    box-shadow: none;
+    cursor: default;
+}
+
+.postit.placed .pi-class {
+    top: 6px;
+    transform: none;
+    font-size: 0.82rem;
+}
+
+.postit.placed .pi-subject {
+    bottom: 3px;
+}
+
+.pi-remove {
+    position: absolute;
+    top: 1px;
+    right: 2px;
+    border: none;
+    background: transparent;
+    color: #555;
+    font-size: 0.85rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+}
+
+.pi-remove:hover {
+    color: var(--bad);
+}
+
+table.timetable.board .drop-cell {
+    position: relative;
+    height: 56px;
+    min-width: 130px;
+    background: #fcfdfe;
+}
+
+table.timetable.board .drop-cell:hover {
+    background: #f0f5ff;
+}
+
+/* A cell that can't take the currently-selected post-it */
+table.timetable.board .drop-cell.invalid {
+    background: #fdecea;
+    box-shadow: inset 0 0 0 1px #e7b4b0;
+}
+
+table.timetable.board .drop-cell.invalid:hover {
+    background: #fbdbd7;
+}
+
+/* Inline error shown next to the cell the user tried to place on */
+.cell-error {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    bottom: 100%;
+    margin-bottom: 2px;
+    z-index: 5;
+    background: var(--bad);
+    color: #fff;
+    font-size: 0.68rem;
+    line-height: 1.15;
+    padding: 2px 5px;
+    border-radius: 4px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.lesson {
+    background: #eaf1fd;
+    border: 1px solid #cdddf7;
+    border-radius: 5px;
+    padding: 0.25rem 0.35rem;
+    margin-bottom: 0.25rem;
+}
+
+.lesson:last-child {
+    margin-bottom: 0;
+}
+
+/* Placed lesson rendered as a colored post-it in the overview grid */
+.cell-lesson {
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 4px;
+    padding: 2px 4px;
+    margin-bottom: 2px;
+    line-height: 1.15;
+}
+
+.cell-lesson:last-child {
+    margin-bottom: 0;
+}
+
+.lesson-main {
+    font-weight: 700;
+    color: var(--accent-dark);
+}
+
+.lesson-sub {
+    color: #1c2127;
+}
+
+.lesson-room {
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.list-bad {
+    margin: 0;
+    padding-left: 1.2rem;
+    color: var(--bad);
+    font-size: 0.9rem;
+}
+
+.scroll {
+    max-height: 480px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+#blazor-error-ui {
+    display: none;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #fbe5e3;
+    color: var(--bad);
+    padding: 0.6rem 1.25rem;
+    box-shadow: 0 -1px 2px rgba(0,0,0,0.1);
+}
+
+#blazor-error-ui .reload,
+#blazor-error-ui .dismiss {
+    margin-left: 1rem;
+    cursor: pointer;
+}

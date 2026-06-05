@@ -1,0 +1,47 @@
+using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
+
+namespace ScheduleMaker.Web.Services
+{
+    /// <summary>
+    /// Everything the UI needs to render after a generation run, in place of the console output.
+    /// </summary>
+    public class ScheduleGenerationResult
+    {
+        public bool Succeeded { get; set; }
+        public string? DataPath { get; set; }
+
+        public Schedule? Schedule { get; set; }
+        public SchoolSettings? Settings { get; set; }
+
+        public int GeneratedCount { get; set; }
+        public int TeacherScheduleHoleCount { get; set; }
+
+        public int FixedLessonCount { get; set; }
+
+        // Lessons placed by hand in the Schedule editor and enforced as HARD pins.
+        public int ManualFixedCount { get; set; }
+
+        public List<string> FixedLessonWarnings { get; set; } = new();
+
+        public List<string> ImportWarnings { get; set; } = new();
+        public List<string> Conflicts { get; set; } = new();
+
+        public List<ScheduleSlotRow> Slots { get; set; } = new();
+
+        public List<string> ExportedPaths { get; set; } = new();
+        public string? ExportError { get; set; }
+    }
+
+    /// <summary>
+    /// A single rendered lesson row, flattened for display.
+    /// </summary>
+    public record ScheduleSlotRow(
+        string ClassName,
+        DayOfWeek Day,
+        int Period,
+        int ClockHour,
+        string Subject,
+        string Teacher,
+        string Classroom);
+}

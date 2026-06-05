@@ -1,0 +1,32 @@
+@page "/"
+@inject SchoolDataService DataService
+
+<PageTitle>School Schedule Maker</PageTitle>
+
+<h2>Menu</h2>
+
+<div class="panel">
+    <p class="list-warn">
+        @if (DataService.UsingExcel)
+        {
+            <text>Data source: <code>@DataService.SourcePath</code></text>
+        }
+        else
+        {
+            <text>Data source: built-in sample data (workbook not found).</text>
+        }
+    </p>
+
+    <div class="menu-grid">
+        <a class="menu-card" href="data">
+            <div class="menu-title">Data Management</div>
+            <div class="menu-desc">Import data, edit teachers / classes / subjects, or clean state</div>
+            <div class="menu-count">@(DataService.Data.Teachers.Count + DataService.Data.Classes.Count + DataService.Data.Subjects.Count)</div>
+        </a>
+        <a class="menu-card" href="generate">
+            <div class="menu-title">Generate schedule</div>
+            <div class="menu-desc">Run the scheduling engine and export</div>
+            <div class="menu-count">→</div>
+        </a>
+    </div>
+</div>

@@ -1,0 +1,152 @@
+@page "/teachers"
+@inject SchoolDataService DataService
+
+<PageTitle>Teachers</PageTitle>
+
+<h2>Teachers</h2>
+
+<DataSubNav />
+
+<div class="panel">
+    <h3>Add teacher</h3>
+    <div class="controls">
+        <div class="field">
+            <label for="newTeacher">Name</label>
+            <input id="newTeacher" @bind="_newName" @bind:event="oninput" placeholder="e.g. Popescu Ana" />
+        </div>
+        <button class="primary" @onclick="AddTeacher" disabled="@string.IsNullOrWhiteSpace(_newName)">Add</button>
+    </div>
+</div>
+
+<div class="panel">
+    <p class="list-warn">@DataService.Data.Teachers.Count teachers loaded.</p>
+
+    @foreach (var teacher in DataService.Data.Teachers.OrderBy(t => t.Name))
+    {
+        var totalHours = teacher.ClassSubjects.Sum(cs => cs.NumberOfHoursPerWeek);
+        var draft = GetDraft(teacher.Id);
+
+        <div class="entity">
+            <div class="entity-head">
+                <span class="entity-name">@teacher.Name</span>
+                <span class="entity-meta">ID @teacher.Id · @totalHours h/week@(teacher.IsLocked ? " · locked" : "")</span>
+                <button class="danger" @onclick="() => RemoveTeacher(teacher.Id)">Remove</button>
+            </div>
+
+            @if (teacher.ClassSubjects.Count == 0)
+            {
+                <p class="list-warn">No assignments.</p>
+            }
+            else
+            {
+                <table class="schedule">
+                    <thead>
+                        <tr>
+                            <th>Class</th>
+                            <th>Subject</th>
+                            <th>Hours/week</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var cs in teacher.ClassSubjects.OrderBy(cs => cs.Class.Name).ThenBy(cs => cs.Subject.Name))
+                        {
+                            <tr>
+                                <td>@cs.Class.Name</td>
+                                <td>@cs.Subject.Name</td>
+                                <td>@cs.NumberOfHoursPerWeek</td>
+                                <td><button class="danger" @onclick="() => RemoveAssignment(cs.Id)">Remove</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            <div class="controls add-assignment">
+                <div class="field">
+                    <label>Class</label>
+                    <select @bind="draft.ClassId">
+                        @foreach (var classEntity in DataService.Data.Classes.OrderBy(c => c.Name))
+                        {
+                            <option value="@classEntity.Id">@classEntity.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Subject</label>
+                    <select @bind="draft.SubjectId">
+                        @foreach (var subject in DataService.Data.Subjects.OrderBy(s => s.Name))
+                        {
+                            <option value="@subject.Id">@subject.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="field" style="min-width:120px;">
+                    <label>Hours/week</label>
+                    <input type="number" min="1" max="40" @bind="draft.Hours" />
+                </div>
+                <button class="primary" @onclick="() => AddAssignment(teacher.Id)"
+                        disabled="@(draft.ClassId == 0 || draft.SubjectId == 0)">
+                    Add class
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string _newName = string.Empty;
+
+    // One in-progress assignment row per teacher, kept across renders.
+    private readonly Dictionary<int, AssignmentDraft> _drafts = new();
+
+    private void AddTeacher()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            return;
+        }
+
+        DataService.AddTeacher(_newName);
+        _newName = string.Empty;
+    }
+
+    private void RemoveTeacher(int teacherId) => DataService.RemoveTeacher(teacherId);
+
+    private AssignmentDraft GetDraft(int teacherId)
+    {
+        if (!_drafts.TryGetValue(teacherId, out var draft))
+        {
+            draft = new AssignmentDraft
+            {
+                ClassId = DataService.Data.Classes.FirstOrDefault()?.Id ?? 0,
+                SubjectId = DataService.Data.Subjects.FirstOrDefault()?.Id ?? 0,
+                Hours = 1,
+            };
+            _drafts[teacherId] = draft;
+        }
+
+        return draft;
+    }
+
+    private void AddAssignment(int teacherId)
+    {
+        var draft = GetDraft(teacherId);
+        if (draft.ClassId == 0 || draft.SubjectId == 0)
+        {
+            return;
+        }
+
+        DataService.AddAssignment(teacherId, draft.ClassId, draft.SubjectId, draft.Hours);
+        draft.Hours = 1;
+    }
+
+    private void RemoveAssignment(int assignmentId) => DataService.RemoveAssignment(assignmentId);
+
+    private sealed class AssignmentDraft
+    {
+        public int ClassId { get; set; }
+        public int SubjectId { get; set; }
+        public int Hours { get; set; } = 1;
+    }
+}

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ProiectOrarV2\ProiectOrarV2.csproj" />
+  </ItemGroup>
+
+  <!--
+    The scheduling core resolves its input workbook and settings relative to the working
+    directory (see DataPathResolver / SettingsSelector). Copy the same files the console app
+    relies on so the web app can load data and the Unirea profile out of the box.
+  -->
+  <ItemGroup>
+    <None Include="..\ProiectOrarV2\UnireaSettings.json" Link="UnireaSettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\Date_Reale.xlsx" Link="Date_Reale.xlsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

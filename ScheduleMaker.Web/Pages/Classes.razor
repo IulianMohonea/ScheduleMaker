@@ -1,0 +1,107 @@
+@page "/classes"
+@inject SchoolDataService DataService
+
+<PageTitle>Classes</PageTitle>
+
+<h2>Classes</h2>
+
+<DataSubNav />
+
+<div class="panel">
+    <h3>Add class</h3>
+    <div class="controls">
+        <div class="field">
+            <label for="newName">Name</label>
+            <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="e.g. 10A" />
+        </div>
+        <div class="field">
+            <label for="newProfile">Profile</label>
+            <input id="newProfile" @bind="_newProfile" placeholder="e.g. Matematica-Informatica" />
+        </div>
+        <div class="field">
+            <label for="newShift">Shift</label>
+            <select id="newShift" @bind="_newIsMorning">
+                <option value="true">Morning</option>
+                <option value="false">Afternoon</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="newMax">Max hours/day</label>
+            <input id="newMax" type="number" min="1" max="12" @bind="_newMaxHoursPerDay" />
+        </div>
+        <button class="primary" @onclick="AddClass" disabled="@string.IsNullOrWhiteSpace(_newName)">Add</button>
+    </div>
+</div>
+
+<div class="panel">
+    <p class="list-warn">@DataService.Data.Classes.Count classes loaded.</p>
+
+    @foreach (var classEntity in DataService.Data.Classes.OrderBy(c => c.Name))
+    {
+        var totalHours = classEntity.ClassSubjects.Sum(cs => cs.NumberOfHoursPerWeek);
+
+        <div class="entity">
+            <div class="entity-head">
+                <span class="entity-name">@classEntity.Name</span>
+                <span class="entity-meta">
+                    ID @classEntity.Id ·
+                    @(string.IsNullOrWhiteSpace(classEntity.Profile) ? "no profile" : classEntity.Profile) ·
+                    @(classEntity.IsMorningShift ? "morning" : "afternoon") ·
+                    max @classEntity.MaxHoursPerDay h/day ·
+                    @totalHours h/week
+                </span>
+                <button class="danger" @onclick="() => RemoveClass(classEntity.Id)">Remove</button>
+            </div>
+
+            @if (classEntity.ClassSubjects.Count == 0)
+            {
+                <p class="list-warn">No subjects assigned.</p>
+            }
+            else
+            {
+                <table class="schedule">
+                    <thead>
+                        <tr>
+                            <th>Subject</th>
+                            <th>Teacher</th>
+                            <th>Hours/week</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var cs in classEntity.ClassSubjects.OrderBy(cs => cs.Subject.Name))
+                        {
+                            <tr>
+                                <td>@cs.Subject.Name</td>
+                                <td>@cs.Teacher.Name</td>
+                                <td>@cs.NumberOfHoursPerWeek</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private string _newName = string.Empty;
+    private string _newProfile = string.Empty;
+    private bool _newIsMorning = true;
+    private int _newMaxHoursPerDay = 6;
+
+    private void AddClass()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            return;
+        }
+
+        DataService.AddClass(_newName, _newProfile, _newIsMorning, _newMaxHoursPerDay);
+        _newName = string.Empty;
+        _newProfile = string.Empty;
+        _newIsMorning = true;
+        _newMaxHoursPerDay = 6;
+    }
+
+    private void RemoveClass(int classId) => DataService.RemoveClass(classId);
+}

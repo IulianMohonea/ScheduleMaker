@@ -1,0 +1,85 @@
+@page "/subjects"
+@inject SchoolDataService DataService
+
+<PageTitle>Subjects</PageTitle>
+
+<h2>Subjects</h2>
+
+<DataSubNav />
+
+<div class="panel">
+    <h3>Add subject</h3>
+    <div class="controls">
+        <div class="field">
+            <label for="newName">Name</label>
+            <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="e.g. Matematica" />
+        </div>
+        <div class="field">
+            <label for="newMax">Max hours/day</label>
+            <input id="newMax" type="number" min="1" max="12" @bind="_newMaxHoursPerDay" />
+        </div>
+        <div class="field">
+            <label for="newMin">Min consecutive</label>
+            <input id="newMin" type="number" min="1" max="12" @bind="_newMinConsecutive" />
+        </div>
+        <div class="field checkbox-field">
+            <input id="newPref" type="checkbox" @bind="_newPreferDistributed" />
+            <label for="newPref">Prefer distributed</label>
+        </div>
+        <button class="primary" @onclick="AddSubject" disabled="@string.IsNullOrWhiteSpace(_newName)">Add</button>
+    </div>
+</div>
+
+<div class="panel">
+    <p class="list-warn">@DataService.Data.Subjects.Count subjects loaded.</p>
+
+    <table class="schedule">
+        <thead>
+            <tr>
+                <th>Subject</th>
+                <th>Max hours/day</th>
+                <th>Min consecutive</th>
+                <th>Prefer distributed</th>
+                <th>Classes</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var subject in DataService.Data.Subjects.OrderBy(s => s.Name))
+            {
+                var classCount = DataService.Data.ClassSubjects.Count(cs => cs.SubjectId == subject.Id);
+                <tr>
+                    <td>@subject.Name</td>
+                    <td>@subject.MaxHoursPerDay</td>
+                    <td>@subject.MinConsecutiveHours</td>
+                    <td>@(subject.PreferDistributedSchedule ? "yes" : "no")</td>
+                    <td>@classCount</td>
+                    <td><button class="danger" @onclick="() => RemoveSubject(subject.Id)">Remove</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private string _newName = string.Empty;
+    private int _newMaxHoursPerDay = 1;
+    private int _newMinConsecutive = 1;
+    private bool _newPreferDistributed = true;
+
+    private void AddSubject()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            return;
+        }
+
+        DataService.AddSubject(_newName, _newMaxHoursPerDay, _newMinConsecutive, _newPreferDistributed);
+        _newName = string.Empty;
+        _newMaxHoursPerDay = 1;
+        _newMinConsecutive = 1;
+        _newPreferDistributed = true;
+    }
+
+    private void RemoveSubject(int subjectId) => DataService.RemoveSubject(subjectId);
+}

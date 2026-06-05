@@ -1,0 +1,125 @@
+@page "/data"
+@using Microsoft.AspNetCore.Components.Forms
+@inject SchoolDataService DataService
+
+<PageTitle>Data Management</PageTitle>
+
+<h2>Data Management</h2>
+
+<DataSubNav />
+
+<div class="panel">
+    <div class="summary-grid">
+        <div class="cell">
+            <div class="label">Teachers</div>
+            <div class="value">@DataService.Data.Teachers.Count</div>
+        </div>
+        <div class="cell">
+            <div class="label">Classes</div>
+            <div class="value">@DataService.Data.Classes.Count</div>
+        </div>
+        <div class="cell">
+            <div class="label">Subjects</div>
+            <div class="value">@DataService.Data.Subjects.Count</div>
+        </div>
+        <div class="cell">
+            <div class="label">Assignments</div>
+            <div class="value">@DataService.Data.ClassSubjects.Count</div>
+        </div>
+    </div>
+    <p class="list-warn">Current source: @DataService.SourceDescription</p>
+</div>
+
+<div class="panel">
+    <h3>Import / reset</h3>
+    <div class="controls">
+        <div class="field">
+            <label>Project workbook</label>
+            <button class="primary" @onclick="ImportFromProject" disabled="@_busy">
+                Import from project
+            </button>
+        </div>
+
+        <div class="field">
+            <label for="excelUpload">Upload an Excel file</label>
+            <InputFile id="excelUpload" OnChange="ImportFromExcel" accept=".xlsx,.xlsm,.xls" disabled="@_busy" />
+        </div>
+
+        <div class="field">
+            <label>Start over</label>
+            <button class="danger" @onclick="Clean" disabled="@_busy">Clean state</button>
+        </div>
+    </div>
+
+    @if (_busy)
+    {
+        <p class="list-warn">Importing…</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <p class="list-warn">@_message</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <p class="list-bad">@_error</p>
+    }
+</div>
+
+@code {
+    private bool _busy;
+    private string? _message;
+    private string? _error;
+
+    private void ImportFromProject()
+    {
+        Reset();
+        try
+        {
+            DataService.ImportFromProject();
+            _message = $"Loaded {DataService.Data.Teachers.Count} teachers, " +
+                       $"{DataService.Data.Classes.Count} classes, " +
+                       $"{DataService.Data.Subjects.Count} subjects from the project workbook.";
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task ImportFromExcel(InputFileChangeEventArgs e)
+    {
+        Reset();
+        _busy = true;
+
+        try
+        {
+            // 20 MB ceiling is well above any realistic timetable workbook.
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
+            await DataService.ImportFromExcelAsync(stream, e.File.Name);
+            _message = $"Loaded {DataService.Data.Teachers.Count} teachers, " +
+                       $"{DataService.Data.Classes.Count} classes, " +
+                       $"{DataService.Data.Subjects.Count} subjects from {e.File.Name}.";
+        }
+        catch (Exception ex)
+        {
+            _error = $"Import failed: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Clean()
+    {
+        Reset();
+        DataService.Clean();
+        _message = "Data cleared. The model is now empty.";
+    }
+
+    private void Reset()
+    {
+        _message = null;
+        _error = null;
+    }
+}

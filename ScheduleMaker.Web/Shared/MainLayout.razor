@@ -1,0 +1,36 @@
+@inherits LayoutComponentBase
+@using System.Globalization
+
+<main class="page">
+    <header>
+        <div class="header-row">
+            <h1 class="app-title">School Schedule Maker</h1>
+            <div class="zoom-control">
+                <span class="zoom-label">Page zoom</span>
+                <button @onclick="() => Zoom(-0.1)" title="Zoom out">−</button>
+                <span class="zoom-value">@ZoomPercent%</span>
+                <button @onclick="() => Zoom(0.1)" title="Zoom in">+</button>
+                <button @onclick="ResetZoom" title="Reset">Reset</button>
+            </div>
+        </div>
+        <nav class="top-nav">
+            <NavLink href="" Match="NavLinkMatch.All">Menu</NavLink>
+            <NavLink href="data">Data Management</NavLink>
+            <NavLink href="generate">Generate</NavLink>
+            <NavLink href="schedule">Schedule</NavLink>
+        </nav>
+    </header>
+    <article class="content" style="zoom:@ZoomCss">
+        @Body
+    </article>
+</main>
+
+@code {
+    private double _zoom = 1.0;
+
+    private int ZoomPercent => (int)Math.Round(_zoom * 100);
+    private string ZoomCss => _zoom.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private void Zoom(double delta) => _zoom = Math.Clamp(Math.Round(_zoom + delta, 2), 0.3, 1.5);
+    private void ResetZoom() => _zoom = 1.0;
+}

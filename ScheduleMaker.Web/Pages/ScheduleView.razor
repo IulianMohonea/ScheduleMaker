@@ -1,0 +1,504 @@
+@page "/schedule"
+@using System.Globalization
+@using ProiectOrarV2.Algorithm.Models
+@using ProiectOrarV2.Algorithm.Settings
+@inject ScheduleStateService ScheduleState
+@inject SchoolDataService DataService
+
+<PageTitle>Schedule</PageTitle>
+
+<h2>Schedule</h2>
+
+@{
+    var (firstHour, lastHour) = GetHourRange();
+    var hours = Enumerable.Range(firstHour, Math.Max(0, lastHour - firstHour + 1)).ToList();
+    var editTeacher = EditTeacher();
+}
+
+<div class="panel">
+    <div class="controls">
+        <div class="field">
+            <label>View by</label>
+            <select @bind="_perspective" @bind:after="OnPerspectiveChanged">
+                <option value="@Perspective.Teacher">Teacher</option>
+                <option value="@Perspective.Class">Class</option>
+                <option value="@Perspective.Classroom">Classroom</option>
+            </select>
+        </div>
+
+        @if (_perspective == Perspective.Teacher)
+        {
+            <div class="field" style="min-width:260px;">
+                <label>Edit teacher (drag &amp; drop)</label>
+                <select @bind="_editTeacherKey">
+                    <option value="">— overview (all teachers) —</option>
+                    @foreach (var teacher in DataService.Data.Teachers.OrderBy(t => t.Name))
+                    {
+                        <option value="@teacher.Id">@teacher.Name</option>
+                    }
+                </select>
+            </div>
+        }
+
+        <div class="field">
+            <label>Grid zoom</label>
+            <div class="zoom-control">
+                <button @onclick="() => GridZoom(-0.1)" title="Zoom out">−</button>
+                <span class="zoom-value">@GridZoomPercent%</span>
+                <button @onclick="() => GridZoom(0.1)" title="Zoom in">+</button>
+                <button @onclick="ResetGridZoom" title="Reset">Reset</button>
+            </div>
+        </div>
+    </div>
+
+    @if (ScheduleState.HasSchedule)
+    {
+        <p class="list-warn">Showing schedule@(string.IsNullOrWhiteSpace(ScheduleState.Label) ? "" : $" · {ScheduleState.Label}").</p>
+    }
+    else
+    {
+        <p class="list-warn">No schedule yet — drag post-its onto the grid to build one, or <a class="primary-link" href="generate">generate →</a></p>
+    }
+</div>
+
+<div class="grid-zoom" style="zoom:@GridZoomCss">
+
+@if (editTeacher is not null)
+{
+    @* ---- Teacher edit board: palette + drop grid ---- *@
+    <div class="panel">
+        <h3>@editTeacher.Name — classes</h3>
+        <p class="list-warn">Click a post-it then click an empty cell to place it — or drag it onto a cell.</p>
+        <div class="palette">
+            @foreach (var cs in editTeacher.ClassSubjects.OrderBy(c => c.Class.Name).ThenBy(c => c.Subject.Name))
+            {
+                var left = HoursLeft(cs);
+                var usable = left > 0;
+                <div class="postit @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "")"
+                     draggable="@(usable ? "true" : "false")"
+                     style="background:@SubjectColor(cs.SubjectId)"
+                     @onclick="() => OnPostitClick(cs.Id)"
+                     @ondragstart="() => OnDragStart(cs.Id)">
+                    <div class="pi-class">@cs.Class.Name</div>
+                    <div class="pi-hours" title="hours left">@left</div>
+                    <div class="pi-subject" title="@cs.Subject.Name">@cs.Subject.Name</div>
+                </div>
+            }
+        </div>
+    </div>
+
+    var selectedCs = _selectedClassSubjectId is null
+        ? null
+        : editTeacher.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
+
+    <div class="panel">
+        <h3>@editTeacher.Name — week</h3>
+        @if (selectedCs is not null)
+        {
+            <p class="list-warn">Cells shaded red can't take <strong>@selectedCs.Class.Name / @selectedCs.Subject.Name</strong>.</p>
+        }
+        <div class="scroll">
+            <table class="timetable board">
+                <thead>
+                    <tr>
+                        <th class="time-col">Time</th>
+                        @foreach (var day in Days)
+                        {
+                            <th>@day</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var hour in hours)
+                    {
+                        <tr>
+                            <th class="time-col">@hour:00</th>
+                            @foreach (var day in Days)
+                            {
+                                var placed = BoardSlots(editTeacher.Id, day, hour);
+                                var invalid = selectedCs is not null
+                                    && !ScheduleState.CanPlace(selectedCs, day, hour, ActiveSettings).Ok;
+                                var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
+                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "")"
+                                    @onclick="() => OnCellClick(day, hour)"
+                                    @ondragover:preventDefault="true"
+                                    @ondrop="() => OnDrop(day, hour)">
+                                    @foreach (var slot in placed)
+                                    {
+                                        <div class="postit placed" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
+                                            <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="remove">×</button>
+                                            <div class="pi-class">@slot.Class.Name</div>
+                                            <div class="pi-subject">@slot.ClassSubject.Subject.Name</div>
+                                        </div>
+                                    }
+                                    @if (showError)
+                                    {
+                                        <div class="cell-error">@_message</div>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else
+{
+    @* ---- Read-only master grid (all rows) ---- *@
+    var rows = GetRows();
+
+    @if (rows.Count == 0)
+    {
+        <div class="panel">
+            <p class="list-warn">
+                No @(_perspective.ToString().ToLowerInvariant())s to show.
+                @if (_perspective == Perspective.Classroom)
+                {
+                    <text>Classrooms appear once a schedule has lessons.</text>
+                }
+                else
+                {
+                    <text>Import data first on the <a class="primary-link" href="data">Data Management</a> page.</text>
+                }
+            </p>
+        </div>
+    }
+    else
+    {
+        <div class="panel">
+            <div class="scroll">
+                <table class="timetable master">
+                    <thead>
+                        <tr>
+                            <th rowspan="2" class="row-head-col">@_perspective</th>
+                            @foreach (var day in Days)
+                            {
+                                <th colspan="@hours.Count" class="day-head">@day</th>
+                            }
+                        </tr>
+                        <tr>
+                            @foreach (var day in Days)
+                            {
+                                @foreach (var hour in hours)
+                                {
+                                    <th class="hour-head @(hour == firstHour ? "day-start" : "")">@hour</th>
+                                }
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in rows)
+                        {
+                            <tr>
+                                <th class="row-head">@row.Label</th>
+                                @foreach (var day in Days)
+                                {
+                                    @foreach (var hour in hours)
+                                    {
+                                        var cellSlots = SlotsAt(row.Key, day, hour);
+                                        <td class="tt-cell @(hour == firstHour ? "day-start" : "")">
+                                            @foreach (var slot in cellSlots)
+                                            {
+                                                <div class="cell-lesson" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
+                                                    @foreach (var line in CellLines(slot))
+                                                    {
+                                                        <div class="@line.Css">@line.Text</div>
+                                                    }
+                                                </div>
+                                            }
+                                        </td>
+                                    }
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+
+</div>
+
+@code {
+    private enum Perspective { Teacher, Class, Classroom }
+
+    private static readonly DayOfWeek[] Days =
+    {
+        DayOfWeek.Monday,
+        DayOfWeek.Tuesday,
+        DayOfWeek.Wednesday,
+        DayOfWeek.Thursday,
+        DayOfWeek.Friday,
+    };
+
+    // Pastel palette; subjects are coloured by id so the same subject is always the same colour.
+    private static readonly string[] SubjectPalette =
+    {
+        "#ffd9d9", "#d9ecff", "#d9ffe1", "#fff3d9",
+        "#ecd9ff", "#d9fff9", "#ffe0f0", "#e8ffd9",
+    };
+
+    private Perspective _perspective = Perspective.Teacher;
+    private string _editTeacherKey = string.Empty;
+    private int? _dragClassSubjectId;
+    private int? _selectedClassSubjectId;
+    private string? _message;
+    private DayOfWeek? _errorDay;
+    private int? _errorHour;
+
+    private double _gridZoom = 1.0;
+    private int GridZoomPercent => (int)Math.Round(_gridZoom * 100);
+    private string GridZoomCss => _gridZoom.ToString("0.###", CultureInfo.InvariantCulture);
+    private void GridZoom(double delta) => _gridZoom = Math.Clamp(Math.Round(_gridZoom + delta, 2), 0.3, 1.5);
+    private void ResetGridZoom() => _gridZoom = 1.0;
+
+    private sealed record RowOption(string Key, string Label);
+    private sealed record CellLine(string Text, string Css);
+
+    private SchoolSettings ActiveSettings => ScheduleState.Settings ?? DataService.Settings;
+
+    private int ClockHour(TimeSlot slot) => ActiveSettings.GetClockHour(slot.Class, slot.Hour);
+
+    private static string SubjectColor(int subjectId) =>
+        SubjectPalette[Math.Abs(subjectId) % SubjectPalette.Length];
+
+    private void OnPerspectiveChanged()
+    {
+        _editTeacherKey = string.Empty;
+        _message = null;
+    }
+
+    // ---- Teacher edit board ----
+
+    private Teacher? EditTeacher()
+    {
+        if (_perspective != Perspective.Teacher || string.IsNullOrEmpty(_editTeacherKey))
+        {
+            return null;
+        }
+
+        return DataService.Data.Teachers.FirstOrDefault(t => t.Id.ToString() == _editTeacherKey);
+    }
+
+    private int HoursLeft(ClassSubject cs) => cs.NumberOfHoursPerWeek - ScheduleState.PlacedHours(cs.Id);
+
+    private List<TimeSlot> BoardSlots(int teacherId, DayOfWeek day, int clockHour)
+    {
+        if (!ScheduleState.HasSchedule)
+        {
+            return new List<TimeSlot>();
+        }
+
+        return ScheduleState.Current!.TimeSlots
+            .Where(ts => ts.ClassSubject.TeacherId == teacherId && ts.Day == day && ClockHour(ts) == clockHour)
+            .ToList();
+    }
+
+    private void OnDragStart(int classSubjectId) => _dragClassSubjectId = classSubjectId;
+
+    // Selecting a post-it lets you click an empty cell to place it (alternative to dragging).
+    private void OnPostitClick(int classSubjectId)
+    {
+        ClearError();
+        _selectedClassSubjectId = _selectedClassSubjectId == classSubjectId ? (int?)null : classSubjectId;
+    }
+
+    private void ClearError()
+    {
+        _message = null;
+        _errorDay = null;
+        _errorHour = null;
+    }
+
+    private void SetCellError(DayOfWeek day, int hour, string? message)
+    {
+        _message = message;
+        _errorDay = day;
+        _errorHour = hour;
+    }
+
+    private void OnDrop(DayOfWeek day, int clockHour)
+    {
+        var draggedId = _dragClassSubjectId;
+        _dragClassSubjectId = null;
+        Place(draggedId, day, clockHour);
+    }
+
+    private void OnCellClick(DayOfWeek day, int clockHour)
+    {
+        // Only acts when a post-it is selected; otherwise clicking a cell does nothing.
+        if (_selectedClassSubjectId is not null)
+        {
+            Place(_selectedClassSubjectId, day, clockHour);
+        }
+    }
+
+    // Shared placement path for both drag-drop and click-to-place.
+    private void Place(int? classSubjectId, DayOfWeek day, int clockHour)
+    {
+        ClearError();
+        var teacher = EditTeacher();
+        if (teacher is null || classSubjectId is null)
+        {
+            return;
+        }
+
+        var cs = teacher.ClassSubjects.FirstOrDefault(c => c.Id == classSubjectId);
+        if (cs is null)
+        {
+            return;
+        }
+
+        if (HoursLeft(cs) <= 0)
+        {
+            SetCellError(day, clockHour, $"No hours left for {cs.Class.Name} / {cs.Subject.Name}.");
+            return;
+        }
+
+        ScheduleState.EnsureEditable(ActiveSettings, DataService.Data.ClassSubjects);
+        var (ok, error) = ScheduleState.Place(cs, day, clockHour, ActiveSettings);
+        if (!ok)
+        {
+            SetCellError(day, clockHour, error);
+            return;
+        }
+
+        // Drop the selection once the post-it is used up so it can't be placed again.
+        if (HoursLeft(cs) <= 0 && _selectedClassSubjectId == cs.Id)
+        {
+            _selectedClassSubjectId = null;
+        }
+    }
+
+    private void RemoveSlot(int timeSlotId) => ScheduleState.RemoveSlot(timeSlotId);
+
+    // ---- Read-only master grid ----
+
+    private List<RowOption> GetRows()
+    {
+        switch (_perspective)
+        {
+            case Perspective.Teacher:
+            {
+                var teachers = DataService.Data.Teachers.AsEnumerable();
+                if (!teachers.Any() && ScheduleState.HasSchedule)
+                {
+                    teachers = ScheduleState.Current!.TimeSlots
+                        .Select(s => s.ClassSubject.Teacher).DistinctBy(t => t.Id);
+                }
+
+                return teachers.OrderBy(t => t.Name)
+                    .Select(t => new RowOption(t.Id.ToString(), t.Name)).ToList();
+            }
+
+            case Perspective.Class:
+            {
+                var classes = DataService.Data.Classes.AsEnumerable();
+                if (!classes.Any() && ScheduleState.HasSchedule)
+                {
+                    classes = ScheduleState.Current!.TimeSlots
+                        .Select(s => s.Class).DistinctBy(c => c.Id);
+                }
+
+                return classes.OrderBy(c => c.Name)
+                    .Select(c => new RowOption(c.Id.ToString(), c.Name)).ToList();
+            }
+
+            case Perspective.Classroom:
+            {
+                if (!ScheduleState.HasSchedule)
+                {
+                    return new List<RowOption>();
+                }
+
+                return ScheduleState.Current!.TimeSlots
+                    .Select(s => s.Classroom)
+                    .Where(room => !string.IsNullOrWhiteSpace(room))
+                    .Distinct()
+                    .OrderBy(room => room)
+                    .Select(room => new RowOption(room, room))
+                    .ToList();
+            }
+
+            default:
+                return new List<RowOption>();
+        }
+    }
+
+    private (int First, int Last) GetHourRange()
+    {
+        var settings = ActiveSettings;
+        int first = int.MaxValue;
+        int last = int.MinValue;
+
+        foreach (var classEntity in DataService.Data.Classes)
+        {
+            int start = settings.GetStartingHour(classEntity);
+            int end = start + Math.Max(1, classEntity.MaxHoursPerDay) - 1;
+            first = Math.Min(first, start);
+            last = Math.Max(last, end);
+        }
+
+        if (ScheduleState.HasSchedule)
+        {
+            foreach (var slot in ScheduleState.Current!.TimeSlots)
+            {
+                int clockHour = ClockHour(slot);
+                first = Math.Min(first, clockHour);
+                last = Math.Max(last, clockHour);
+            }
+        }
+
+        if (first == int.MaxValue)
+        {
+            first = settings.StartingHourMorning;
+            last = settings.StartingHourMorning + 7;
+        }
+
+        return (first, last);
+    }
+
+    private List<TimeSlot> SlotsAt(string rowKey, DayOfWeek day, int clockHour)
+    {
+        if (!ScheduleState.HasSchedule)
+        {
+            return new List<TimeSlot>();
+        }
+
+        var slots = ScheduleState.Current!.TimeSlots.Where(s => s.Day == day && ClockHour(s) == clockHour);
+
+        slots = _perspective switch
+        {
+            Perspective.Teacher => slots.Where(s => s.ClassSubject.TeacherId.ToString() == rowKey),
+            Perspective.Class => slots.Where(s => s.ClassId.ToString() == rowKey),
+            Perspective.Classroom => slots.Where(s => s.Classroom == rowKey),
+            _ => Enumerable.Empty<TimeSlot>(),
+        };
+
+        return slots.ToList();
+    }
+
+    private IEnumerable<CellLine> CellLines(TimeSlot slot)
+    {
+        switch (_perspective)
+        {
+            case Perspective.Teacher:
+                yield return new CellLine(slot.Class.Name, "lesson-main");
+                yield return new CellLine(slot.ClassSubject.Subject.Name, "lesson-sub");
+                break;
+
+            case Perspective.Class:
+                yield return new CellLine(slot.ClassSubject.Subject.Name, "lesson-main");
+                yield return new CellLine(slot.ClassSubject.Teacher.Name, "lesson-sub");
+                break;
+
+            case Perspective.Classroom:
+                yield return new CellLine(slot.ClassSubject.Subject.Name, "lesson-main");
+                yield return new CellLine(slot.Class.Name, "lesson-sub");
+                break;
+        }
+    }
+}

@@ -1,0 +1,238 @@
+@page "/generate"
+@using ProiectOrarV2.Algorithm.Settings
+@inject ScheduleGenerationService GenerationService
+@inject ScheduleStateService ScheduleState
+@inject NavigationManager Navigation
+
+<PageTitle>Generate schedule</PageTitle>
+
+<h2>Generate schedule</h2>
+
+<div class="panel">
+    <div class="controls">
+        <div class="field">
+            <label for="profile">Settings profile</label>
+            <select id="profile" @bind="_profile">
+                @foreach (var profile in Enum.GetValues<SettingsProfile>())
+                {
+                    <option value="@profile">@DescribeProfile(profile)</option>
+                }
+            </select>
+        </div>
+
+        <div class="field">
+            <label for="algorithm">Algorithm</label>
+            <select id="algorithm" @bind="_algorithm">
+                @foreach (var algorithm in Enum.GetValues<AlgorithmChoice>())
+                {
+                    <option value="@algorithm">@DescribeAlgorithm(algorithm)</option>
+                }
+            </select>
+        </div>
+
+        <div class="field">
+            <label for="format">Excel format</label>
+            <select id="format" @bind="_excelFormat">
+                @foreach (var format in Enum.GetValues<ExcelFormat>())
+                {
+                    <option value="@format">@DescribeFormat(format)</option>
+                }
+            </select>
+        </div>
+
+        <div class="field checkbox-field">
+            <input id="export" type="checkbox" @bind="_exportToExcel" />
+            <label for="export">Export to Excel</label>
+        </div>
+
+        <button class="primary" @onclick="GenerateAsync" disabled="@_isRunning">
+            @(_isRunning ? "Generating…" : "Generate schedule")
+        </button>
+    </div>
+</div>
+
+@if (_result is not null)
+{
+    var result = _result;
+
+    <div class="panel">
+        <h2>
+            Result
+            @if (result.Succeeded)
+            {
+                <span class="badge ok">Valid</span>
+            }
+            else
+            {
+                <span class="badge bad">Failed</span>
+            }
+        </h2>
+
+        @if (result.Succeeded)
+        {
+            <div class="summary-grid">
+                <div class="cell">
+                    <div class="label">Schedules generated</div>
+                    <div class="value">@result.GeneratedCount</div>
+                </div>
+                <div class="cell">
+                    <div class="label">Lessons (best)</div>
+                    <div class="value">@result.Slots.Count</div>
+                </div>
+                <div class="cell">
+                    <div class="label">Teacher schedule holes</div>
+                    <div class="value">@result.TeacherScheduleHoleCount</div>
+                </div>
+                <div class="cell">
+                    <div class="label">Conflicts</div>
+                    <div class="value">@result.Conflicts.Count</div>
+                </div>
+                <div class="cell">
+                    <div class="label">Pinned (fixed) lessons</div>
+                    <div class="value">@result.FixedLessonCount</div>
+                </div>
+                <div class="cell">
+                    <div class="label">Manual HARD lessons</div>
+                    <div class="value">@result.ManualFixedCount</div>
+                </div>
+            </div>
+        }
+
+        @if (result.Succeeded)
+        {
+            <p><a class="primary-link" href="schedule">View schedule →</a></p>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(result.DataPath))
+        {
+            <p class="list-warn">Data: @result.DataPath</p>
+        }
+
+        @if (result.ExportedPaths.Count > 0)
+        {
+            <p>Exported @result.ExportedPaths.Count file(s) to: <code>@System.IO.Path.GetDirectoryName(result.ExportedPaths[0])</code></p>
+        }
+        @if (!string.IsNullOrWhiteSpace(result.ExportError))
+        {
+            <p class="list-bad">Excel export error: @result.ExportError</p>
+        }
+    </div>
+
+    @if (result.Conflicts.Count > 0)
+    {
+        <div class="panel">
+            <h3>Conflicts / generation errors</h3>
+            <ul class="list-bad">
+                @foreach (var conflict in result.Conflicts)
+                {
+                    <li>@conflict</li>
+                }
+            </ul>
+        </div>
+    }
+
+    @if (result.ImportWarnings.Count > 0 || result.FixedLessonWarnings.Count > 0)
+    {
+        <div class="panel">
+            <h3>Warnings</h3>
+            <ul class="list-warn">
+                @foreach (var warning in result.ImportWarnings)
+                {
+                    <li>@warning</li>
+                }
+                @foreach (var warning in result.FixedLessonWarnings)
+                {
+                    <li>@warning</li>
+                }
+            </ul>
+        </div>
+    }
+
+    @if (result.Slots.Count > 0)
+    {
+        <div class="panel">
+            <h3>Best schedule</h3>
+            <div class="scroll">
+                <table class="schedule">
+                    <thead>
+                        <tr>
+                            <th>Class</th>
+                            <th>Day</th>
+                            <th>Period</th>
+                            <th>Time</th>
+                            <th>Subject</th>
+                            <th>Teacher</th>
+                            <th>Room</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var slot in result.Slots)
+                        {
+                            <tr>
+                                <td>@slot.ClassName</td>
+                                <td>@slot.Day</td>
+                                <td>@slot.Period</td>
+                                <td>@slot.ClockHour:00–@(slot.ClockHour + 1):00</td>
+                                <td>@slot.Subject</td>
+                                <td>@slot.Teacher</td>
+                                <td>@slot.Classroom</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private SettingsProfile _profile = SettingsProfile.DefaultSettings;
+    private AlgorithmChoice _algorithm = AlgorithmChoice.Legacy;
+    private ExcelFormat _excelFormat = ExcelFormat.Legacy;
+    private bool _exportToExcel;
+
+    private bool _isRunning;
+    private ScheduleGenerationResult? _result;
+
+    private async Task GenerateAsync()
+    {
+        _isRunning = true;
+        _result = null;
+
+        // Generation (especially OR-Tools) can take seconds; keep the UI responsive.
+        _result = await Task.Run(() =>
+            GenerationService.Generate(_profile, _algorithm, _excelFormat, _exportToExcel));
+
+        // Make the best schedule available to the Schedule view.
+        if (_result.Succeeded && _result.Schedule is not null && _result.Settings is not null)
+        {
+            ScheduleState.Set(
+                _result.Schedule,
+                _result.Settings,
+                $"{DescribeProfile(_profile)} · {DescribeAlgorithm(_algorithm)}");
+        }
+
+        _isRunning = false;
+    }
+
+    private static string DescribeProfile(SettingsProfile profile) => profile switch
+    {
+        SettingsProfile.DefaultSettings => "Default settings",
+        SettingsProfile.UnireaSettings => "Unirea settings",
+        _ => profile.ToString()
+    };
+
+    private static string DescribeAlgorithm(AlgorithmChoice algorithm) => algorithm switch
+    {
+        AlgorithmChoice.Legacy => "Legacy (early-first search)",
+        AlgorithmChoice.Google => "Google (OR-Tools CP-SAT)",
+        _ => algorithm.ToString()
+    };
+
+    private static string DescribeFormat(ExcelFormat format) => format switch
+    {
+        ExcelFormat.Legacy => "Legacy (overview + per-class + teacher)",
+        ExcelFormat.OrarUnirea => "Orar Unirea (one sheet per day)",
+        _ => format.ToString()
+    };
+}
