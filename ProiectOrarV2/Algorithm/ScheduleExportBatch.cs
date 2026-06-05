@@ -5,9 +5,9 @@ namespace ProiectOrarV2.Algorithm
     public class ScheduleExportBatch
     {
         private const string DefaultOutputRoot = @"C:\Users\IulianMohonea\PersonalStuff\Generated Schedules";
-        private readonly ScheduleExporter _exporter;
+        private readonly IScheduleExporter _exporter;
 
-        public ScheduleExportBatch(ScheduleExporter exporter)
+        public ScheduleExportBatch(IScheduleExporter exporter)
         {
             _exporter = exporter;
         }

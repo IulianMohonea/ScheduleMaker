@@ -17,6 +17,14 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
             return CanTeach(classSubject.Teacher, classSubject.Class, day, periodIndex);
         }
 
+        // Converts a class's local period index into its wall-clock hour, accounting for the
+        // class's shift starting hour. Two classes on different shifts share a clock hour when
+        // their shifts overlap, even though their local period indices differ.
+        public int GetClockHour(Class classEntity, int periodIndex)
+        {
+            return _settings.GetClockHour(classEntity, periodIndex);
+        }
+
         public bool CanTeach(Teacher teacher, Class classEntity, DayOfWeek day, int periodIndex)
         {
             return GetRestrictionViolation(teacher, classEntity, day, periodIndex) == null;

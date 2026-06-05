@@ -1,5 +1,6 @@
 using Google.OrTools.Sat;
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
+using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
@@ -17,6 +18,9 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
     {
         // Wall-clock budget per solve. Multiple "best" schedules cost one solve each.
         private const int TimeLimitSeconds = 30;
+
+        // HARD pre-placed lessons read from OrarFix.xlsx. Empty => fully automatic generation.
+        public IReadOnlyList<FixedAssignment> FixedAssignments { get; set; } = Array.Empty<FixedAssignment>();
 
         public Schedule Generate(IEnumerable<Class> classes, IEnumerable<ClassSubject> allClassSubjects)
         {
@@ -48,13 +52,13 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             var restrictions = new TeacherRestrictionHelper(RuntimeSchoolSettings.Current);
             var dailyLoadPlan = new ClassDailyLoadPlan(selectedClasses, selectedClassSubjects);
 
-            var blocks = OrToolsBlockBuilder.Build(selectedClassSubjects, out var blockErrors);
+            var blocks = OrToolsBlockBuilder.Build(selectedClassSubjects, RuntimeSchoolSettings.Current, out var blockErrors);
             if (blockErrors.Count > 0)
             {
                 return new List<Schedule> { BuildInvalidSchedule(selectedClassSubjects, blockErrors) };
             }
 
-            var model = OrToolsModelBuilder.Build(selectedClasses, selectedClassSubjects, blocks, dailyLoadPlan, restrictions);
+            var model = OrToolsModelBuilder.Build(selectedClasses, selectedClassSubjects, blocks, dailyLoadPlan, restrictions, RuntimeSchoolSettings.Current, FixedAssignments);
             if (model.HasErrors)
             {
                 return new List<Schedule> { BuildInvalidSchedule(selectedClassSubjects, model.BuildErrors) };

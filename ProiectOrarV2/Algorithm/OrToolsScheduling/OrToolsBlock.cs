@@ -14,14 +14,14 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
     {
         private readonly Dictionary<int, string?> _parallelKeyByClass = new Dictionary<int, string?>();
 
-        public OrToolsBlock(IReadOnlyList<ClassSubject> classSubjects, int length, int sequence)
+        public OrToolsBlock(IReadOnlyList<ClassSubject> classSubjects, int length, int sequence, int maxPeriodExclusive)
         {
             ClassSubjects = classSubjects;
             Length = length;
             Sequence = sequence;
             ClassIds = classSubjects.Select(classSubject => classSubject.ClassId).Distinct().ToArray();
             TeacherIds = classSubjects.Select(classSubject => classSubject.TeacherId).Distinct().ToArray();
-            MaxPeriodExclusive = classSubjects.Min(classSubject => classSubject.Class.MaxHoursPerDay);
+            MaxPeriodExclusive = maxPeriodExclusive;
 
             foreach (var classSubject in classSubjects)
             {
@@ -52,7 +52,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
         // Distinct teachers this block keeps busy (one each per covered period).
         public int[] TeacherIds { get; }
 
-        // A placement's covered periods must all be < this value (tightest member class limit).
+        // A placement's covered periods must all be < this value (tightest member class
+        // scheduling window, which for afternoon classes extends past MaxHoursPerDay).
         public int MaxPeriodExclusive { get; }
 
         /// <summary>

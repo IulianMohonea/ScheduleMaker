@@ -30,5 +30,14 @@ namespace ProiectOrarV2.Algorithm.Localization
         public string DayLabel { get; set; } = "Day";
         public string ClassLabel { get; set; } = "Class";
         public string SubjectLabel { get; set; } = "Subject";
+
+        // Labels used by the "Orar Unirea" day-grid export.
+        public string ClassesGridSheetPrefix { get; set; } = "Classes";
+        public string TeachersGridSheetPrefix { get; set; } = "Teachers";
+        public string RoomHeader { get; set; } = "ROOM";
+        public string TeacherNumberHeader { get; set; } = "No.";
+        public string TeacherNameHeader { get; set; } = "Teacher";
+        public string ObservationsLabel { get; set; } = "Notes:";
+        public string GermanGroupsNote { get; set; } = "German groups in room";
     }
 }

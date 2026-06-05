@@ -52,17 +52,22 @@ namespace ProiectOrarV2.Algorithm.Models
             TeacherRestrictionHelper teacherRestrictions)
         {
             var conflicts = GenerationErrors.ToList();
+            var settings = RuntimeSchoolSettings.Current;
 
-            // Check for teacher conflicts (same teacher, same time)
+            // Check for teacher conflicts (same teacher, same time). Time is compared by
+            // wall-clock hour rather than the per-class local period index: morning and
+            // afternoon shifts start at different hours, so the same local period maps to
+            // different clock hours (and different local periods can map to the same clock
+            // hour). Comparing clock hours catches a teacher booked across overlapping shifts.
             var teacherConflicts = TimeSlots
-                .GroupBy(ts => new { ts.ClassSubject.TeacherId, ts.Day, ts.Hour })
+                .GroupBy(ts => new { ts.ClassSubject.TeacherId, ts.Day, ClockHour = settings.GetClockHour(ts.Class, ts.Hour) })
                 .Where(g => g.Count() > 1 && !IsAllowedSharedLesson(g.Select(timeSlot => timeSlot.ClassSubject)))
                 .ToList();
 
             foreach (var conflict in teacherConflicts)
             {
                 var teacher = conflict.First().ClassSubject.Teacher.Name;
-                conflicts.Add($"Teacher {teacher} has multiple classes at {conflict.Key.Day} Hour {conflict.Key.Hour}");
+                conflicts.Add($"Teacher {teacher} has multiple classes at {conflict.Key.Day} {conflict.Key.ClockHour}:00");
             }
 
             // Check for class conflicts (same class, same time)
@@ -168,12 +173,14 @@ namespace ProiectOrarV2.Algorithm.Models
                     .OrderBy(hour => hour)
                     .ToList();
 
-                for (int index = 0; index < scheduledHours.Count; index++)
+                // Lessons must form one contiguous run with no internal gaps. The run need not
+                // start at the first period: afternoon classes may begin later when a shared
+                // classroom is still occupied by the morning class.
+                for (int index = 1; index < scheduledHours.Count; index++)
                 {
-                    int expectedHour = index;
-                    if (scheduledHours[index] != expectedHour)
+                    if (scheduledHours[index] != scheduledHours[index - 1] + 1)
                     {
-                        conflicts.Add($"Class {classDay.Key.Name} has a hole on {classDay.Key.Day}: expected Hour {expectedHour} before Hour {scheduledHours[index]}");
+                        conflicts.Add($"Class {classDay.Key.Name} has a hole on {classDay.Key.Day}: gap between Hour {scheduledHours[index - 1]} and Hour {scheduledHours[index]}");
                         break;
                     }
                 }

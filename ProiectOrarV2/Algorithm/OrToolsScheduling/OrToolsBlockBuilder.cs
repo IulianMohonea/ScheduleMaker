@@ -1,5 +1,6 @@
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 {
@@ -16,7 +17,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
     /// </summary>
     internal static class OrToolsBlockBuilder
     {
-        public static List<OrToolsBlock> Build(List<ClassSubject> classSubjects, out List<string> errors)
+        public static List<OrToolsBlock> Build(List<ClassSubject> classSubjects, SchoolSettings settings, out List<string> errors)
         {
             errors = new List<string>();
             var blocks = new List<OrToolsBlock>();
@@ -26,7 +27,9 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 var factory = new ScheduleBlockFactory();
                 foreach (var block in factory.BuildBlocks(classSubjects))
                 {
-                    blocks.Add(new OrToolsBlock(block.ClassSubjects, block.Length, block.Sequence));
+                    // The tightest member's scheduling window bounds where the block may be placed.
+                    int maxPeriodExclusive = block.ClassSubjects.Min(classSubject => settings.GetScheduleWindowPeriods(classSubject.Class));
+                    blocks.Add(new OrToolsBlock(block.ClassSubjects, block.Length, block.Sequence, maxPeriodExclusive));
                 }
             }
             catch (InvalidOperationException exception)

@@ -1,5 +1,7 @@
 using ProiectOrarV2.Algorithm;
+using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.OrToolsScheduling;
 using ProiectOrarV2.Algorithm.ScheduleGrading;
 using ProiectOrarV2.Algorithm.Settings;
 
@@ -17,6 +19,10 @@ namespace ProiectOrarV2.Examples
             // Load data
             var data = new GetData(dataPath);
             var settings = RuntimeSchoolSettings.Current;
+
+            // Load any HARD pre-placed lessons (OrarFix.xlsx). Empty/missing => full auto.
+            var fixedSchedule = new FixedScheduleReader().Read(
+                DataPathResolver.Resolve(settings.OrarFixExcelPath), data, settings);
 
             Console.WriteLine("=== SCHOOL SCHEDULE DATA ===\n");
             if (!string.IsNullOrWhiteSpace(dataPath))
@@ -83,6 +89,27 @@ namespace ProiectOrarV2.Examples
             Console.WriteLine("\n\n=== GENERATING SCHEDULE ===\n");
             
             var algorithm = ScheduleAlgorithmFactory.Create(RuntimeSchoolSettings.CurrentAlgorithm);
+
+            if (fixedSchedule.Assignments.Count > 0 || fixedSchedule.Warnings.Count > 0)
+            {
+                Console.WriteLine($"Fixed (HARD) lessons from OrarFix: {fixedSchedule.Assignments.Count} pinned.");
+                foreach (var warning in fixedSchedule.Warnings.Take(20))
+                {
+                    Console.WriteLine($"  - {warning}");
+                }
+
+                Console.WriteLine();
+            }
+
+            if (algorithm is OrToolsScheduleAlgorithm orToolsAlgorithm)
+            {
+                orToolsAlgorithm.FixedAssignments = fixedSchedule.Assignments;
+            }
+            else if (fixedSchedule.Assignments.Count > 0)
+            {
+                Console.WriteLine("Note: OrarFix pins are only enforced by the Google (OR-Tools) algorithm; they were ignored for the selected engine.\n");
+            }
+
             var generator = new ScheduleGenerator(data, algorithm);
             int candidatePoolSize = settings.ScheduleCandidatePoolSize;
             var generatedSchedules = generator.GenerateBestSchedules(settings.ScheduleExportCount, candidatePoolSize);
@@ -136,7 +163,7 @@ namespace ProiectOrarV2.Examples
             Console.WriteLine("\n\n=== EXPORTING TO EXCEL ===\n");
             try
             {
-                var exporter = new ScheduleExporter();
+                var exporter = ScheduleExporterFactory.Create(RuntimeSchoolSettings.CurrentExcelFormat);
                 var exportBatch = new ScheduleExportBatch(exporter);
                 var outputPaths = exportBatch.Export(schedulesToExport, data.Classes, RuntimeSchoolSettings.CurrentProfileName);
                 Console.WriteLine($"? {outputPaths.Count} schedule(s) exported successfully to:");
