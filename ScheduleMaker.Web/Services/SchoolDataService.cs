@@ -1,13 +1,17 @@
+using System.Text.Json;
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
+using ScheduleMaker.Web.Data;
 
 namespace ScheduleMaker.Web.Services
 {
     /// <summary>
-    /// Loads the imported school data (classes, teachers, subjects) once and caches it, so the
-    /// browse pages share a single <see cref="GetData"/> instance. The source is the same Excel
-    /// workbook the rest of the app uses, resolved with the existing <see cref="DataPathResolver"/>.
+    /// Owns the active "Profile" (a named, isolated saved dataset) and everything tied to it: the
+    /// editable catalog (<see cref="GetData"/>) plus the <see cref="ProfileRunState"/> — the settings
+    /// the run used, the last Generate choices, and the schedule. The catalog and the run state are
+    /// loaded from SQLite on profile switch and every edit/import/generation is written straight back,
+    /// so one profile is a complete, self-contained snapshot of a run.
     /// </summary>
     public class SchoolDataService
     {
@@ -15,51 +19,548 @@ namespace ScheduleMaker.Web.Services
         private const string DefaultWorkbook = "Date_Reale.xlsx";
 
         private readonly object _gate = new();
+        private readonly ProfileRepository _repo;
+
+        private bool _initialized;
         private GetData? _data;
+        private ProfileRunState _runState = new();
+        private Schedule? _activeSchedule;
+        private List<TimeSlot> _activeSlots = new();
+        private List<DataProfileEntity> _profiles = new();
+        private int _activeProfileId;
+
+        public SchoolDataService(ProfileRepository repo)
+        {
+            _repo = repo;
+        }
+
+        /// <summary>Raised whenever the active dataset changes (switch, import, clean, removal).</summary>
+        public event Action? ActiveProfileChanged;
 
         public string? SourcePath { get; private set; }
         public bool UsingExcel { get; private set; }
 
         // Settings that match the loaded data, used to map period indices to clock hours and to
-        // know the morning/afternoon start hours when drawing the timetable grid.
-        public SchoolSettings Settings { get; private set; } = new SchoolSettings();
+        // know the morning/afternoon start hours when drawing the timetable grid. Backed by the
+        // active profile's run state so it is persisted and restored with the rest of the run.
+        public SchoolSettings Settings
+        {
+            get
+            {
+                EnsureInitialized();
+                return _runState.Settings;
+            }
+        }
 
         /// <summary>Human-readable description of where the current data came from.</summary>
-        public string SourceDescription { get; private set; } =
-            "No data loaded yet — use \"Import from project\" or upload an Excel file.";
+        public string SourceDescription { get; private set; } = "No data loaded yet.";
 
         public GetData Data
         {
             get
             {
-                if (_data is null)
-                {
-                    lock (_gate)
-                    {
-                        // Start empty: the project workbook is only loaded when the user asks for it.
-                        _data ??= CreateEmpty();
-                    }
-                }
-
-                return _data;
+                EnsureInitialized();
+                return _data!;
             }
         }
 
-        /// <summary>Drop the cache so the next access re-reads the workbook from disk.</summary>
-        public void Reload()
+        // --- Run state exposed to the schedule view / generate page ----------------------
+
+        /// <summary>The active profile's saved schedule (rebuilt against the live graph), or null.</summary>
+        public Schedule? ActiveSchedule
+        {
+            get
+            {
+                EnsureInitialized();
+                return _activeSchedule;
+            }
+        }
+
+        public string? ActiveScheduleLabel
+        {
+            get
+            {
+                EnsureInitialized();
+                return _runState.ScheduleLabel;
+            }
+        }
+
+        public SettingsProfile LastSettingsProfile
+        {
+            get { EnsureInitialized(); return _runState.SettingsProfile; }
+        }
+
+        public AlgorithmChoice LastAlgorithm
+        {
+            get { EnsureInitialized(); return _runState.Algorithm; }
+        }
+
+        public ExcelFormat LastExcelFormat
+        {
+            get { EnsureInitialized(); return _runState.ExcelFormat; }
+        }
+
+        // --- Profiles --------------------------------------------------------------------
+
+        public IReadOnlyList<DataProfileEntity> Profiles
+        {
+            get
+            {
+                EnsureInitialized();
+                return _profiles;
+            }
+        }
+
+        public int ActiveProfileId
+        {
+            get
+            {
+                EnsureInitialized();
+                return _activeProfileId;
+            }
+        }
+
+        public string ActiveProfileName =>
+            Profiles.FirstOrDefault(p => p.Id == ActiveProfileId)?.Name ?? "—";
+
+        /// <summary>Load a different saved profile as the active dataset.</summary>
+        public void SwitchProfile(int profileId)
         {
             lock (_gate)
             {
-                _data = Load();
+                EnsureInitializedLocked();
+                if (_profiles.All(p => p.Id != profileId))
+                {
+                    return;
+                }
+
+                LoadActive(profileId);
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>Create a new, empty profile and switch to it.</summary>
+        public DataProfileEntity CreateProfile(string name)
+        {
+            DataProfileEntity created;
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                created = _repo.CreateProfile(name);
+                _profiles = _repo.ListProfiles();
+                LoadActive(created.Id);
+            }
+
+            RaiseChanged();
+            return created;
+        }
+
+        public void RenameProfile(int profileId, string name)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                _repo.RenameProfile(profileId, name);
+                _profiles = _repo.ListProfiles();
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>Copy an existing profile (data + run state) under a new name and switch to it.</summary>
+        public DataProfileEntity DuplicateProfile(int sourceProfileId, string newName)
+        {
+            DataProfileEntity copy;
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                copy = _repo.DuplicateProfile(sourceProfileId, newName);
+                _profiles = _repo.ListProfiles();
+                LoadActive(copy.Id);
+            }
+
+            RaiseChanged();
+            return copy;
+        }
+
+        /// <summary>
+        /// Delete a profile. If it was the active one, fall back to another profile (creating a new
+        /// empty "Default" if it was the last).
+        /// </summary>
+        public void DeleteProfile(int profileId)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                _repo.DeleteProfile(profileId);
+                _profiles = _repo.ListProfiles();
+
+                if (_activeProfileId == profileId)
+                {
+                    if (_profiles.Count == 0)
+                    {
+                        var def = _repo.CreateProfile("Default");
+                        _profiles = _repo.ListProfiles();
+                        LoadActive(def.Id);
+                    }
+                    else
+                    {
+                        LoadActive(_profiles[0].Id);
+                    }
+                }
+            }
+
+            RaiseChanged();
+        }
+
+        // --- Schedule + run-state persistence (called by ScheduleStateService) -----------
+
+        /// <summary>
+        /// Persist the schedule (slots + metadata) and, if supplied, the settings it was built with
+        /// to the active profile's run state. Does not raise <see cref="ActiveProfileChanged"/> — the
+        /// caller already holds the live schedule, so re-broadcasting would loop.
+        /// </summary>
+        public void PersistSchedule(Schedule? schedule, SchoolSettings? settings, string? label)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+
+                if (settings is not null)
+                {
+                    _runState.Settings = settings;
+                }
+
+                _runState.ScheduleLabel = label;
+
+                if (schedule is { } s && s.TimeSlots.Count > 0)
+                {
+                    _runState.ScheduleCreatedAt = s.CreatedAt;
+                    _runState.ScheduleScore = s.Score;
+                    _runState.ScheduleIsValid = s.IsValid;
+                    _runState.ScheduleErrors = s.GenerationErrors?.ToList() ?? new();
+                    _runState.Slots = s.TimeSlots.Select(ToSlotState).ToList();
+                    _activeSchedule = s;
+                    _activeSlots = s.TimeSlots;
+                }
+                else
+                {
+                    ResetScheduleRunState();
+                }
+
+                _repo.SaveRunState(_activeProfileId, _runState);
             }
         }
 
+        // --- Schedule snapshots ----------------------------------------------------------
+
+        /// <summary>Named, restorable checkpoints of the schedule for the active profile.</summary>
+        public IReadOnlyList<ScheduleSnapshot> Snapshots
+        {
+            get { EnsureInitialized(); return _runState.Snapshots; }
+        }
+
+        /// <summary>
+        /// Save the current schedule as a named checkpoint. Returns null if there is no schedule to
+        /// capture.
+        /// </summary>
+        public ScheduleSnapshot? SaveSnapshot(string name)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                if (_runState.Slots.Count == 0)
+                {
+                    return null;
+                }
+
+                var snapshot = new ScheduleSnapshot
+                {
+                    Id = NextId(_runState.Snapshots.Select(s => s.Id)),
+                    Name = string.IsNullOrWhiteSpace(name)
+                        ? $"Snapshot {_runState.Snapshots.Count + 1}"
+                        : name.Trim(),
+                    CreatedAt = DateTime.Now,
+                    Settings = CloneSettings(_runState.Settings),
+                    ScheduleLabel = _runState.ScheduleLabel,
+                    ScheduleScore = _runState.ScheduleScore,
+                    ScheduleIsValid = _runState.ScheduleIsValid,
+                    ScheduleErrors = _runState.ScheduleErrors.ToList(),
+                    Slots = _runState.Slots.Select(CloneSlot).ToList(),
+                };
+
+                _runState.Snapshots.Add(snapshot);
+                _repo.SaveRunState(_activeProfileId, _runState);
+                return snapshot;
+            }
+        }
+
+        /// <summary>Replace the current schedule with the contents of a saved snapshot.</summary>
+        public void RestoreSnapshot(int snapshotId)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var snapshot = _runState.Snapshots.FirstOrDefault(s => s.Id == snapshotId);
+                if (snapshot is null)
+                {
+                    return;
+                }
+
+                _runState.Settings = CloneSettings(snapshot.Settings);
+                _runState.ScheduleLabel = snapshot.ScheduleLabel ?? snapshot.Name;
+                _runState.ScheduleCreatedAt = snapshot.CreatedAt;
+                _runState.ScheduleScore = snapshot.ScheduleScore;
+                _runState.ScheduleIsValid = snapshot.ScheduleIsValid;
+                _runState.ScheduleErrors = snapshot.ScheduleErrors.ToList();
+                _runState.Slots = snapshot.Slots.Select(CloneSlot).ToList();
+                RebuildActiveSchedule();
+                _repo.SaveRunState(_activeProfileId, _runState);
+            }
+
+            RaiseChanged();
+        }
+
+        public void DeleteSnapshot(int snapshotId)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                if (_runState.Snapshots.RemoveAll(s => s.Id == snapshotId) > 0)
+                {
+                    _repo.SaveRunState(_activeProfileId, _runState);
+                }
+            }
+        }
+
+        private static SchoolSettings CloneSettings(SchoolSettings settings) =>
+            JsonSerializer.Deserialize<SchoolSettings>(JsonSerializer.Serialize(settings)) ?? new SchoolSettings();
+
+        private static SlotState CloneSlot(SlotState s) => new()
+        {
+            Id = s.Id,
+            ClassId = s.ClassId,
+            ClassSubjectId = s.ClassSubjectId,
+            Day = s.Day,
+            Hour = s.Hour,
+            Classroom = s.Classroom,
+        };
+
+        /// <summary>Remember the Generate page selections for this profile.</summary>
+        public void SaveGenerateSelections(SettingsProfile profile, AlgorithmChoice algorithm, ExcelFormat format)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                _runState.SettingsProfile = profile;
+                _runState.Algorithm = algorithm;
+                _runState.ExcelFormat = format;
+                _repo.SaveRunState(_activeProfileId, _runState);
+            }
+        }
+
+        // --- Initialization --------------------------------------------------------------
+
+        private void EnsureInitialized()
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+            }
+        }
+
+        private void EnsureInitializedLocked()
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            _profiles = _repo.ListProfiles();
+            if (_profiles.Count == 0)
+            {
+                var def = _repo.CreateProfile("Default");
+                _profiles = _repo.ListProfiles();
+                _activeProfileId = def.Id;
+            }
+            else
+            {
+                _activeProfileId = _profiles[0].Id;
+            }
+
+            _initialized = true;
+            LoadActive(_activeProfileId);
+        }
+
+        // Loads the given profile (catalog + run state + schedule) into memory. Caller holds _gate.
+        private void LoadActive(int profileId)
+        {
+            _activeProfileId = profileId;
+
+            var loaded = _repo.LoadProfile(profileId);
+            SortData(loaded);
+            _data = loaded;
+
+            _runState = _repo.LoadRunState(profileId);
+            RebuildActiveSchedule();
+
+            SourcePath = null;
+            UsingExcel = false;
+
+            int total = loaded.Teachers.Count + loaded.Classes.Count + loaded.Subjects.Count;
+            SourceDescription = total == 0
+                ? $"Profile '{ActiveProfileName}' — empty."
+                : $"Profile '{ActiveProfileName}' — {loaded.Teachers.Count} teachers, " +
+                  $"{loaded.Classes.Count} classes, {loaded.Subjects.Count} subjects.";
+        }
+
+        // Rebuild the live Schedule from the run state's stored slots, linked to the current graph.
+        private void RebuildActiveSchedule()
+        {
+            _activeSlots = BuildSlots(_data!, _runState.Slots);
+            if (_activeSlots.Count == 0)
+            {
+                _activeSchedule = null;
+                return;
+            }
+
+            _activeSchedule = new Schedule
+            {
+                TimeSlots = _activeSlots,
+                RequiredClassSubjects = _data!.ClassSubjects.ToList(),
+                CreatedAt = _runState.ScheduleCreatedAt ?? DateTime.Now,
+                Score = _runState.ScheduleScore,
+                IsValid = _runState.ScheduleIsValid,
+                GenerationErrors = _runState.ScheduleErrors.ToList(),
+            };
+        }
+
+        private void ResetScheduleRunState()
+        {
+            _runState.ScheduleCreatedAt = null;
+            _runState.ScheduleScore = int.MaxValue;
+            _runState.ScheduleIsValid = false;
+            _runState.ScheduleErrors = new();
+            _runState.Slots = new();
+            _activeSchedule = null;
+            _activeSlots = new();
+        }
+
+        // Drop any stored slots that reference a class/assignment no longer in the catalog (e.g.
+        // after a teacher/class/subject/assignment was removed) and persist the cleaned run state.
+        private void PruneScheduleForData()
+        {
+            var classIds = _data!.Classes.Select(c => c.Id).ToHashSet();
+            var classSubjectIds = _data.ClassSubjects.Select(cs => cs.Id).ToHashSet();
+
+            int before = _runState.Slots.Count;
+            _runState.Slots.RemoveAll(s => !classIds.Contains(s.ClassId) || !classSubjectIds.Contains(s.ClassSubjectId));
+
+            if (_runState.Slots.Count != before)
+            {
+                RebuildActiveSchedule();
+                _repo.SaveRunState(_activeProfileId, _runState);
+            }
+        }
+
+        private void RaiseChanged() => ActiveProfileChanged?.Invoke();
+
+        // Write the in-memory catalog back to the active profile's rows.
+        private void PersistData()
+        {
+            _repo.SaveProfileData(_activeProfileId, _data!);
+        }
+
+        private static List<TimeSlot> BuildSlots(GetData data, List<SlotState> slotStates)
+        {
+            var classById = data.Classes.ToDictionary(c => c.Id);
+            var classSubjectById = data.ClassSubjects.ToDictionary(cs => cs.Id);
+
+            var slots = new List<TimeSlot>();
+            foreach (var s in slotStates)
+            {
+                if (!classById.TryGetValue(s.ClassId, out var classEntity) ||
+                    !classSubjectById.TryGetValue(s.ClassSubjectId, out var classSubject))
+                {
+                    continue; // dangling reference — skip rather than crash
+                }
+
+                slots.Add(new TimeSlot
+                {
+                    Id = s.Id,
+                    ClassId = s.ClassId,
+                    Class = classEntity,
+                    ClassSubjectId = s.ClassSubjectId,
+                    ClassSubject = classSubject,
+                    Day = (DayOfWeek)s.Day,
+                    Hour = s.Hour,
+                    Classroom = s.Classroom ?? string.Empty,
+                });
+            }
+
+            return slots;
+        }
+
+        private static SlotState ToSlotState(TimeSlot ts) => new()
+        {
+            Id = ts.Id,
+            ClassId = ts.ClassId,
+            ClassSubjectId = ts.ClassSubjectId,
+            Day = (int)ts.Day,
+            Hour = ts.Hour,
+            Classroom = ts.Classroom,
+        };
+
         // --- Data sources ----------------------------------------------------------------
 
-        /// <summary>(Re)load from the workbook that ships with the project (Date_Reale.xlsx).</summary>
-        public void ImportFromProject() => Reload();
+        /// <summary>Load the project workbook (Date_Reale.xlsx) into the active profile.</summary>
+        public void ImportFromProject()
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
 
-        /// <summary>Replace the current data with the contents of an uploaded Excel workbook.</summary>
+                string? resolved = DataPathResolver.Resolve(DefaultWorkbook);
+                if (!string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved))
+                {
+                    var projectData = new GetData(resolved);
+                    SortData(projectData);
+                    _data = projectData;
+                    SourcePath = resolved;
+                    UsingExcel = true;
+                    // The project workbook is the Unirea dataset, so use the Unirea hour settings.
+                    _runState.Settings = SettingsSelector.Load(SettingsProfile.UnireaSettings);
+                    _runState.SettingsProfile = SettingsProfile.UnireaSettings;
+                    SourceDescription = $"Project workbook: {resolved}";
+                }
+                else
+                {
+                    // Workbook missing: fall back to the built-in sample data rather than crashing.
+                    var sample = new GetData();
+                    SortData(sample);
+                    _data = sample;
+                    SourcePath = null;
+                    UsingExcel = false;
+                    _runState.Settings = new SchoolSettings();
+                    SourceDescription = "Built-in sample data (project workbook not found)";
+                }
+
+                // New catalog invalidates any prior schedule.
+                ResetScheduleRunState();
+                PersistData();
+                _repo.SaveRunState(_activeProfileId, _runState);
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>Replace the active profile's data with the contents of an uploaded workbook.</summary>
         public async Task ImportFromExcelAsync(Stream stream, string fileName)
         {
             // GetData reads from a file path, so spool the upload to a temp file first.
@@ -74,14 +575,21 @@ namespace ScheduleMaker.Web.Services
                 }
 
                 var loaded = new GetData(tempPath);
+                SortData(loaded);
                 lock (_gate)
                 {
+                    EnsureInitializedLocked();
                     _data = loaded;
                     SourcePath = fileName;
                     UsingExcel = true;
-                    Settings = new SchoolSettings();
+                    _runState.Settings = new SchoolSettings();
                     SourceDescription = $"Imported workbook: {fileName}";
+                    ResetScheduleRunState();
+                    PersistData();
+                    _repo.SaveRunState(_activeProfileId, _runState);
                 }
+
+                RaiseChanged();
             }
             finally
             {
@@ -92,17 +600,23 @@ namespace ScheduleMaker.Web.Services
             }
         }
 
-        /// <summary>Drop all data and start from an empty model.</summary>
+        /// <summary>Empty the active profile (catalog and schedule).</summary>
         public void Clean()
         {
             lock (_gate)
             {
+                EnsureInitializedLocked();
                 _data = CreateEmpty();
                 SourcePath = null;
                 UsingExcel = false;
-                Settings = new SchoolSettings();
-                SourceDescription = "Empty (cleaned)";
+                _runState.Settings = new SchoolSettings();
+                SourceDescription = $"Profile '{ActiveProfileName}' — empty (cleaned).";
+                ResetScheduleRunState();
+                PersistData();
+                _repo.SaveRunState(_activeProfileId, _runState);
             }
+
+            RaiseChanged();
         }
 
         private static GetData CreateEmpty()
@@ -116,97 +630,128 @@ namespace ScheduleMaker.Web.Services
         }
 
         // --- Mutations -------------------------------------------------------------------
-        // These edit the in-memory model that the browse pages share. They keep the top-level
-        // lists and the navigation collections (Teacher.ClassSubjects / Class.ClassSubjects) in
-        // sync so removals cascade to the assignments that reference the deleted entity.
+        // These edit the in-memory model that the browse pages share and then write the whole
+        // active profile back to SQLite. They keep the top-level lists and the navigation
+        // collections (Teacher.ClassSubjects / Class.ClassSubjects) in sync so removals cascade to
+        // the assignments that reference the deleted entity; removals also prune orphaned slots.
 
         public Teacher AddTeacher(string name)
         {
+            Teacher teacher;
             lock (_gate)
             {
-                var teacher = new Teacher { Id = NextId(Data.Teachers.Select(t => t.Id)), Name = name.Trim() };
-                Data.Teachers.Add(teacher);
-                return teacher;
+                EnsureInitializedLocked();
+                teacher = new Teacher { Id = NextId(_data!.Teachers.Select(t => t.Id)), Name = name.Trim() };
+                _data.Teachers.Add(teacher);
+                SortData(_data);
+                PersistData();
             }
+
+            return teacher;
         }
 
         public void RemoveTeacher(int teacherId)
         {
             lock (_gate)
             {
-                var teacher = Data.Teachers.FirstOrDefault(t => t.Id == teacherId);
+                EnsureInitializedLocked();
+                var teacher = _data!.Teachers.FirstOrDefault(t => t.Id == teacherId);
                 if (teacher is null)
                 {
                     return;
                 }
 
                 RemoveAssignments(cs => cs.TeacherId == teacherId);
-                Data.Teachers.Remove(teacher);
+                _data.Teachers.Remove(teacher);
+                PersistData();
+                PruneScheduleForData();
             }
+
+            RaiseChanged();
         }
 
         public Class AddClass(string name, string profile, bool isMorningShift, int maxHoursPerDay)
         {
+            Class classEntity;
             lock (_gate)
             {
-                var classEntity = new Class
+                EnsureInitializedLocked();
+                classEntity = new Class
                 {
-                    Id = NextId(Data.Classes.Select(c => c.Id)),
+                    Id = NextId(_data!.Classes.Select(c => c.Id)),
                     Name = name.Trim(),
                     Profile = profile?.Trim() ?? string.Empty,
                     IsMorningShift = isMorningShift,
                     MaxHoursPerDay = maxHoursPerDay,
                 };
-                Data.Classes.Add(classEntity);
-                return classEntity;
+                _data.Classes.Add(classEntity);
+                SortData(_data);
+                PersistData();
             }
+
+            return classEntity;
         }
 
         public void RemoveClass(int classId)
         {
             lock (_gate)
             {
-                var classEntity = Data.Classes.FirstOrDefault(c => c.Id == classId);
+                EnsureInitializedLocked();
+                var classEntity = _data!.Classes.FirstOrDefault(c => c.Id == classId);
                 if (classEntity is null)
                 {
                     return;
                 }
 
                 RemoveAssignments(cs => cs.ClassId == classId);
-                Data.Classes.Remove(classEntity);
+                _data.Classes.Remove(classEntity);
+                PersistData();
+                PruneScheduleForData();
             }
+
+            RaiseChanged();
         }
 
         public Subject AddSubject(string name, int maxHoursPerDay, int minConsecutiveHours, bool preferDistributed)
         {
+            Subject subject;
             lock (_gate)
             {
-                var subject = new Subject
+                EnsureInitializedLocked();
+                subject = new Subject
                 {
-                    Id = NextId(Data.Subjects.Select(s => s.Id)),
+                    Id = NextId(_data!.Subjects.Select(s => s.Id)),
                     Name = name.Trim(),
                     MaxHoursPerDay = maxHoursPerDay,
                     MinConsecutiveHours = minConsecutiveHours,
                     PreferDistributedSchedule = preferDistributed,
                 };
-                Data.Subjects.Add(subject);
-                return subject;
+                _data.Subjects.Add(subject);
+                SortData(_data);
+                PersistData();
             }
+
+            return subject;
         }
 
         public void RemoveSubject(int subjectId)
         {
             lock (_gate)
             {
-                var subject = Data.Subjects.FirstOrDefault(s => s.Id == subjectId);
+                EnsureInitializedLocked();
+                var subject = _data!.Subjects.FirstOrDefault(s => s.Id == subjectId);
                 if (subject is null)
                 {
                     return;
                 }
 
                 RemoveAssignments(cs => cs.SubjectId == subjectId);
-                Data.Subjects.Remove(subject);
+                _data.Subjects.Remove(subject);
+                PersistData();
+                PruneScheduleForData();
             }
+
+            RaiseChanged();
         }
 
         /// <summary>
@@ -216,20 +761,22 @@ namespace ScheduleMaker.Web.Services
         /// </summary>
         public ClassSubject? AddAssignment(int teacherId, int classId, int subjectId, int hoursPerWeek)
         {
+            ClassSubject assignment;
             lock (_gate)
             {
-                var teacher = Data.Teachers.FirstOrDefault(t => t.Id == teacherId);
-                var classEntity = Data.Classes.FirstOrDefault(c => c.Id == classId);
-                var subject = Data.Subjects.FirstOrDefault(s => s.Id == subjectId);
+                EnsureInitializedLocked();
+                var teacher = _data!.Teachers.FirstOrDefault(t => t.Id == teacherId);
+                var classEntity = _data.Classes.FirstOrDefault(c => c.Id == classId);
+                var subject = _data.Subjects.FirstOrDefault(s => s.Id == subjectId);
 
                 if (teacher is null || classEntity is null || subject is null)
                 {
                     return null;
                 }
 
-                var assignment = new ClassSubject
+                assignment = new ClassSubject
                 {
-                    Id = NextId(Data.ClassSubjects.Select(cs => cs.Id)),
+                    Id = NextId(_data.ClassSubjects.Select(cs => cs.Id)),
                     TeacherId = teacherId,
                     ClassId = classId,
                     SubjectId = subjectId,
@@ -239,31 +786,104 @@ namespace ScheduleMaker.Web.Services
                     NumberOfHoursPerWeek = Math.Max(1, hoursPerWeek),
                 };
 
-                Data.ClassSubjects.Add(assignment);
+                _data.ClassSubjects.Add(assignment);
                 teacher.ClassSubjects.Add(assignment);
                 classEntity.ClassSubjects.Add(assignment);
-                return assignment;
+                SortData(_data);
+                PersistData();
             }
+
+            return assignment;
         }
 
         public void RemoveAssignment(int assignmentId)
         {
             lock (_gate)
             {
+                EnsureInitializedLocked();
                 RemoveAssignments(cs => cs.Id == assignmentId);
+                PersistData();
+                PruneScheduleForData();
             }
+
+            RaiseChanged();
         }
 
         private void RemoveAssignments(Func<ClassSubject, bool> predicate)
         {
-            var doomed = Data.ClassSubjects.Where(predicate).ToList();
+            var doomed = _data!.ClassSubjects.Where(predicate).ToList();
 
             foreach (var assignment in doomed)
             {
                 assignment.Class?.ClassSubjects.Remove(assignment);
                 assignment.Teacher?.ClassSubjects.Remove(assignment);
-                Data.ClassSubjects.Remove(assignment);
+                _data.ClassSubjects.Remove(assignment);
             }
+        }
+
+        // ---- Default ordering --------------------------------------------------------------
+        // Classes are ordered "naturally" (9A before 10A); names are split into a leading grade
+        // number and a section so the numeric part sorts as a number, not as text.
+        public static readonly IComparer<string> ClassNameComparer = Comparer<string>.Create((a, b) =>
+        {
+            var (gradeA, sectionA) = SplitClassName(a);
+            var (gradeB, sectionB) = SplitClassName(b);
+            int byGrade = gradeA.CompareTo(gradeB);
+            return byGrade != 0 ? byGrade : string.Compare(sectionA, sectionB, StringComparison.OrdinalIgnoreCase);
+        });
+
+        private static (int Grade, string Section) SplitClassName(string? name)
+        {
+            name ??= string.Empty;
+            string digits = new string(name.TakeWhile(char.IsDigit).ToArray());
+            int grade = int.TryParse(digits, out int parsed) ? parsed : int.MaxValue;
+            return (grade, name.Substring(digits.Length));
+        }
+
+        // Keeps every list in the canonical order: classes/subjects alphabetically and each
+        // class-subject assignment by Class name, then Subject, then Teacher, then hours.
+        private static void SortData(GetData data)
+        {
+            data.Teachers.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            data.Classes.Sort((a, b) => ClassNameComparer.Compare(a.Name, b.Name));
+            data.Subjects.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+
+            SortAssignments(data.ClassSubjects);
+            foreach (var classEntity in data.Classes)
+            {
+                SortAssignments(classEntity.ClassSubjects);
+            }
+
+            foreach (var teacher in data.Teachers)
+            {
+                SortAssignments(teacher.ClassSubjects);
+            }
+        }
+
+        private static void SortAssignments(List<ClassSubject> assignments)
+        {
+            assignments.Sort((a, b) =>
+            {
+                int byClass = ClassNameComparer.Compare(a.Class?.Name, b.Class?.Name);
+                if (byClass != 0)
+                {
+                    return byClass;
+                }
+
+                int bySubject = string.Compare(a.Subject?.Name, b.Subject?.Name, StringComparison.OrdinalIgnoreCase);
+                if (bySubject != 0)
+                {
+                    return bySubject;
+                }
+
+                int byTeacher = string.Compare(a.Teacher?.Name, b.Teacher?.Name, StringComparison.OrdinalIgnoreCase);
+                if (byTeacher != 0)
+                {
+                    return byTeacher;
+                }
+
+                return a.NumberOfHoursPerWeek.CompareTo(b.NumberOfHoursPerWeek);
+            });
         }
 
         private static int NextId(IEnumerable<int> existingIds)
@@ -278,28 +898,6 @@ namespace ScheduleMaker.Web.Services
             }
 
             return max + 1;
-        }
-
-        private GetData Load()
-        {
-            string? resolved = DataPathResolver.Resolve(DefaultWorkbook);
-
-            if (!string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved))
-            {
-                SourcePath = resolved;
-                UsingExcel = true;
-                // The project workbook is the Unirea dataset, so use the Unirea hour settings.
-                Settings = SettingsSelector.Load(SettingsProfile.UnireaSettings);
-                SourceDescription = $"Project workbook: {resolved}";
-                return new GetData(resolved);
-            }
-
-            // Workbook missing: fall back to the built-in sample data rather than crashing.
-            SourcePath = null;
-            UsingExcel = false;
-            Settings = new SchoolSettings();
-            SourceDescription = "Built-in sample data (project workbook not found)";
-            return new GetData();
         }
     }
 }

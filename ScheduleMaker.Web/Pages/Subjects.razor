@@ -45,7 +45,7 @@
             </tr>
         </thead>
         <tbody>
-            @foreach (var subject in DataService.Data.Subjects.OrderBy(s => s.Name))
+            @foreach (var subject in DataService.Data.Subjects)
             {
                 var classCount = DataService.Data.ClassSubjects.Count(cs => cs.SubjectId == subject.Id);
                 <tr>

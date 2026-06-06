@@ -39,6 +39,50 @@ html, body {
     gap: 0.5rem;
 }
 
+.header-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+}
+
+.profile-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.profile-control .profile-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.profile-control select {
+    border: 1px solid var(--border);
+    background: #fff;
+    border-radius: 6px;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    min-width: 140px;
+}
+
+.profile-control select:hover {
+    border-color: var(--accent);
+}
+
+.profile-control .profile-manage {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.profile-control .profile-manage:hover {
+    text-decoration: underline;
+}
+
 .zoom-control {
     display: inline-flex;
     align-items: center;
@@ -219,6 +263,18 @@ html, body {
     margin-bottom: 1.25rem;
 }
 
+/* Two panels side by side (wraps to stacked on narrow screens) */
+.panel-row {
+    display: flex;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+    align-items: stretch;
+}
+
+.panel-row > .panel {
+    flex: 1 1 380px;
+}
+
 .controls {
     display: flex;
     flex-wrap: wrap;
@@ -271,6 +327,26 @@ button.primary:hover {
 }
 
 button.primary:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+button.secondary {
+    background: #fff;
+    color: var(--accent-dark);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.6rem 1.2rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button.secondary:hover {
+    border-color: var(--accent);
+}
+
+button.secondary:disabled {
     opacity: 0.6;
     cursor: default;
 }

@@ -1,10 +1,22 @@
-using ProiectOrarV2.Algorithm.Settings;
+using Microsoft.EntityFrameworkCore;
+using ScheduleMaker.Web.Data;
 using ScheduleMaker.Web.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddRazorPages();
 builder.Services.AddServerSideBlazor();
+
+// SQLite store for the saved datasets ("Profiles"), kept in the user's local app data so it
+// survives rebuilds and clutters neither the repo nor the output folder.
+string dataDir = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScheduleMaker");
+Directory.CreateDirectory(dataDir);
+string dbPath = Path.Combine(dataDir, "schedulemaker.db");
+
+builder.Services.AddDbContextFactory<SchoolMakerDbContext>(options =>
+    options.UseSqlite($"Data Source={dbPath}"));
+builder.Services.AddSingleton<ProfileRepository>();
 
 // The scheduling engine keeps its selections in static RuntimeSchoolSettings, so a single
 // generation service per app is the natural fit for this local, single-user tool.
@@ -13,6 +25,15 @@ builder.Services.AddSingleton<SchoolDataService>();
 builder.Services.AddSingleton<ScheduleStateService>();
 
 var app = builder.Build();
+
+// Create the database schema on first run. EnsureCreated is enough for this local single-user
+// tool; switch to EF migrations if the schema later needs to evolve in place.
+using (var scope = app.Services.CreateScope())
+{
+    var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<SchoolMakerDbContext>>();
+    using var db = factory.CreateDbContext();
+    db.Database.EnsureCreated();
+}
 
 app.UseStaticFiles();
 app.UseRouting();

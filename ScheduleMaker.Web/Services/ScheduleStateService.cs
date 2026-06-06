@@ -5,11 +5,23 @@ namespace ScheduleMaker.Web.Services
 {
     /// <summary>
     /// Holds the schedule currently being viewed/edited so it is shared across pages (the
-    /// Generate page produces it; the Schedule view renders it). Kept separate from the raw
-    /// model data in <see cref="SchoolDataService"/> because a schedule is a generated artifact.
+    /// Generate page produces it; the Schedule view renders it). The schedule belongs to the active
+    /// profile's run state: it is reloaded from <see cref="SchoolDataService"/> when the profile
+    /// changes, and every manual/generated edit is written back through
+    /// <see cref="SchoolDataService.PersistSchedule"/>.
     /// </summary>
     public class ScheduleStateService
     {
+        private readonly SchoolDataService _dataService;
+
+        public ScheduleStateService(SchoolDataService dataService)
+        {
+            _dataService = dataService;
+            // Mirror the active profile's saved schedule, and re-mirror whenever it changes.
+            _dataService.ActiveProfileChanged += ReloadFromActiveProfile;
+            ReloadFromActiveProfile();
+        }
+
         public Schedule? Current { get; private set; }
 
         // The settings the schedule was built with — needed to map period indices to clock hours.
@@ -24,6 +36,7 @@ namespace ScheduleMaker.Web.Services
             Current = schedule;
             Settings = settings;
             Label = label;
+            _dataService.PersistSchedule(schedule, settings, label);
         }
 
         public void Clear()
@@ -31,6 +44,16 @@ namespace ScheduleMaker.Web.Services
             Current = null;
             Settings = null;
             Label = null;
+            _dataService.PersistSchedule(null, null, null);
+        }
+
+        /// <summary>Point at the active profile's saved schedule. Does not write to the database.</summary>
+        public void ReloadFromActiveProfile()
+        {
+            Current = _dataService.ActiveSchedule;
+            Label = _dataService.ActiveScheduleLabel;
+            // Fall back to the profile's settings via DataService.Settings when there is no schedule.
+            Settings = Current is null ? null : _dataService.Settings;
         }
 
         // --- Manual editing ---------------------------------------------------------------
@@ -52,12 +75,6 @@ namespace ScheduleMaker.Web.Services
         public int PlacedHours(int classSubjectId) =>
             Current?.TimeSlots.Count(ts => ts.ClassSubjectId == classSubjectId) ?? 0;
 
-        /// <summary>
-        /// Place one hour of <paramref name="classSubject"/> at the given day and clock hour.
-        /// Returns a reason when the placement is rejected (teacher/class already busy, or the
-        /// time falls outside the class's shift). Minimal rules for now — the full conflict
-        /// checker can plug in here later.
-        /// </summary>
         /// <summary>
         /// Non-mutating check of the same rules <see cref="Place"/> enforces, so the UI can flag
         /// cells before the user drops/clicks. Works even before a schedule exists (only the
@@ -123,9 +140,19 @@ namespace ScheduleMaker.Web.Services
                 Classroom = classSubject.PreferredClassroom ?? string.Empty,
             });
 
+            _dataService.PersistSchedule(Current, Settings, Label);
             return (true, null);
         }
 
-        public void RemoveSlot(int timeSlotId) => Current?.TimeSlots.RemoveAll(ts => ts.Id == timeSlotId);
+        public void RemoveSlot(int timeSlotId)
+        {
+            if (Current is null)
+            {
+                return;
+            }
+
+            Current.TimeSlots.RemoveAll(ts => ts.Id == timeSlotId);
+            _dataService.PersistSchedule(Current, Settings, Label);
+        }
     }
 }

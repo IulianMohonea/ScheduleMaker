@@ -36,7 +36,7 @@
 <div class="panel">
     <p class="list-warn">@DataService.Data.Classes.Count classes loaded.</p>
 
-    @foreach (var classEntity in DataService.Data.Classes.OrderBy(c => c.Name))
+    @foreach (var classEntity in DataService.Data.Classes)
     {
         var totalHours = classEntity.ClassSubjects.Sum(cs => cs.NumberOfHoursPerWeek);
 
@@ -68,7 +68,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var cs in classEntity.ClassSubjects.OrderBy(cs => cs.Subject.Name))
+                        @foreach (var cs in classEntity.ClassSubjects)
                         {
                             <tr>
                                 <td>@cs.Subject.Name</td>

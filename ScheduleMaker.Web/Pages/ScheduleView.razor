@@ -15,6 +15,7 @@
     var editTeacher = EditTeacher();
 }
 
+<div class="panel-row">
 <div class="panel">
     <div class="controls">
         <div class="field">
@@ -61,6 +62,48 @@
     }
 </div>
 
+<div class="panel">
+    <h3>Snapshots</h3>
+    <p class="list-warn">Save the current schedule as a named checkpoint, then jump back to any saved one. Snapshots belong to this profile.</p>
+    <div class="controls">
+        <div class="field">
+            <label for="snapName">Name this schedule</label>
+            <input id="snapName" @bind="_snapshotName" placeholder="e.g. Before swapping Math" />
+        </div>
+        <button class="primary" @onclick="SaveSnapshot" disabled="@(!ScheduleState.HasSchedule)">
+            Save current schedule
+        </button>
+        <button class="secondary" @onclick="FreshSchedule" disabled="@(!ScheduleState.HasSchedule)">
+            Fresh schedule
+        </button>
+
+        @if (DataService.Snapshots.Count > 0)
+        {
+            <div class="field" style="min-width:280px;">
+                <label for="snapSelect">Saved snapshots</label>
+                <select id="snapSelect" @bind="_selectedSnapshotKey">
+                    <option value="">— select a snapshot —</option>
+                    @foreach (var snap in DataService.Snapshots.OrderByDescending(s => s.CreatedAt))
+                    {
+                        <option value="@snap.Id">@snap.Name (@snap.CreatedAt.ToString("g"))</option>
+                    }
+                </select>
+            </div>
+            <button class="primary" @onclick="RestoreSnapshot" disabled="@(string.IsNullOrEmpty(_selectedSnapshotKey))">
+                Restore
+            </button>
+            <button class="danger" @onclick="DeleteSnapshot" disabled="@(string.IsNullOrEmpty(_selectedSnapshotKey))">
+                Delete
+            </button>
+        }
+    </div>
+    @if (!string.IsNullOrWhiteSpace(_snapshotMessage))
+    {
+        <p class="list-warn">@_snapshotMessage</p>
+    }
+</div>
+</div>
+
 <div class="grid-zoom" style="zoom:@GridZoomCss">
 
 @if (editTeacher is not null)
@@ -70,7 +113,7 @@
         <h3>@editTeacher.Name — classes</h3>
         <p class="list-warn">Click a post-it then click an empty cell to place it — or drag it onto a cell.</p>
         <div class="palette">
-            @foreach (var cs in editTeacher.ClassSubjects.OrderBy(c => c.Class.Name).ThenBy(c => c.Subject.Name))
+            @foreach (var cs in editTeacher.ClassSubjects)
             {
                 var left = HoursLeft(cs);
                 var usable = left > 0;
@@ -249,6 +292,10 @@ else
     private DayOfWeek? _errorDay;
     private int? _errorHour;
 
+    private string _snapshotName = string.Empty;
+    private string _selectedSnapshotKey = string.Empty;
+    private string? _snapshotMessage;
+
     private double _gridZoom = 1.0;
     private int GridZoomPercent => (int)Math.Round(_gridZoom * 100);
     private string GridZoomCss => _gridZoom.ToString("0.###", CultureInfo.InvariantCulture);
@@ -269,6 +316,50 @@ else
     {
         _editTeacherKey = string.Empty;
         _message = null;
+    }
+
+    // ---- Snapshots ----
+
+    private void FreshSchedule()
+    {
+        // Discard the current schedule and start empty. Saved snapshots are kept.
+        ScheduleState.Clear();
+        _selectedSnapshotKey = string.Empty;
+        _snapshotMessage = "Started a fresh, empty schedule. Saved snapshots are kept.";
+    }
+
+    private void SaveSnapshot()
+    {
+        var snapshot = DataService.SaveSnapshot(_snapshotName);
+        _snapshotMessage = snapshot is null
+            ? "Nothing to save — build or generate a schedule first."
+            : $"Saved snapshot '{snapshot.Name}'.";
+        _snapshotName = string.Empty;
+    }
+
+    private void RestoreSnapshot()
+    {
+        if (!int.TryParse(_selectedSnapshotKey, out int id))
+        {
+            return;
+        }
+
+        var name = DataService.Snapshots.FirstOrDefault(s => s.Id == id)?.Name;
+        DataService.RestoreSnapshot(id);
+        _snapshotMessage = name is null ? null : $"Restored '{name}'.";
+    }
+
+    private void DeleteSnapshot()
+    {
+        if (!int.TryParse(_selectedSnapshotKey, out int id))
+        {
+            return;
+        }
+
+        var name = DataService.Snapshots.FirstOrDefault(s => s.Id == id)?.Name;
+        DataService.DeleteSnapshot(id);
+        _selectedSnapshotKey = string.Empty;
+        _snapshotMessage = $"Deleted snapshot '{name}'.";
     }
 
     // ---- Teacher edit board ----
@@ -403,7 +494,7 @@ else
                         .Select(s => s.Class).DistinctBy(c => c.Id);
                 }
 
-                return classes.OrderBy(c => c.Name)
+                return classes.OrderBy(c => c.Name, SchoolDataService.ClassNameComparer)
                     .Select(c => new RowOption(c.Id.ToString(), c.Name)).ToList();
             }
 

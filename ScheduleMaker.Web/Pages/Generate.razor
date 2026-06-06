@@ -2,6 +2,7 @@
 @using ProiectOrarV2.Algorithm.Settings
 @inject ScheduleGenerationService GenerationService
 @inject ScheduleStateService ScheduleState
+@inject SchoolDataService DataService
 @inject NavigationManager Navigation
 
 <PageTitle>Generate schedule</PageTitle>
@@ -194,6 +195,14 @@
     private bool _isRunning;
     private ScheduleGenerationResult? _result;
 
+    // Restore the choices last used for the active profile.
+    protected override void OnInitialized()
+    {
+        _profile = DataService.LastSettingsProfile;
+        _algorithm = DataService.LastAlgorithm;
+        _excelFormat = DataService.LastExcelFormat;
+    }
+
     private async Task GenerateAsync()
     {
         _isRunning = true;
@@ -203,7 +212,10 @@
         _result = await Task.Run(() =>
             GenerationService.Generate(_profile, _algorithm, _excelFormat, _exportToExcel));
 
-        // Make the best schedule available to the Schedule view.
+        // Remember the choices for this profile, even if generation failed.
+        DataService.SaveGenerateSelections(_profile, _algorithm, _excelFormat);
+
+        // Make the best schedule available to the Schedule view (and persist it to the profile).
         if (_result.Succeeded && _result.Schedule is not null && _result.Settings is not null)
         {
             ScheduleState.Set(

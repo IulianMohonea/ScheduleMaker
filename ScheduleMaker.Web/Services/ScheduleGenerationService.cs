@@ -151,7 +151,7 @@ namespace ScheduleMaker.Web.Services
         private static List<ScheduleSlotRow> BuildSlotRows(Schedule schedule, SchoolSettings settings)
         {
             return schedule.TimeSlots
-                .OrderBy(slot => slot.Class.Name)
+                .OrderBy(slot => slot.Class.Name, SchoolDataService.ClassNameComparer)
                 .ThenBy(slot => slot.Day)
                 .ThenBy(slot => slot.Hour)
                 .Select(slot =>
