@@ -141,7 +141,9 @@ The **only scoped service** in the app (one per Blazor circuit); everything else
 | `/generate` | `Generate.razor` | Pick settings profile / algorithm / Excel format, run generation on `Task.Run`, show results (summary grid, conflicts, warnings, flat best-schedule table); selections are remembered per profile |
 | `/schedule` | `ScheduleView.razor` | Timetable grids by Teacher / Class / Classroom, grid zoom, snapshots, and the drag-and-drop teacher edit board |
 
-The data pages share a sub-nav (`Shared/DataSubNav.razor`); `Shared/MainLayout.razor` carries the profile switcher, page zoom, and top nav, re-rendering on `ActiveProfileChanged`. Its top-right corner (`.corner-prefs`) holds the two per-viewer toggles — **language (🌐 Română / English) and theme (☀️ Luminos / 🌙 Întunecat)**, each a single pill showing the setting in force with the action in its tooltip (§ 6.4).
+The data pages share a sub-nav (`Shared/DataSubNav.razor`); `Shared/MainLayout.razor` carries the profile switcher, page zoom, and top nav, re-rendering on `ActiveProfileChanged`.
+
+> The **Data Management** tab is a plain `<a>` with a hand-computed `active` class, not a `NavLink`: its section is four *flat* routes (`data`, `teachers`, `classes`, `subjects` — listed in `DataSectionRoutes`), and a `NavLink href="data"` matches only the first, so the tab went dark the moment you opened Teachers/Classes/Subjects. Adding a page to the sub-nav means adding its route there too. `MainLayout` subscribes to `LocationChanged` because no `NavLink` is watching the URL on that tab's behalf. Its top-right corner (`.corner-prefs`) holds the two per-viewer toggles — **language (🌐 Română / English) and theme (☀️ Luminos / 🌙 Întunecat)**, each a single pill showing the setting in force with the action in its tooltip (§ 6.4).
 
 ## 8. The schedule editor (`ScheduleView.razor`)
 

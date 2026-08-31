@@ -3,6 +3,7 @@
 @implements IDisposable
 @inject SchoolDataService DataService
 @inject UiPreferences Prefs
+@inject NavigationManager Navigation
 
 <main class="page">
     @* The viewer's own two choices, pinned to the top-right corner: each is a single toggle showing
@@ -47,7 +48,10 @@
         </div>
         <nav class="top-nav">
             <NavLink href="" Match="NavLinkMatch.All">@Prefs.T("nav.menu")</NavLink>
-            <NavLink href="data">@Prefs.T("nav.data")</NavLink>
+            @* The data section spans four flat routes, which no single NavLink href can match — a
+               NavLink here went dark as soon as you opened Teachers/Classes/Subjects — so this one
+               tab works out its own active state. Blazor still intercepts the plain <a> click. *@
+            <a href="data" class="@(IsDataSection ? "active" : null)">@Prefs.T("nav.data")</a>
             <NavLink href="generate">@Prefs.T("nav.generate")</NavLink>
             <NavLink href="schedule">@Prefs.T("nav.schedule")</NavLink>
             <NavLink href="profiles">@Prefs.T("nav.profiles")</NavLink>
@@ -59,6 +63,9 @@
 </main>
 
 @code {
+    // Every route the Data Management sub-nav covers, i.e. the pages that count as "in" that section.
+    private static readonly string[] DataSectionRoutes = { "data", "teachers", "classes", "subjects" };
+
     private double _zoom = 1.0;
 
     private int ZoomPercent => (int)Math.Round(_zoom * 100);
@@ -70,16 +77,34 @@
     private bool IsDark => Prefs.Theme == UiTheme.Dark;
     private bool IsEnglish => Prefs.Language == UiLanguage.English;
 
+    private bool IsDataSection
+    {
+        get
+        {
+            string route = Navigation.ToBaseRelativePath(Navigation.Uri);
+            int query = route.IndexOfAny(new[] { '?', '#' });
+            if (query >= 0)
+            {
+                route = route[..query];
+            }
+
+            return DataSectionRoutes.Contains(route.Trim('/'), StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
     protected override void OnInitialized()
     {
         DataService.ActiveProfileChanged += OnActiveProfileChanged;
         Prefs.Changed += OnPrefsChanged;
+        // The hand-rolled Data Management tab has no NavLink watching the URL for it.
+        Navigation.LocationChanged += OnLocationChanged;
     }
 
     public void Dispose()
     {
         DataService.ActiveProfileChanged -= OnActiveProfileChanged;
         Prefs.Changed -= OnPrefsChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
     }
 
     // Note: re-rendering this layout does NOT re-render the page in @Body — Blazor skips a child
@@ -105,4 +130,7 @@
 
     // Belt and braces alongside the automatic re-render, and it also covers a change made elsewhere.
     private void OnPrefsChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
+        InvokeAsync(StateHasChanged);
 }
