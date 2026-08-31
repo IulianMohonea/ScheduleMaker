@@ -54,3 +54,4 @@ _ReSharper*/
 ~$*
 
 # Keep the repo clean: do not exclude source files or project files here.
+/.~lock.Date_Reale.xlsx#
