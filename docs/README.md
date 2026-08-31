@@ -1,0 +1,27 @@
+# ScheduleMaker Documentation
+
+> **For LLMs:** Read this index first to find the right document for your task. Only load the files you need.
+
+## Architecture & Domain
+
+| Document | Description |
+|----------|-------------|
+| [SCHEDULEMAKER_CONTEXT.md](SCHEDULEMAKER_CONTEXT.md) | Complete project context — what the product is, the domain model (**including the load-bearing period-index-vs-clock-hour convention** and the three grouping labels), solution structure, tech stack, global mutable state, settings profiles, the console app and its `--verify-*` modes, known issues and the dead-code inventory, Romanian glossary, quick reference. Start here for broad understanding. |
+
+## Features
+
+| Document | Description |
+|----------|-------------|
+| [SCHEDULING_ALGORITHMS.md](SCHEDULING_ALGORITHMS.md) | The two engines and how candidates are graded/selected. Legacy = MRV backtracking search, earliest-slot-first, 10 M-state budget — **its no-holes rule is validated but not enforced (commented out), and its randomization is effectively inert** so it yields one schedule. Google = OR-Tools CP-SAT: block-start booleans, occupancy units, exact daily load, floating afternoon start, shared-classroom + teacher clock timelines, objective (teacher gaps + late hard subjects + late afternoon start), no-good cuts, 30 s/solve. Includes the engine-comparison table and the grading gotcha (**hard-subject penalty is dead for imported data** — codes vs names). |
+| [FIXED_HOURS.md](FIXED_HOURS.md) | Pinning lessons to exact slots. The OrarFix workbook (`Luni…Vineri` sheets, `Profesor` column, `ClassName[:SUBJECT]` cells), template writer, warn-and-skip reader, the web editor's name-matched manual pins, and the limitation that matters most: **pins are HARD only under the OR-Tools engine** — Legacy ignores them with a warning. |
+| [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) | The `Date_Reale.xlsx` input schema (`Clase - rezumat` / `Profesori - rezumat`, headers row 4, data row 5+) and every derivation rule — shifts by grade, parallel splits (`/`-codes only), the FR/GER language-group label sets, consistency warnings. Both export formats (Legacy 3-part, room-centric "Orar Unirea"), `ScheduleExportBatch`, the **hardcoded output folder**, and EPPlus 5.8.14 noncommercial licensing. |
+| [WEB_APP.md](WEB_APP.md) | The Blazor Server UI. SQLite profile store (`%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db`, `EnsureCreated`, no migrations), run state & snapshots as one JSON blob, portable profile files (v1 bundle format), the drag-and-drop schedule editor, and the biggest gotcha: **generation re-reads the workbook named by the settings profile, not the profile catalog the user edited.** |
+
+## Testing
+
+There are no test projects yet. The console's `--verify-*` modes are the de-facto self-tests — see [SCHEDULEMAKER_CONTEXT.md § 7.2](SCHEDULEMAKER_CONTEXT.md#72-cli-modes); `--verify-orarfix-selftest` is a real end-to-end assertion (`RESULT: PASS/FAIL`).
+
+## See Also
+
+- [../README.md](../README.md) — repository overview and quick start
+- [../CLAUDE.md](../CLAUDE.md) — instructions for Claude Code working in this repo

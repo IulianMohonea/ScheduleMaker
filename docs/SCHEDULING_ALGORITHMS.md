@@ -1,0 +1,184 @@
+# Scheduling Algorithms
+
+> **Purpose**: How the two engines work — the Legacy early-first backtracking search and the Google OR-Tools CP-SAT model — plus the shared building blocks (blocks, daily load plan) and how candidate schedules are graded and selected. Domain-model background is in [SCHEDULEMAKER_CONTEXT.md § 2](SCHEDULEMAKER_CONTEXT.md#2-domain-model); the critical period-vs-clock-hour convention is § 2.2 there.
+
+---
+
+## 1. Shared building blocks
+
+Both engines consume the same two structures, built from the filtered `ClassSubjects` of the selected classes.
+
+### 1.1 `ScheduleBlock` / `ScheduleBlockFactory`
+
+A **block** is the unit of placement: one or more `ClassSubject`s placed together for `Length` consecutive periods.
+
+- Grouping key: `Synchronized:{SynchronizedScheduleGroupId}` when present, else `ClassSubject:{Id}`. **`ParallelGroupId` and `SharedLessonGroupId` do NOT create blocks** — they are conflict *exemptions* (legacy) / occupancy *units* (OR-Tools), not placement units.
+- Weekly hours are chopped into runs of `blockLength = max(1, max(MinConsecutiveHours))` across the group's subjects, the last run being the remainder — this is how `MinConsecutiveHours` (e.g. 2 for sport) becomes consecutive double periods.
+- A synchronized group whose members disagree on weekly hours throws `InvalidOperationException("Synchronized group '…' must use the same weekly hours for every assignment.")`.
+
+### 1.2 `ClassDailyLoadPlan`
+
+Spreads each class's weekly total evenly over Monday–Friday: `baseHours = weekly / 5`, the first `weekly % 5` days get +1, each day capped at `Class.MaxHoursPerDay`. The weekly total counts **parallel groups once** (max of the group, not the sum). Both engines treat `GetTargetHours(classId, day)` as an **exact** daily requirement, which is what keeps Friday from being left short.
+
+---
+
+## 2. Legacy engine — `EarlyFirstScheduleAlgorithm` (`ConstraintScheduling/`)
+
+An MRV (most-constrained-variable-first) depth-first search with chronological backtracking, biased toward the earliest slots of the week.
+
+### 2.1 Pipeline (`GenerateMany` / `GenerateBestMany`)
+
+1. Filter `ClassSubjects` to the selected classes; `ResetScheduledHours` (writes on the shared domain objects — see the reentrancy gotcha in the context doc).
+2. **Pre-flight capacity checks** (fail fast with structured messages): per teacher, required timetable hours (shared-lesson groups counted once) vs `TeacherRestrictionHelper.CountAvailableSchoolSlots`; per assignment, available class slots and `availableDays × Subject.MaxHoursPerDay` must both cover `NumberOfHoursPerWeek`.
+3. Build the `ClassDailyLoadPlan` and blocks.
+4. Search once deterministically (`maximumSchedules == 1`), or run repeated randomized attempts deduped by a schedule fingerprint (`classId:day:hour:classSubjectId:teacherId:classroom | …`). `GenerateBestMany` grades every unique candidate with `ScheduleGrader` and keeps a bounded best-list (evicting the worst by `TotalScore`, then discovery order); attempts are capped at `max(candidatePoolSize × 2, maximumSchedules)`.
+5. `BuildSchedule` — sorts slots, runs `GetConflicts` + `GetDailyLoadConflicts` + `GetClassScheduleHoleConflicts`, sets `IsValid` and `Score = conflicts.Count`.
+6. Classroom assignment: `PreferredClassroom` → else `"Room {SharedLessonGroupId}"` → else `"Room {classId*100 + subjectId}"`.
+
+### 2.2 The grid and the "early-first" bias — `SchedulingGrid`
+
+```csharp
+foreach (var day in SchoolDays)                       // Monday..Friday
+    for (int hour = 0; hour <= block.Class.MaxHoursPerDay - block.Length; hour++)
+        yield return new SchedulePlacement(block, day, hour);
+
+GetPlacementScore(p) => dayIndex * 100 + p.StartHour; // lower = earlier = preferred
+```
+
+> ⚠️ The grid bounds by `Class.MaxHoursPerDay`, **not** `SchoolSettings.GetScheduleWindowPeriods` — the legacy engine cannot use the extended afternoon window at all (only OR-Tools can start an afternoon class late for room-sharing).
+
+### 2.3 Hard constraints during search — `SchedulePlacementContext.CanPlace`
+
+Rejects a placement when any of: weekly hours would be exceeded (per member assignment); `Subject.MaxHoursPerDay` exceeded that day; the **daily load plan target** would be exceeded (the plan is a hard cap); the teacher can't teach any covered period (`TeacherRestrictionHelper.CanTeach`); the class cell is occupied (per period); the teacher is occupied **at that clock hour** (`BuildTeacherSlotKey` uses `teacherId:day:clockHour`).
+
+> ⚠️ **Two constraints are commented out** ("Temporarily relaxed for real-data schedulability testing"): `KeepsClassDayCompact` (the no-holes-in-a-class-day rule) and `KeepsSplitLessonAtDayBoundary`. Consequence: the search can produce holey class days that post-hoc `GetClassScheduleHoleConflicts` then flags, flipping the schedule to `IsValid == false` — which the console flow reports as "input restrictions cannot be satisfied". The no-holes rule is currently **validated, never enforced**, in this engine.
+
+`Place`/`Undo` are symmetric and also mutate `ClassSubject.ScheduledHours` (±`Length`).
+
+### 2.4 The search — `ScheduleSearch.TryPlaceRemainingBlocks`
+
+1. `SelectMostConstrainedBlock`: compute valid placements for **every** remaining block; if any block has zero, record the failure reason (`"Could not place {Length} hour(s) for {Class} - {Subject} with {Teacher}."`) and fail immediately. Otherwise order by: fewest valid placements → longer `Length` → more member assignments → higher weekly hours → best first-placement score → stable ids.
+2. Try each placement (ordered by `GetPlacementScore`): `Place` → recurse → `Undo` on failure.
+3. Search budget: `MaximumVisitedStates = 10_000_000`; on overflow, a clear generation error is added and the search stops.
+4. On total failure, `DumpLastPartialSchedule()` prints the largest partial assignment plus up to 80 missing requirements to the console — the main diagnostic when real data is over-constrained.
+
+### 2.5 Randomization — `ScheduleSearchRandomizer` (and why it's inert)
+
+`ShuffleWithinPriority(items, priority)` = `OrderBy(priority).ThenBy(randomInt)` — **random only breaks ties**. On the live path the only randomized call orders placements by `GetPlacementScore`, and every placement of a block has a distinct score (`day*100 + hour`), so there are no ties to break: repeated "randomized" attempts reproduce the same fingerprint and the dedup rejects them.
+
+**Practical consequence**: `GenerateMany(n>1)` / `GenerateBestMany` typically return **one** unique schedule after paying for up to `8n` / `2·pool` full searches. Real schedule diversity currently only comes from the OR-Tools engine's no-good cuts.
+
+### 2.6 Dead code to be aware of
+
+A second, unreachable strategy ("class-by-class, cell-by-cell") contains the interesting soft heuristics (teacher-hole delta × 1000, prioritising restricted teachers and synchronized groups): `TryPlaceClassGroup` / `TryPlaceNextClassCell` / `GetCandidateSubjects` / `CandidatePriority` in `ScheduleSearch`, plus `GetNextClassCell` / `CreateCheckpoint` / `Restore` / `GetTeacherHoleDelta` in the context. See the inventory in [SCHEDULEMAKER_CONTEXT.md § 12.3](SCHEDULEMAKER_CONTEXT.md#123-dead-but-instructive-code-inventory).
+
+---
+
+## 3. Google engine — `OrToolsScheduleAlgorithm` (`OrToolsScheduling/`)
+
+A CP-SAT model where every rule the legacy engine checks procedurally becomes a structural constraint, plus an optimization objective the legacy engine lacks.
+
+### 3.1 Solve loop
+
+```csharp
+private const int TimeLimitSeconds = 30;
+StringParameters = "max_time_in_seconds:30;num_search_workers:8";
+```
+
+`GenerateBestMany` builds blocks (via `OrToolsBlockBuilder`, which reuses the legacy `ScheduleBlockFactory` so blocking is identical) → builds the model once → solves up to `maximumSchedules` times, adding a **no-good cut** after each solution (a `BoolOr` over the negations of the chosen placement literals) so the next solve must differ. Each solution is re-validated through the shared `Schedule.GetConflicts` + daily-load + hole checks.
+
+- `candidatePoolSize` is accepted and **ignored** — the objective already ranks solutions, and cuts only guarantee distinct, monotonically worse-or-equal ones.
+- Worst case runtime: `maximumSchedules × 30 s` (5 minutes with the default export count of 10).
+- This engine never mutates `ClassSubject.ScheduledHours`.
+- Blocks get `MaxPeriodExclusive = min over members of GetScheduleWindowPeriods(class)` — so afternoon classes *can* use the extended window here.
+
+### 3.2 Variables
+
+One boolean per feasible block start: `s_b{block}_d{day}_p{start}`, created only where `start + Length ≤ MaxPeriodExclusive` and every covered period is teachable by every member (`IsPlacementFeasible`). This natively encodes `MinConsecutiveHours` and synchronized co-placement.
+
+### 3.3 Constraints (in build order)
+
+1. **Exactly once per block**: `Σ starts == 1`. An empty domain is a build error: `"Teacher X has no available slot to place Subject for class C after restrictions."`
+2. **HARD pins** (`FixedAssignments`, see [FIXED_HOURS.md](FIXED_HOURS.md)): `Σ vars covering (classSubject, day, period) == 1`; an unplaceable pin is a build error naming the lesson and slot.
+3. **Class occupancy**: per class/day/period, covering variables are grouped into *units* by `ParallelKeyForClass` (parallel-split members share a unit), each unit ORed into an indicator, and `occupancy == Σ units` with `occupancy` a `BoolVar` — that equality *is* the class no-double-booking rule while a co-taught parallel cell counts as one hour.
+4. **Exact daily load**: `Σ occupancy over the day == ClassDailyLoadPlan.GetTargetHours(class, day)`.
+5. **No holes** — two flavours: morning classes get a monotone prefix (`occ[p] − occ[p+1] ≥ 0`, lessons occupy periods `0..target−1`); afternoon classes get a **floating day start** (rising-edge variables, `Σ edges ≤ 1` = one contiguous run that may begin late), with each late-start period penalised by `AfternoonLateStartPenaltyPerPeriod` (10) in the objective.
+6. **Shared classroom**: each class's home room is computed from `PreferredClassroom` weights; `Σ occupancies per (room, day, clock period) ≤ 1` — a morning class and the afternoon class sharing its room cannot overlap on the clock timeline.
+7. **Subject daily maximum**: `Σ (var × Length) ≤ Subject.MaxHoursPerDay` per (classSubject, day).
+8. **Teacher no-double-booking**: `busy` booleans on an **absolute clock timeline** (per-block clock offset from the shift start), bound by `Σ terms − busy == 0`.
+9. **Teacher gaps**: prefix/suffix max variables detect a free period sandwiched between lessons; each gap costs 1 in the objective.
+
+### 3.4 Objective
+
+```
+Minimize( teacherGaps × 1
+        + hardSubjectLatePenalty            // mirrors the grader exactly (see § 4)
+        + afternoonLateStart × 10·period )
+```
+
+So OR-Tools *optimizes* what the legacy path can only *grade after the fact*.
+
+### 3.5 Solution reading
+
+`OrToolsSolutionReader.ReadTimeSlots` emits one `TimeSlot` per member `ClassSubject` per covered period (`TimeSlot.Id` stays 0) and **duplicates `GetClassroom` verbatim** from the legacy engine so exports look identical — a copy-paste coupling to keep in sync.
+
+---
+
+## 4. Grading and selection (`ScheduleGrading/`, `ScheduleSelection/`)
+
+### 4.1 The grade
+
+```
+ScheduleGrade.TotalScore = TeacherScheduleHoleCount + HardSubjectLatePenalty   // lower is better
+```
+
+- **`TeacherScheduleHoleScorer`** counts hole hours per (teacher, day): `Σ max(0, gap−1)` over sorted distinct period indices, with per-day breakdowns (`TeacherDayHoleBreakdown`). ⚠️ It compares **raw period indices**, so a teacher mixing morning and afternoon classes is measured on inconsistent timelines (the CP-SAT model's gap terms use the clock timeline and are correct).
+- **`HardSubjectLateScorer`**: a slot of a "hard" subject at period ≥ `HardSubjectLateStartHour` (4) costs `(period − 4 + 1) × 1`. "Hard" = name *contains* any of `HardSubjectNameParts` (`"Matematica"`, `"Romana"`, case-insensitive). ⚠️ Imported data uses codes (`MAT`, `ROM`) → **this term is always 0 for real data**; fixing it means adding the codes to `ScheduleGradingSettings.HardSubjectNameParts`. Note `HardSubjectLateStartHour` is a **period index** despite the name.
+
+### 4.2 Two different "scores"
+
+`Schedule.Score` = conflict count (validity, set by the engines). `ScheduleGrade.TotalScore` = quality (set by the grader). The Excel overview sheet shows `TotalScore`.
+
+### 4.3 Selection
+
+The legacy engine inlines best-N selection (`CollectBestRandomizedScheduledTimeSlots` / `AddBestCandidate`); OR-Tools relies on its objective plus no-good cuts. `ScheduleCandidateSelector.SelectForExport` implements the same idea as a standalone component but is **referenced nowhere**.
+
+---
+
+## 5. Choosing an engine
+
+| | Legacy (early-first) | Google (OR-Tools CP-SAT) |
+|---|---|---|
+| Fixed pins (OrarFix / manual) | **Ignored** (console/web print a warning) | **HARD constraints** |
+| No-holes rule | Validated post-hoc only (enforcement commented out) | Structural constraint |
+| Afternoon late start (room sharing) | Impossible (grid bound by `MaxHoursPerDay`) | Supported + penalised per period |
+| Teacher gaps / quality | Graded after the fact | In the objective |
+| Multiple distinct schedules | Effectively no (inert randomization) | Yes (no-good cuts) |
+| Runtime | Fast when feasible; 10 M-state budget | Up to 30 s × requested count |
+
+In practice: **use Google for real data**; Legacy remains useful as the fast deterministic baseline and for the sample dataset.
+
+## 6. Source-file map
+
+| File / class | Responsibility |
+|---|---|
+| `Algorithm/ConstraintScheduling/EarlyFirstScheduleAlgorithm.cs` | Legacy pipeline, pre-flight checks, candidate collection |
+| `…/Helpers/ScheduleBlockFactory.cs` / `ScheduleBlock.cs` | Blocking (shared with OR-Tools) |
+| `…/Helpers/ClassDailyLoadPlan.cs` | Even daily spread; canonical `SchoolDays` |
+| `…/Helpers/SchedulingGrid.cs` | Placement enumeration + early-first score |
+| `…/Helpers/SchedulePlacementContext.cs` | Hard constraints, occupancy state, Place/Undo (+ the commented-out compactness rules) |
+| `…/Helpers/ScheduleSearch.cs` | MRV DFS, budget, failure diagnostics (+ the dead alternative strategy) |
+| `…/Randomization/ScheduleSearchRandomizer.cs` | Tie-breaking shuffles |
+| `Algorithm/OrToolsScheduling/OrToolsScheduleAlgorithm.cs` | Solve loop, time limit, no-good cuts, `FixedAssignments` |
+| `…/OrToolsBlockBuilder.cs` / `OrToolsBlock.cs` | Blocks + window bounds + parallel keys |
+| `…/OrToolsModelBuilder.cs` | All variables, constraints and the objective |
+| `…/OrToolsScheduleModel.cs` / `OrToolsSolutionReader.cs` | Model container; solution → `TimeSlot`s |
+| `Algorithm/ScheduleGrading/*` | `ScheduleGrader`, both scorers, `ScheduleGradingSettings` |
+| `Algorithm/ScheduleSelection/ScheduleCandidateSelector.cs` | Unused standalone best-N selector |
+| `Algorithm/ScheduleGenerator.cs` / `ScheduleAlgorithmFactory.cs` / `IScheduleAlgorithm.cs` | Orchestration |
+
+## See also
+
+- [SCHEDULEMAKER_CONTEXT.md](SCHEDULEMAKER_CONTEXT.md) — domain model, the period-vs-clock-hour convention, global settings state
+- [FIXED_HOURS.md](FIXED_HOURS.md) — where `FixedAssignment` pins come from
+- [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — how the input data and grouping labels are derived
