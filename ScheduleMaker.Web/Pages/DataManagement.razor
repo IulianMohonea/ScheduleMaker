@@ -1,5 +1,6 @@
 @page "/data"
 @using Microsoft.AspNetCore.Components.Forms
+@using ScheduleMaker.Web.Data
 @inject SchoolDataService DataService
 
 <PageTitle>Data Management</PageTitle>
@@ -65,10 +66,75 @@
     }
 </div>
 
+<div class="panel-row">
+<div class="panel">
+    <h3>Export profile to a file</h3>
+    <p class="list-warn">
+        Writes the active profile — teachers, classes, subjects, assignments, teacher restrictions
+        and hour settings — into one JSON file. Copy that file to another computer and import it
+        there. Unlike an Excel workbook it carries the restrictions and settings too.
+    </p>
+    <div class="controls">
+        <div class="field checkbox-field">
+            <input id="includeSchedule" type="checkbox" @bind="_includeSchedule" />
+            <label for="includeSchedule">Include the schedule and its snapshots</label>
+        </div>
+
+        <a class="button-primary" href="@ExportUrl">Download profile file</a>
+    </div>
+</div>
+
+<div class="panel">
+    <h3>Import profile from a file</h3>
+    <p class="list-warn">
+        Reads a file produced by the export above. As a new profile nothing saved here is touched;
+        replacing overwrites the active profile's data and schedule.
+    </p>
+    <div class="controls">
+        <div class="field">
+            <label for="importMode">Import as</label>
+            <select id="importMode" @bind="_importMode">
+                <option value="@ImportMode.NewProfile">A new profile (switch to it)</option>
+                <option value="@ImportMode.ReplaceActive">Replace the active profile</option>
+            </select>
+        </div>
+
+        <div class="field">
+            <label for="profileUpload">Profile file (.json)</label>
+            <InputFile id="profileUpload" OnChange="ImportProfileFile" accept=".json" disabled="@_busy" />
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_profileMessage))
+    {
+        <p class="list-warn">@_profileMessage</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(_profileError))
+    {
+        <p class="list-bad">@_profileError</p>
+    }
+</div>
+</div>
+
 @code {
+    private enum ImportMode
+    {
+        NewProfile,
+        ReplaceActive,
+    }
+
     private bool _busy;
     private string? _message;
     private string? _error;
+
+    private bool _includeSchedule = true;
+    private ImportMode _importMode = ImportMode.NewProfile;
+    private string? _profileMessage;
+    private string? _profileError;
+
+    // The checkbox is part of the URL so the plain download link needs no JS interop.
+    private string ExportUrl =>
+        $"api/profile/export?includeSchedule={(_includeSchedule ? "true" : "false")}";
 
     private void ImportFromProject()
     {
@@ -110,6 +176,40 @@
         }
     }
 
+    private async Task ImportProfileFile(InputFileChangeEventArgs e)
+    {
+        Reset();
+        _busy = true;
+
+        try
+        {
+            // Same 20 MB ceiling as the workbook upload; a profile file is a few hundred KB at most.
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
+            var bundle = await ProfileBundle.ReadAsync(stream);
+
+            if (_importMode == ImportMode.ReplaceActive)
+            {
+                string replaced = DataService.ActiveProfileName;
+                DataService.ReplaceActiveProfileFromBundle(bundle, e.File.Name);
+                _profileMessage = $"Replaced '{replaced}' with {bundle.Describe()}, from {e.File.Name}.";
+            }
+            else
+            {
+                var created = DataService.ImportProfileFromBundle(bundle, e.File.Name);
+                _profileMessage = $"Imported {bundle.Describe()} into a new profile " +
+                                  $"'{created.Name}' and switched to it.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _profileError = $"Import failed: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
     private void Clean()
     {
         Reset();
@@ -121,5 +221,7 @@
     {
         _message = null;
         _error = null;
+        _profileMessage = null;
+        _profileError = null;
     }
 }

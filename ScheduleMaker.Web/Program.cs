@@ -38,6 +38,16 @@ using (var scope = app.Services.CreateScope())
 app.UseStaticFiles();
 app.UseRouting();
 
+// Download the active profile as a portable JSON bundle. A plain GET the browser saves as an
+// attachment keeps this free of JS interop, and the Blazor page the link sits on stays put.
+app.MapGet("/api/profile/export", (HttpContext http, SchoolDataService data, bool? includeSchedule) =>
+{
+    var bundle = data.ExportActiveProfile(includeSchedule ?? true);
+    // The profile keeps changing as the user edits, so never let the browser reuse an old download.
+    http.Response.Headers.CacheControl = "no-store";
+    return Results.File(bundle.ToBytes(), "application/json", bundle.SuggestedFileName());
+});
+
 app.MapBlazorHub();
 app.MapFallbackToPage("/_Host");
 

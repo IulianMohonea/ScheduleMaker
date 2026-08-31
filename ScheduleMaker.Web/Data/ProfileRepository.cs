@@ -126,6 +126,158 @@ namespace ScheduleMaker.Web.Data
             return copy;
         }
 
+        // --- Portable export / import ----------------------------------------------------
+
+        /// <summary>
+        /// Read a profile out as a portable <see cref="ProfileBundle"/>. With
+        /// <paramref name="includeSchedule"/> false the hour settings and Generate choices still
+        /// travel, but the timetable and its snapshots are left behind so the file carries only the
+        /// inputs.
+        /// </summary>
+        public ProfileBundle ExportProfile(int profileId, bool includeSchedule)
+        {
+            using var db = _contextFactory.CreateDbContext();
+            var profile = db.Profiles.AsNoTracking().FirstOrDefault(p => p.Id == profileId)
+                ?? throw new InvalidOperationException("That profile no longer exists.");
+
+            var runState = Deserialize<ProfileRunState>(profile.RunStateJson) ?? new ProfileRunState();
+            if (!includeSchedule)
+            {
+                runState.ScheduleLabel = null;
+                runState.ScheduleCreatedAt = null;
+                runState.ScheduleScore = int.MaxValue;
+                runState.ScheduleIsValid = false;
+                runState.ScheduleErrors = new();
+                runState.Slots = new();
+                runState.Snapshots = new();
+            }
+
+            var bundle = new ProfileBundle
+            {
+                ExportedAt = DateTime.Now,
+                Name = profile.Name,
+                Description = profile.Description,
+                RunState = runState,
+                Teachers = db.Teachers.AsNoTracking().Where(t => t.ProfileId == profileId).ToList(),
+                Classes = db.Classes.AsNoTracking().Where(c => c.ProfileId == profileId).ToList(),
+                Subjects = db.Subjects.AsNoTracking().Where(s => s.ProfileId == profileId).ToList(),
+                ClassSubjects = db.ClassSubjects.AsNoTracking().Where(cs => cs.ProfileId == profileId).ToList(),
+            };
+
+            StampProfileId(bundle, 0);
+            return bundle;
+        }
+
+        /// <summary>
+        /// Create a new profile from a bundle and return it. Existing profiles are never touched; a
+        /// name already in use gets a "(2)" suffix rather than merging into it.
+        /// </summary>
+        public DataProfileEntity ImportProfileAsNew(ProfileBundle bundle)
+        {
+            using var db = _contextFactory.CreateDbContext();
+            using var tx = db.Database.BeginTransaction();
+
+            var now = DateTime.Now;
+            var profile = new DataProfileEntity
+            {
+                Name = UniqueName(db, bundle.Name),
+                Description = bundle.Description,
+                CreatedAt = now,
+                UpdatedAt = now,
+                RunStateJson = Serialize(bundle.RunState),
+            };
+            db.Profiles.Add(profile);
+            db.SaveChanges(); // assigns profile.Id
+
+            InsertRows(db, profile.Id, bundle);
+            db.SaveChanges();
+            tx.Commit();
+            return profile;
+        }
+
+        /// <summary>Replace an existing profile's rows and run state with a bundle's contents.</summary>
+        public void ImportProfileInto(int profileId, ProfileBundle bundle)
+        {
+            using var db = _contextFactory.CreateDbContext();
+            using var tx = db.Database.BeginTransaction();
+
+            var profile = db.Profiles.Find(profileId);
+            if (profile is null)
+            {
+                return;
+            }
+
+            DeleteRows(db, profileId);
+            InsertRows(db, profileId, bundle);
+            profile.RunStateJson = Serialize(bundle.RunState);
+            profile.UpdatedAt = DateTime.Now;
+            db.SaveChanges();
+            tx.Commit();
+        }
+
+        // Queue a bundle's rows for insertion under the given profile. Duplicate ids inside one
+        // section would break the (ProfileId, Id) key, so the first row of each id wins — a
+        // hand-edited file cannot take the app down.
+        private static void InsertRows(SchoolMakerDbContext db, int profileId, ProfileBundle bundle)
+        {
+            StampProfileId(bundle, profileId);
+            db.Teachers.AddRange(DistinctById(bundle.Teachers, t => t.Id));
+            db.Classes.AddRange(DistinctById(bundle.Classes, c => c.Id));
+            db.Subjects.AddRange(DistinctById(bundle.Subjects, s => s.Id));
+            db.ClassSubjects.AddRange(DistinctById(bundle.ClassSubjects, cs => cs.Id));
+        }
+
+        private static void StampProfileId(ProfileBundle bundle, int profileId)
+        {
+            foreach (var teacher in bundle.Teachers)
+            {
+                teacher.ProfileId = profileId;
+            }
+
+            foreach (var classEntity in bundle.Classes)
+            {
+                classEntity.ProfileId = profileId;
+            }
+
+            foreach (var subject in bundle.Subjects)
+            {
+                subject.ProfileId = profileId;
+            }
+
+            foreach (var assignment in bundle.ClassSubjects)
+            {
+                assignment.ProfileId = profileId;
+            }
+        }
+
+        private static List<T> DistinctById<T>(List<T> rows, Func<T, int> id)
+        {
+            var seen = new HashSet<int>();
+            return rows.Where(row => seen.Add(id(row))).ToList();
+        }
+
+        // "Draft" becomes "Draft (2)" when the name is taken, so an import is always additive.
+        private static string UniqueName(SchoolMakerDbContext db, string? requested)
+        {
+            string baseName = string.IsNullOrWhiteSpace(requested) ? "Imported profile" : requested.Trim();
+            var taken = db.Profiles.AsNoTracking().Select(p => p.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (!taken.Contains(baseName))
+            {
+                return baseName;
+            }
+
+            for (int suffix = 2; ; suffix++)
+            {
+                string candidate = $"{baseName} ({suffix})";
+                if (!taken.Contains(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
         // --- Load ------------------------------------------------------------------------
 
         /// <summary>

@@ -214,6 +214,65 @@ namespace ScheduleMaker.Web.Services
             RaiseChanged();
         }
 
+        // --- Portable profile files ------------------------------------------------------
+
+        /// <summary>
+        /// Read the active profile out as a portable bundle (see <see cref="ProfileBundle"/>) for
+        /// download. Reads from the database, which every edit is written straight to.
+        /// </summary>
+        public ProfileBundle ExportActiveProfile(bool includeSchedule)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                return _repo.ExportProfile(_activeProfileId, includeSchedule);
+            }
+        }
+
+        /// <summary>
+        /// Import a bundle as a brand-new profile and switch to it. Nothing already saved is touched.
+        /// </summary>
+        public DataProfileEntity ImportProfileFromBundle(ProfileBundle bundle, string? fileName = null)
+        {
+            DataProfileEntity created;
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                created = _repo.ImportProfileAsNew(bundle);
+                _profiles = _repo.ListProfiles();
+                LoadActive(created.Id);
+                DescribeImportedFile(fileName);
+            }
+
+            RaiseChanged();
+            return created;
+        }
+
+        /// <summary>Replace the active profile's catalog and run state with a bundle's contents.</summary>
+        public void ReplaceActiveProfileFromBundle(ProfileBundle bundle, string? fileName = null)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                _repo.ImportProfileInto(_activeProfileId, bundle);
+                _profiles = _repo.ListProfiles();
+                LoadActive(_activeProfileId);
+                DescribeImportedFile(fileName);
+            }
+
+            RaiseChanged();
+        }
+
+        // LoadActive describes the profile; say where it just came from instead, matching the
+        // wording the Excel import uses.
+        private void DescribeImportedFile(string? fileName)
+        {
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                SourceDescription = $"Imported profile file: {fileName}";
+            }
+        }
+
         // --- Schedule + run-state persistence (called by ScheduleStateService) -----------
 
         /// <summary>
