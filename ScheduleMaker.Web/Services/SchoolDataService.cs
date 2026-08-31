@@ -406,6 +406,44 @@ namespace ScheduleMaker.Web.Services
             Classroom = s.Classroom,
         };
 
+        // --- Hour settings ----------------------------------------------------------------
+
+        /// <summary>
+        /// A detached copy of the profile's settings, safe for a page to bind to and edit. The
+        /// property getter hands out the live object every grid reads, so never edit that in place.
+        /// </summary>
+        public SchoolSettings CloneSettings() => CloneSettings(Settings);
+
+        /// <summary>
+        /// The suggested values behind a preset button, loaded but <b>not</b> saved — the Settings
+        /// page fills its form with these and the user decides whether to keep them.
+        /// </summary>
+        public static SchoolSettings PresetSettings(SettingsProfile profile) => SettingsSelector.Load(profile);
+
+        /// <summary>
+        /// Store edited settings on the active profile. They go into the run-state blob, so they are
+        /// persisted per profile and travel in an exported profile bundle like everything else there.
+        /// </summary>
+        /// <param name="basedOn">
+        /// The preset the values came from, recorded so the Generate page can show and restore it.
+        /// </param>
+        public void SaveSettings(SchoolSettings settings, SettingsProfile? basedOn = null)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                _runState.Settings = CloneSettings(settings);
+                if (basedOn is not null)
+                {
+                    _runState.SettingsProfile = basedOn.Value;
+                }
+
+                _repo.SaveRunState(_activeProfileId, _runState);
+            }
+
+            RaiseChanged();
+        }
+
         /// <summary>Remember the Generate page selections for this profile.</summary>
         public void SaveGenerateSelections(SettingsProfile profile, AlgorithmChoice algorithm, ExcelFormat format)
         {

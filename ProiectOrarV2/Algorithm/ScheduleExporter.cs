@@ -233,9 +233,9 @@ namespace ProiectOrarV2.Algorithm
             for (int periodIndex = 0; periodIndex < periodCount; periodIndex++)
             {
                 int row = headerRow + periodIndex + 1;
-                int clockHour = _settings.GetClockHour(classEntity, periodIndex);
-                
-                worksheet.Cells[row, 1].Value = $"{clockHour}:00-{clockHour + 1}:00";
+
+                // Via the settings so the sheet reads 07:30-08:30 when that shift starts at 07:30.
+                worksheet.Cells[row, 1].Value = _settings.FormatPeriodRange(classEntity, periodIndex);
                 worksheet.Cells[row, 1].Style.Font.Bold = true;
 
                 // Fill in lessons for each day
@@ -350,9 +350,8 @@ namespace ProiectOrarV2.Algorithm
                     .ThenBy(ts => _settings.GetClockHour(ts.Class, ts.Hour))
                     .ThenBy(ts => ts.Hour))
                 {
-                    int clockHour = _settings.GetClockHour(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(lesson.Day);
-                    worksheet.Cells[currentRow, 2].Value = $"{clockHour}:00-{clockHour + 1}:00";
+                    worksheet.Cells[currentRow, 2].Value = _settings.FormatPeriodRange(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
                     currentRow++;

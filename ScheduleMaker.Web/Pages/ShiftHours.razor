@@ -1,0 +1,258 @@
+@page "/hours"
+@using System.Globalization
+@using ProiectOrarV2.Algorithm.Settings
+@inherits LocalizedComponentBase
+@inject SchoolDataService DataService
+
+<PageTitle>@Prefs.T("nav.hours")</PageTitle>
+
+<h2>@Prefs.T("nav.hours")</h2>
+
+<DataSubNav />
+
+<p class="list-warn">@Prefs.T("hours.intro")</p>
+
+<div class="panel">
+    <h3>@Prefs.T("hours.presets")</h3>
+    <div class="controls">
+        @* Unirea first: it is the real school's set, so it is the one to reach for. *@
+        @foreach (var preset in SuggestedPresets)
+        {
+            <button class="primary" @onclick="() => ApplyPreset(preset)">
+                @Prefs.T("hours.applyPreset", DescribePreset(preset))
+            </button>
+        }
+    </div>
+    @if (_appliedPreset is not null)
+    {
+        <p class="list-warn">@Prefs.T("hours.presetApplied", DescribePreset(_appliedPreset.Value))</p>
+    }
+</div>
+
+<div class="panel">
+    <h3>@Prefs.T("hours.edit")</h3>
+    <div class="controls">
+        <div class="field">
+            <label for="morning">@Prefs.T("hours.morning")</label>
+            @* Plain text, typed straight in: the native time picker forces the browser's locale on
+               the user, which here means an AM/PM box nobody at the school thinks in. *@
+            <input id="morning" class="time-input" @bind="_morningText" @bind:after="NormalizeMorning"
+                   inputmode="numeric" maxlength="5" autocomplete="off"
+                   placeholder="@Prefs.T("hours.placeholder")" />
+        </div>
+        <div class="field">
+            <label for="afternoon">@Prefs.T("hours.afternoon")</label>
+            <input id="afternoon" class="time-input" @bind="_afternoonText" @bind:after="NormalizeAfternoon"
+                   inputmode="numeric" maxlength="5" autocomplete="off"
+                   placeholder="@Prefs.T("hours.placeholder")" />
+        </div>
+        <button class="primary" @onclick="Save">@Prefs.T("common.save")</button>
+    </div>
+
+    <p class="list-warn">@Prefs.T("hours.formatNote")</p>
+    <p class="list-warn">@Prefs.T("hours.periodNote")</p>
+    <p class="list-warn">@Prefs.T("hours.basedOn", DescribePreset(DataService.LastSettingsProfile))</p>
+
+    @* The outcome of Save, said out loud: a tick and the times that were actually stored, so the
+       click is visibly acknowledged instead of leaving the form looking untouched. *@
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <p class="form-note ok" role="status">
+            <span class="note-glyph" aria-hidden="true">✔</span>@_message
+        </p>
+    }
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <p class="form-note bad" role="alert">
+            <span class="note-glyph" aria-hidden="true">✖</span>@_error
+        </p>
+    }
+</div>
+
+<div class="panel">
+    <h3>@Prefs.T("hours.preview")</h3>
+    <p class="list-warn">@Prefs.T("hours.previewMorning", Preview(morning: true))</p>
+    <p class="list-warn">@Prefs.T("hours.previewAfternoon", Preview(morning: false))</p>
+    @if (!Saved.ShiftMinutesAligned)
+    {
+        <p class="list-warn">@Prefs.T("hours.unalignedNote")</p>
+    }
+</div>
+
+@code {
+    // Unirea first — see the button loop above.
+    private static readonly SettingsProfile[] SuggestedPresets =
+    {
+        SettingsProfile.UnireaSettings,
+        SettingsProfile.DefaultSettings,
+    };
+
+    // The full settings object being edited: the two time boxes are the only fields on show, but a
+    // preset also carries the workbook path and generation counts, and saving must keep those.
+    private SchoolSettings _staged = new();
+    private SettingsProfile? _appliedPreset;
+
+    // Held as the raw text the user typed: nothing is coerced until Save, so a half-typed "7:" is
+    // still there to finish rather than being silently rewritten under the cursor.
+    private string _morningText = string.Empty;
+    private string _afternoonText = string.Empty;
+
+    private string? _message;
+    private string? _error;
+
+    private SchoolSettings Saved => DataService.Settings;
+
+    protected override void OnInitializedCore() => LoadFrom(DataService.CloneSettings());
+
+    private void LoadFrom(SchoolSettings settings)
+    {
+        _staged = settings;
+        _morningText = ToText(settings.StartingHourMorning, settings.StartingMinuteMorning);
+        _afternoonText = ToText(settings.StartingHourAfternoon, settings.StartingMinuteAfternoon);
+    }
+
+    // A stored file could hold anything; clamp rather than show an out-of-range clock.
+    private static string ToText(int hour, int minute) =>
+        SchoolSettings.FormatTime(Math.Clamp(hour, 0, 23), Math.Clamp(minute, 0, 59));
+
+    // Once the field is left, tidy whatever was typed into HH:mm — but only if it parses, so a
+    // typo stays on screen for Save to complain about instead of vanishing.
+    private void NormalizeMorning()
+    {
+        _morningText = Normalize(_morningText);
+        ClearNotes();
+    }
+
+    private void NormalizeAfternoon()
+    {
+        _afternoonText = Normalize(_afternoonText);
+        ClearNotes();
+    }
+
+    // A "saved" tick must never outlive the values it confirmed, so touching either box drops it.
+    private void ClearNotes()
+    {
+        _message = null;
+        _error = null;
+    }
+
+    private static string Normalize(string text) =>
+        TryParseTime(text, out int hour, out int minute) ? SchoolSettings.FormatTime(hour, minute) : text;
+
+    // 24-hour clock only — no AM/PM anywhere. Accepts the shapes a person actually types:
+    // "7:30", "07:30", "7.30", "0730", "730", and a bare hour like "8" or "14".
+    private static bool TryParseTime(string? text, out int hour, out int minute)
+    {
+        hour = 0;
+        minute = 0;
+
+        string trimmed = (text ?? string.Empty).Trim().Replace('.', ':').Replace(',', ':');
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        string hourPart;
+        string minutePart;
+
+        int colon = trimmed.IndexOf(':');
+        if (colon >= 0)
+        {
+            hourPart = trimmed[..colon];
+            minutePart = trimmed[(colon + 1)..];
+            if (minutePart.Length == 0)
+            {
+                minutePart = "0";
+            }
+        }
+        else if (trimmed.Length <= 2)
+        {
+            // A bare hour: "8" means 08:00.
+            hourPart = trimmed;
+            minutePart = "0";
+        }
+        else if (trimmed.Length <= 4)
+        {
+            // "730" / "0730" — the last two digits are the minutes.
+            hourPart = trimmed[..^2];
+            minutePart = trimmed[^2..];
+        }
+        else
+        {
+            return false;
+        }
+
+        if (!int.TryParse(hourPart, NumberStyles.None, CultureInfo.InvariantCulture, out hour) ||
+            !int.TryParse(minutePart, NumberStyles.None, CultureInfo.InvariantCulture, out minute))
+        {
+            return false;
+        }
+
+        return hour is >= 0 and <= 23 && minute is >= 0 and <= 59;
+    }
+
+    // A preset only fills the form — nothing is stored until Save, so the suggestion can be edited
+    // or abandoned.
+    private void ApplyPreset(SettingsProfile preset)
+    {
+        _message = null;
+        _error = null;
+        _appliedPreset = preset;
+        LoadFrom(SchoolDataService.PresetSettings(preset));
+    }
+
+    private void Save()
+    {
+        _message = null;
+        _error = null;
+
+        if (!TryParseTime(_morningText, out int morningHour, out int morningMinute) ||
+            !TryParseTime(_afternoonText, out int afternoonHour, out int afternoonMinute))
+        {
+            _error = Prefs.T("hours.err.badTime");
+            return;
+        }
+
+        // The engine derives the gap between the shifts in whole periods from these two hours, so an
+        // afternoon that does not start in a later hour would make that gap zero or negative.
+        if (afternoonHour <= morningHour)
+        {
+            _error = Prefs.T("hours.err.order");
+            return;
+        }
+
+        _staged.StartingHourMorning = morningHour;
+        _staged.StartingMinuteMorning = morningMinute;
+        _staged.StartingHourAfternoon = afternoonHour;
+        _staged.StartingMinuteAfternoon = afternoonMinute;
+
+        DataService.SaveSettings(_staged, _appliedPreset);
+        _appliedPreset = null;
+        _message = Prefs.T(
+            "hours.saved",
+            SchoolSettings.FormatTime(morningHour, morningMinute),
+            SchoolSettings.FormatTime(afternoonHour, afternoonMinute));
+
+        // Re-read what was stored, so the form and the preview show the saved truth.
+        LoadFrom(DataService.CloneSettings());
+    }
+
+    // First three lessons of a shift, from the values already saved.
+    private string Preview(bool morning)
+    {
+        int hour = morning ? Saved.StartingHourMorning : Saved.StartingHourAfternoon;
+        int minute = morning ? Saved.StartingMinuteMorning : Saved.StartingMinuteAfternoon;
+
+        return string.Join(
+            " · ",
+            Enumerable.Range(0, 3).Select(period =>
+                $"{SchoolSettings.FormatTime(hour + period, minute)}-{SchoolSettings.FormatTime(hour + period + 1, minute)}"));
+    }
+
+    private string DescribePreset(SettingsProfile preset) => preset switch
+    {
+        SettingsProfile.UnireaSettings => Prefs.T("settingsProfile.unirea"),
+        SettingsProfile.DefaultSettings => Prefs.T("settingsProfile.default"),
+        _ => preset.ToString(),
+    };
+}

@@ -63,7 +63,7 @@ Both sheets are required (`InvalidOperationException` otherwise). Header labels 
 ### 2.2 Legacy format — `ScheduleExporter`
 
 1. **Overview sheet** (`Prezentare`/`Overview`) — title, timestamp, green/red validity status, statistics (total classes, scheduled lessons, **`TotalScore` and `HardSubjectLatePenalty` from the grader**, active teachers), then the full `GetConflicts()` list in red or "No conflicts found!".
-2. **One sheet per class** (`Clasa 9A`) — track/shift line, localized day-name headers, rows labelled `"{clock}:00-{clock+1}:00"` via `settings.GetClockHour`, cells = `Subject⏎Teacher⏎Sala Room` (parallel lessons stacked), pastel background per subject.
+2. **One sheet per class** (`Clasa 9A`) — track/shift line, localized day-name headers, rows labelled via `settings.FormatPeriodRange(class, period)` so they follow the shift's start time to the minute (`07:30-08:30` when that shift begins at 07:30), cells = `Subject⏎Teacher⏎Sala Room` (parallel lessons stacked), pastel background per subject.
 3. **Teachers sheet** — per teacher a name banner and `Zi | Ora | Clasa | Materie` rows ordered by day then **clock hour** (deliberately, because period order misorders mixed-shift teachers).
 
 Cosmetic notes: subject colors are indexed by `name.GetHashCode() % 8` — **not stable across runs** (string hashing is randomized in .NET); some intended ✓/✗ glyphs render as `?`.
@@ -75,6 +75,8 @@ Ten sheets: `Clase LUNI…VINERI` then `Profesori LUNI…VINERI`.
 - **Class day sheets are room-centric** — one column per room: a `SALA` row of room numbers, the morning class names, morning period rows (labels `StartingHourMorning + period`), a gap row, the afternoon block (labels `StartingHourAfternoon + period`), afternoon class names, and a mirrored bottom `SALA` row. Cells show distinct subject codes joined by `" / "`. Below the grid, an `Obs:` note lists German-group rooms that differ from the class home room (`"Grupele de germana la sala 12, 27"`).
 - `BuildClassColumns` computes each class's home room from the *scheduled* `Classroom` values (most frequent) and pairs each morning class with an afternoon class sharing that room; unmatched afternoon classes get their own column.
 - **Teacher day sheets**: `Nr. | Profesor |` + one column per clock hour across the schedule's actual range; cells = space-joined class names taught at that hour; only teachers appearing in the schedule.
+
+> **Time labels follow the shift start times, to the minute.** Each shift's own block on the per-day sheets is labelled with that shift's ringing minute; the cross-shift header row goes through `settings.FormatAxisHour`, which drops to a bare hour when the two shifts ring on different minutes, because one row there serves both. The **OrarFix** workbook is the exception — its `7:00`-style labels are parsed back on read, so they stay on whole hours (`OrarFixLayout`).
 
 ### 2.4 Batch export — `ScheduleExportBatch`
 

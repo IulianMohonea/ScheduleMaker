@@ -14,6 +14,7 @@
     var (firstHour, lastHour) = GetHourRange();
     var hours = Enumerable.Range(firstHour, Math.Max(0, lastHour - firstHour + 1)).ToList();
     var editTeacher = EditTeacher();
+    var editClass = EditClass();
 }
 
 <div class="panel-row">
@@ -32,11 +33,24 @@
         {
             <div class="field" style="min-width:260px;">
                 <label>@Prefs.T("schedule.editTeacher")</label>
-                <select @bind="_editTeacherKey">
+                <select @bind="_editTeacherKey" @bind:after="ClearError">
                     <option value="">@Prefs.T("schedule.overviewAll")</option>
                     @foreach (var teacher in DataService.Data.Teachers.OrderBy(t => t.Name))
                     {
                         <option value="@teacher.Id">@teacher.Name</option>
+                    }
+                </select>
+            </div>
+        }
+        else if (_perspective == Perspective.Class)
+        {
+            <div class="field" style="min-width:260px;">
+                <label>@Prefs.T("schedule.editClass")</label>
+                <select @bind="_editClassKey" @bind:after="ClearError">
+                    <option value="">@Prefs.T("schedule.overviewAllClasses")</option>
+                    @foreach (var classEntity in DataService.Data.Classes.OrderBy(c => c.Name, SchoolDataService.ClassNameComparer))
+                    {
+                        <option value="@classEntity.Id">@classEntity.Name</option>
                     }
                 </select>
             </div>
@@ -118,7 +132,10 @@
 {
     @* ---- Teacher edit board: palette + drop grid ---- *@
     <div class="panel">
-        <h3>@Prefs.T("schedule.teacherClasses", editTeacher.Name)</h3>
+        <div class="board-head">
+            <h3>@Prefs.T("schedule.teacherClasses", editTeacher.Name)</h3>
+            <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
+        </div>
         <p class="list-warn">@Prefs.T("schedule.boardHelp")</p>
         <div class="palette">
             @foreach (var cs in editTeacher.ClassSubjects)
@@ -130,9 +147,9 @@
                      style="background:@SubjectColor(cs.SubjectId)"
                      @onclick="() => OnPostitClick(cs.Id)"
                      @ondragstart="() => OnDragStart(cs.Id)">
-                    <div class="pi-class">@cs.Class.Name</div>
+                    <div class="pi-main">@cs.Class.Name</div>
                     <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
-                    <div class="pi-subject" title="@cs.Subject.Name">@cs.Subject.Name</div>
+                    <div class="pi-alt" title="@cs.Subject.Name">@cs.Subject.Name</div>
                 </div>
             }
         </div>
@@ -143,7 +160,7 @@
         : editTeacher.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
 
     <div class="panel">
-        <h3>@Prefs.T("schedule.teacherWeek", editTeacher.Name)</h3>
+        <h3>@Prefs.T("schedule.boardWeek", editTeacher.Name)</h3>
         @if (selectedCs is not null)
         {
             <p class="list-warn">
@@ -166,7 +183,15 @@
                     @foreach (var hour in hours)
                     {
                         <tr>
-                            <th class="time-col">@hour:00</th>
+                            @* A teacher can hold a morning and an afternoon class, so this column is
+                               the shared axis: where the two shifts ring on different minutes and
+                               both reach this hour, it carries both ringing times. *@
+                            <th class="time-col">
+                                @foreach (var label in AxisHourLabels(hour))
+                                {
+                                    <div class="axis-time">@label</div>
+                                }
+                            </th>
                             @foreach (var day in Days)
                             {
                                 var placed = BoardSlots(editTeacher.Id, day, hour);
@@ -181,8 +206,99 @@
                                     {
                                         <div class="postit placed" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
                                             <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
-                                            <div class="pi-class">@slot.Class.Name</div>
-                                            <div class="pi-subject">@slot.ClassSubject.Subject.Name</div>
+                                            <div class="pi-main">@slot.Class.Name</div>
+                                            <div class="pi-alt">@slot.ClassSubject.Subject.Name</div>
+                                        </div>
+                                    }
+                                    @if (showError)
+                                    {
+                                        <div class="cell-error">@_message</div>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else if (editClass is not null)
+{
+    @* ---- Class edit board: the same two gestures, but the palette is the class's subjects and the
+         post-its name the teacher who takes each one. ---- *@
+    var classHours = ClassBoardHours(editClass);
+
+    <div class="panel">
+        <div class="board-head">
+            <h3>@Prefs.T("schedule.classSubjects", editClass.Name)</h3>
+            <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
+        </div>
+        <p class="list-warn">@Prefs.T("schedule.boardHelpClass")</p>
+        <div class="palette">
+            @foreach (var cs in editClass.ClassSubjects)
+            {
+                var left = HoursLeft(cs);
+                var usable = left > 0;
+                <div class="postit for-class @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "")"
+                     draggable="@(usable ? "true" : "false")"
+                     style="background:@SubjectColor(cs.SubjectId)"
+                     @onclick="() => OnPostitClick(cs.Id)"
+                     @ondragstart="() => OnDragStart(cs.Id)">
+                    <div class="pi-main" title="@cs.Subject.Name">@cs.Subject.Name</div>
+                    <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
+                    <div class="pi-alt" title="@cs.Teacher.Name">@cs.Teacher.Name</div>
+                </div>
+            }
+        </div>
+    </div>
+
+    var selectedClassCs = _selectedClassSubjectId is null
+        ? null
+        : editClass.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
+
+    <div class="panel">
+        <h3>@Prefs.T("schedule.boardWeek", editClass.Name)</h3>
+        @if (selectedClassCs is not null)
+        {
+            <p class="list-warn">
+                @Prefs.T("schedule.cantTakePre")
+                <strong>@selectedClassCs.Subject.Name / @selectedClassCs.Teacher.Name</strong>@Prefs.T("schedule.cantTakePost")
+            </p>
+        }
+        <div class="scroll">
+            <table class="timetable board">
+                <thead>
+                    <tr>
+                        <th class="time-col">@Prefs.T("label.time")</th>
+                        @foreach (var day in Days)
+                        {
+                            <th>@Prefs.Day(day)</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var hour in classHours)
+                    {
+                        <tr>
+                            @* One class means one shift, so the exact ringing time is unambiguous. *@
+                            <th class="time-col">@ActiveSettings.FormatClassClockHour(editClass, hour)</th>
+                            @foreach (var day in Days)
+                            {
+                                var placed = ClassBoardSlots(editClass.Id, day, hour);
+                                var invalid = selectedClassCs is not null
+                                    && !ScheduleState.CanPlace(selectedClassCs, day, hour, ActiveSettings).Ok;
+                                var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
+                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "")"
+                                    @onclick="() => OnCellClick(day, hour)"
+                                    @ondragover:preventDefault="true"
+                                    @ondrop="() => OnDrop(day, hour)">
+                                    @foreach (var slot in placed)
+                                    {
+                                        <div class="postit for-class placed" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
+                                            <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                            <div class="pi-main">@slot.ClassSubject.Subject.Name</div>
+                                            <div class="pi-alt" title="@slot.ClassSubject.Teacher.Name">@slot.ClassSubject.Teacher.Name</div>
                                         </div>
                                     }
                                     @if (showError)
@@ -226,6 +342,10 @@ else
     else
     {
         <div class="panel">
+            @if (_perspective != Perspective.Classroom)
+            {
+                <p class="list-warn">@Prefs.T("schedule.overviewHint")</p>
+            }
             <div class="scroll">
                 <table class="timetable master">
                     <thead>
@@ -241,7 +361,14 @@ else
                             {
                                 @foreach (var hour in hours)
                                 {
-                                    <th class="hour-head @(hour == firstHour ? "day-start" : "")">@hour</th>
+                                    @* Rows here mix both shifts, so the column shows the ringing
+                                       time(s) that hour stands for — not the bare axis number. *@
+                                    <th class="hour-head @(hour == firstHour ? "day-start" : "")">
+                                        @foreach (var label in AxisHourLabels(hour))
+                                        {
+                                            <div class="axis-time">@label</div>
+                                        }
+                                    </th>
                                 }
                             }
                         </tr>
@@ -250,7 +377,21 @@ else
                         @foreach (var row in rows)
                         {
                             <tr>
-                                <th class="row-head">@row.Label</th>
+                                <th class="row-head">
+                                    @if (_perspective == Perspective.Classroom)
+                                    {
+                                        @row.Label
+                                    }
+                                    else
+                                    {
+                                        @* The overview doubles as the way in: clicking a name opens
+                                           that teacher's / class's own board, hours palette and all. *@
+                                        <button class="row-head-link" @onclick="() => OpenBoard(row.Key)"
+                                                title="@Prefs.T(_perspective == Perspective.Teacher ? "schedule.openTeacherBoard" : "schedule.openClassBoard")">
+                                            @row.Label
+                                        </button>
+                                    }
+                                </th>
                                 @foreach (var day in Days)
                                 {
                                     @foreach (var hour in hours)
@@ -309,6 +450,7 @@ else
 
     private Perspective _perspective = Perspective.Teacher;
     private string _editTeacherKey = string.Empty;
+    private string _editClassKey = string.Empty;
     private int? _dragClassSubjectId;
     private int? _selectedClassSubjectId;
     private string? _message;
@@ -331,6 +473,73 @@ else
     private SchoolSettings ActiveSettings => ScheduleState.Settings ?? DataService.Settings;
 
     private int ClockHour(TimeSlot slot) => ActiveSettings.GetClockHour(slot.Class, slot.Hour);
+
+    // The overview grid and the teacher board share one hour axis that carries both shifts, so what
+    // a row rings at depends on which shift is standing on it. With both shifts on the same minute
+    // that is a single time; when they differ, the label names the minute of whichever shift reaches
+    // this hour — and both, stacked, on the rows where the two shifts overlap. (A class's own board
+    // never needs this: one class is on one shift, so it uses FormatClassClockHour.)
+    private IReadOnlyList<string> AxisHourLabels(int clockHour)
+    {
+        var settings = ActiveSettings;
+
+        if (settings.ShiftMinutesAligned)
+        {
+            return new[] { settings.FormatAxisHour(clockHour) };
+        }
+
+        bool morning = ShiftCovers(morningShift: true, clockHour);
+        bool afternoon = ShiftCovers(morningShift: false, clockHour);
+
+        if (morning && afternoon)
+        {
+            return new[]
+            {
+                SchoolSettings.FormatTime(clockHour, settings.StartingMinuteMorning),
+                SchoolSettings.FormatTime(clockHour, settings.StartingMinuteAfternoon),
+            };
+        }
+
+        // An hour no shift claims can only be an empty edge row; label it like the morning, which is
+        // the shift the axis starts from.
+        int minute = afternoon ? settings.StartingMinuteAfternoon : settings.StartingMinuteMorning;
+        return new[] { SchoolSettings.FormatTime(clockHour, minute) };
+    }
+
+    // Does the given shift teach at this hour of the shared axis? Its classes' own day (start plus
+    // MaxHoursPerDay), widened by anything already placed outside it — the same rule the boards use
+    // to decide which rows to draw at all.
+    private bool ShiftCovers(bool morningShift, int clockHour)
+    {
+        var settings = ActiveSettings;
+
+        foreach (var classEntity in DataService.Data.Classes)
+        {
+            if (classEntity.IsMorningShift != morningShift)
+            {
+                continue;
+            }
+
+            int start = settings.GetStartingHour(classEntity);
+            if (clockHour >= start && clockHour <= start + Math.Max(1, classEntity.MaxHoursPerDay) - 1)
+            {
+                return true;
+            }
+        }
+
+        if (ScheduleState.HasSchedule)
+        {
+            foreach (var slot in ScheduleState.Current!.TimeSlots)
+            {
+                if (slot.Class.IsMorningShift == morningShift && ClockHour(slot) == clockHour)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     private string SubjectColor(int subjectId)
     {
@@ -355,7 +564,34 @@ else
     private void OnPerspectiveChanged()
     {
         _editTeacherKey = string.Empty;
+        _editClassKey = string.Empty;
+        _selectedClassSubjectId = null;
         _message = null;
+    }
+
+    // Clicking a name in the overview opens that row's board; which key it lands in depends on the
+    // perspective, and only one board is ever open.
+    private void OpenBoard(string rowKey)
+    {
+        ClearError();
+        _selectedClassSubjectId = null;
+
+        if (_perspective == Perspective.Teacher)
+        {
+            _editTeacherKey = rowKey;
+        }
+        else if (_perspective == Perspective.Class)
+        {
+            _editClassKey = rowKey;
+        }
+    }
+
+    private void BackToOverview()
+    {
+        ClearError();
+        _selectedClassSubjectId = null;
+        _editTeacherKey = string.Empty;
+        _editClassKey = string.Empty;
     }
 
     // ---- Snapshots ----
@@ -402,7 +638,7 @@ else
         _snapshotMessage = Prefs.T("schedule.msg.deleted", name);
     }
 
-    // ---- Teacher edit board ----
+    // ---- Edit boards (one per teacher, one per class) ----
 
     private Teacher? EditTeacher()
     {
@@ -412,6 +648,29 @@ else
         }
 
         return DataService.Data.Teachers.FirstOrDefault(t => t.Id.ToString() == _editTeacherKey);
+    }
+
+    private Class? EditClass()
+    {
+        if (_perspective != Perspective.Class || string.IsNullOrEmpty(_editClassKey))
+        {
+            return null;
+        }
+
+        return DataService.Data.Classes.FirstOrDefault(c => c.Id.ToString() == _editClassKey);
+    }
+
+    // The assignments the open board can place. Both gestures resolve the dragged/selected post-it
+    // through this, so Place works the same whichever board is open.
+    private IReadOnlyList<ClassSubject> BoardClassSubjects()
+    {
+        var teacher = EditTeacher();
+        if (teacher is not null)
+        {
+            return teacher.ClassSubjects;
+        }
+
+        return EditClass()?.ClassSubjects ?? (IReadOnlyList<ClassSubject>)Array.Empty<ClassSubject>();
     }
 
     private int HoursLeft(ClassSubject cs) => cs.NumberOfHoursPerWeek - ScheduleState.PlacedHours(cs.Id);
@@ -426,6 +685,41 @@ else
         return ScheduleState.Current!.TimeSlots
             .Where(ts => ts.ClassSubject.TeacherId == teacherId && ts.Day == day && ClockHour(ts) == clockHour)
             .ToList();
+    }
+
+    private List<TimeSlot> ClassBoardSlots(int classId, DayOfWeek day, int clockHour)
+    {
+        if (!ScheduleState.HasSchedule)
+        {
+            return new List<TimeSlot>();
+        }
+
+        return ScheduleState.Current!.TimeSlots
+            .Where(ts => ts.ClassId == classId && ts.Day == day && ClockHour(ts) == clockHour)
+            .ToList();
+    }
+
+    // A class board shows that class's own teaching day — its shift start plus MaxHoursPerDay, the
+    // same range the overview grid draws — widened by anything already placed outside it (a schedule
+    // saved under different shift hours). Not GetScheduleWindowPeriods: for an afternoon class that
+    // stretches to the end of the shared room timeline and would add rows nobody teaches in.
+    private List<int> ClassBoardHours(Class classEntity)
+    {
+        var settings = ActiveSettings;
+        int first = settings.GetStartingHour(classEntity);
+        int last = first + Math.Max(1, classEntity.MaxHoursPerDay) - 1;
+
+        if (ScheduleState.HasSchedule)
+        {
+            foreach (var slot in ScheduleState.Current!.TimeSlots.Where(s => s.ClassId == classEntity.Id))
+            {
+                int clockHour = ClockHour(slot);
+                first = Math.Min(first, clockHour);
+                last = Math.Max(last, clockHour);
+            }
+        }
+
+        return Enumerable.Range(first, Math.Max(1, last - first + 1)).ToList();
     }
 
     private void OnDragStart(int classSubjectId) => _dragClassSubjectId = classSubjectId;
@@ -467,17 +761,16 @@ else
         }
     }
 
-    // Shared placement path for both drag-drop and click-to-place.
+    // Shared placement path for both drag-drop and click-to-place, on either board.
     private void Place(int? classSubjectId, DayOfWeek day, int clockHour)
     {
         ClearError();
-        var teacher = EditTeacher();
-        if (teacher is null || classSubjectId is null)
+        if (classSubjectId is null)
         {
             return;
         }
 
-        var cs = teacher.ClassSubjects.FirstOrDefault(c => c.Id == classSubjectId);
+        var cs = BoardClassSubjects().FirstOrDefault(c => c.Id == classSubjectId);
         if (cs is null)
         {
             return;

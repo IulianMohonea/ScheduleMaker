@@ -105,7 +105,8 @@ namespace ProiectOrarV2.Algorithm
             for (int period = 0; period < morningPeriods; period++)
             {
                 int row = firstMorningRow + period;
-                worksheet.Cells[row, 1].Value = FormatClockHour(_settings.StartingHourMorning + period);
+                worksheet.Cells[row, 1].Value = FormatShiftHour(
+                    _settings.StartingHourMorning + period, _settings.StartingMinuteMorning);
                 worksheet.Cells[row, 1].Style.Font.Bold = true;
 
                 for (int index = 0; index < columnCount; index++)
@@ -125,7 +126,8 @@ namespace ProiectOrarV2.Algorithm
             for (int period = 0; period < afternoonPeriods; period++)
             {
                 int row = firstAfternoonRow + period;
-                worksheet.Cells[row, 1].Value = FormatClockHour(_settings.StartingHourAfternoon + period);
+                worksheet.Cells[row, 1].Value = FormatShiftHour(
+                    _settings.StartingHourAfternoon + period, _settings.StartingMinuteAfternoon);
                 worksheet.Cells[row, 1].Style.Font.Bold = true;
 
                 for (int index = 0; index < columnCount; index++)
@@ -482,9 +484,17 @@ namespace ProiectOrarV2.Algorithm
             return (grade, section);
         }
 
+        // The per-day sheets label each shift's block separately, so each can carry its own shift's
+        // ringing minute; the cross-shift header row on the room sheet has to fall back to the axis
+        // label, which is a bare hour unless both shifts ring on the same minute.
+        private string FormatShiftHour(int clockHour, int startingMinute)
+        {
+            return SchoolSettings.FormatTime(clockHour, startingMinute);
+        }
+
         private string FormatClockHour(int clockHour)
         {
-            return $"{clockHour}:00";
+            return _settings.FormatAxisHour(clockHour);
         }
 
         private string GetDayName(DayOfWeek day)

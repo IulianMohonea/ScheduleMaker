@@ -41,6 +41,9 @@ namespace ScheduleMaker.Web.Services
         DayOfWeek Day,
         int Period,
         int ClockHour,
+        // Wall-clock range, e.g. "07:30-08:30" — built with the settings because the shift's ringing
+        // minute is a setting, and ClockHour alone cannot express it.
+        string TimeLabel,
         string Subject,
         string Teacher,
         string Classroom);

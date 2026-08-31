@@ -82,6 +82,7 @@ namespace ScheduleMaker.Web.Services
             ["nav.schedule"] = ("Orar", "Schedule"),
             ["nav.profiles"] = ("Profiluri", "Profiles"),
             ["nav.overview"] = ("Import / Sumar", "Import / Overview"),
+            ["nav.hours"] = ("Ore de start", "Shift hours"),
             ["nav.teachers"] = ("Profesori", "Teachers"),
             ["nav.classes"] = ("Clase", "Classes"),
             ["nav.subjects"] = ("Materii", "Subjects"),
@@ -274,9 +275,61 @@ namespace ScheduleMaker.Web.Services
                 "'{0}' a fost șters. Profilul activ este acum '{1}'.",
                 "Deleted '{0}'. Active profile is now '{1}'."),
 
+            // ---- Shift hours (settings) ----
+            ["hours.intro"] = (
+                "Ora la care începe prima oră de curs, pentru fiecare tură. Alege mai jos un set " +
+                "sugerat ca punct de plecare, modifică ce vrei, apoi salvează. Setările aparțin " +
+                "profilului activ și pleacă împreună cu el atunci când exporți fișierul de profil.",
+                "The time the first lesson of each shift begins. Pick a suggested set below as a " +
+                "starting point, change what you like, then save. The settings belong to the active " +
+                "profile and travel with it when you export the profile file."),
+            ["hours.presets"] = ("Seturi sugerate", "Suggested sets"),
+            ["hours.applyPreset"] = ("Completează cu {0}", "Fill in with {0}"),
+            ["hours.presetApplied"] = (
+                "Câmpurile au fost completate cu {0}. Modifică-le dacă vrei, apoi apasă Salvează.",
+                "The fields are filled in with {0}. Change them if you like, then press Save."),
+            ["hours.edit"] = ("Ore de start", "Shift start times"),
+            ["hours.morning"] = ("Tura de dimineață începe la", "Morning shift starts at"),
+            ["hours.afternoon"] = ("Tura de după-amiază începe la", "Afternoon shift starts at"),
+            ["hours.basedOn"] = ("Bazat pe: {0}", "Based on: {0}"),
+            ["hours.saved"] = (
+                "Salvat. Tura de dimineață începe la {0}, cea de după-amiază la {1}.",
+                "Saved. The morning shift starts at {0}, the afternoon one at {1}."),
+            ["hours.placeholder"] = ("07:30", "07:30"),
+            ["hours.formatNote"] = (
+                "Scrie ora direct, în format de 24 de ore: 07:30, 8, 13:15. Fără AM/PM.",
+                "Type the time straight in, on a 24-hour clock: 07:30, 8, 13:15. No AM/PM."),
+            ["hours.err.badTime"] = (
+                "Introdu ora în format de 24 de ore, ORĂ:MINUT, între 00:00 și 23:59 — " +
+                "de exemplu 07:30 sau 13:15.",
+                "Enter the time on a 24-hour clock, HOUR:MINUTE, between 00:00 and 23:59 — " +
+                "for example 07:30 or 13:15."),
+            ["hours.err.order"] = (
+                "Tura de după-amiază trebuie să înceapă la o oră mai târzie decât cea de dimineață.",
+                "The afternoon shift has to start at a later hour than the morning one."),
+            ["hours.preview"] = ("Cum arată orele", "How the lessons fall"),
+            ["hours.previewMorning"] = ("Dimineața: {0}", "Morning: {0}"),
+            ["hours.previewAfternoon"] = ("După-amiaza: {0}", "Afternoon: {0}"),
+            ["hours.periodNote"] = (
+                "Orele durează 60 de minute și se succed fără pauză — minutul pe care îl alegi mută " +
+                "toată tura, nu schimbă ce poate plasa algoritmul.",
+                "Lessons are 60 minutes and run back to back — the minute you choose shifts the whole " +
+                "shift, it does not change what the algorithm may place."),
+            ["hours.unalignedNote"] = (
+                "Cele două ture pornesc la minute diferite, așa că grilele care le arată împreună " +
+                "afișează ambele ore de start pe rândurile unde turele se suprapun; orarul unei " +
+                "clase arată doar ora ei.",
+                "The two shifts ring on different minutes, so grids that show them together carry " +
+                "both start times on the rows where the shifts overlap; a single class's week " +
+                "shows only its own."),
+
             // ---- Generate ----
             ["generate.title"] = ("Generează orarul", "Generate schedule"),
             ["generate.settingsProfile"] = ("Profil de setări", "Settings profile"),
+            ["generate.effectiveHours"] = (
+                "Se folosesc orele salvate: dimineața {0}, după-amiaza {1}.",
+                "Using the saved shift hours: morning {0}, afternoon {1}."),
+            ["generate.editHours"] = ("Modifică orele →", "Change the hours →"),
             ["generate.algorithm"] = ("Algoritm", "Algorithm"),
             ["generate.excelFormat"] = ("Format Excel", "Excel format"),
             ["generate.exportToExcel"] = ("Exportă în Excel", "Export to Excel"),
@@ -319,7 +372,19 @@ namespace ScheduleMaker.Web.Services
             ["perspective.class"] = ("Clasă", "Class"),
             ["perspective.classroom"] = ("Sală", "Classroom"),
             ["schedule.editTeacher"] = ("Editează profesorul (drag & drop)", "Edit teacher (drag & drop)"),
+            ["schedule.editClass"] = ("Editează clasa (drag & drop)", "Edit class (drag & drop)"),
             ["schedule.overviewAll"] = ("— sumar (toți profesorii) —", "— overview (all teachers) —"),
+            ["schedule.overviewAllClasses"] = ("— sumar (toate clasele) —", "— overview (all classes) —"),
+            ["schedule.openTeacherBoard"] = (
+                "Deschide săptămâna acestui profesor ca să plasezi ore",
+                "Open this teacher's week to place hours"),
+            ["schedule.openClassBoard"] = (
+                "Deschide săptămâna acestei clase ca să plasezi ore",
+                "Open this class's week to place hours"),
+            ["schedule.overviewHint"] = (
+                "Dă clic pe un nume din prima coloană ca să deschizi săptămâna respectivă și să plasezi ore.",
+                "Click a name in the first column to open that week and place hours."),
+            ["schedule.backToOverview"] = ("← Înapoi la sumar", "← Back to overview"),
             ["schedule.showing"] = ("Se afișează orarul.", "Showing schedule."),
             ["schedule.showingLabeled"] = ("Se afișează orarul · {0}.", "Showing schedule · {0}."),
             ["schedule.none"] = (
@@ -350,10 +415,16 @@ namespace ScheduleMaker.Web.Services
             ["schedule.msg.deleted"] = ("Instantaneul '{0}' a fost șters.", "Deleted snapshot '{0}'."),
             ["schedule.manualLabel"] = ("Orar manual", "Manual schedule"),
             ["schedule.teacherClasses"] = ("{0} — clase", "{0} — classes"),
-            ["schedule.teacherWeek"] = ("{0} — săptămâna", "{0} — week"),
+            ["schedule.classSubjects"] = ("{0} — materii de plasat", "{0} — subjects to place"),
+            ["schedule.boardWeek"] = ("{0} — săptămâna", "{0} — week"),
             ["schedule.boardHelp"] = (
                 "Dă clic pe un post-it, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă.",
                 "Click a post-it then click an empty cell to place it — or drag it onto a cell."),
+            ["schedule.boardHelpClass"] = (
+                "Fiecare post-it este o materie a clasei, cu profesorul care o predă și orele rămase. " +
+                "Dă clic pe unul, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă.",
+                "Each post-it is one of the class's subjects, with the teacher who takes it and the " +
+                "hours left. Click one, then click an empty cell to place it — or drag it onto a cell."),
             ["schedule.hoursLeft"] = ("ore rămase", "hours left"),
             ["schedule.removeSlot"] = ("șterge", "remove"),
             ["schedule.cantTakePre"] = ("Celulele colorate în roșu nu pot primi", "Cells shaded red can't take"),

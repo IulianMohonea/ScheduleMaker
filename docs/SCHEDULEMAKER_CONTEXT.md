@@ -119,6 +119,7 @@ The single most load-bearing convention in the codebase:
 - **Class-level checks compare periods; teacher-level checks must compare clock hours** (a teacher serving both shifts is double-booked on the clock timeline, not the period timeline). `Schedule.GetConflicts`, `SchedulePlacementContext.BuildTeacherSlotKey`, `TeacherRestrictionHelper` and the OR-Tools teacher constraints all do this correctly.
 - Anything comparing raw `Hour` across shifts is subtly wrong for mixed-shift teachers: `TimeSlot.ConflictsWith`, `ScheduleExtensions.WouldCreateConflict`, and `TeacherScheduleHoleScorer` (hole counting).
 - `Teacher.UnavailableHours` are **periods**; `Teacher.Restrictions` are **clock hours**.
+- **There is a third, purely cosmetic timeline: wall-clock labels.** `StartingMinuteMorning` / `StartingMinuteAfternoon` let a shift ring at 07:30, and the `Format*` helpers on `SchoolSettings` turn a period into `07:30-08:30`. They feed **no constraint**: a shift's minute offset moves every one of that shift's periods equally, so it cannot change which placements are legal. Never derive a constraint from them, and never round them into a clock hour — the clock hour above stays the integer axis both engines and every teacher check compare on.
 
 ### 2.3 Grouping labels — three distinct semantics
 
@@ -252,11 +253,14 @@ OrarFix workbooks and web-editor manual placements become `FixedAssignment` HARD
 
 ```csharp
 StartingHourMorning = 7;  StartingHourAfternoon = 13;
+StartingMinuteMorning = 0;  StartingMinuteAfternoon = 0;   // label-only, see § 2.2
 RoomDayLengthPeriods = 16;      // the room clock timeline: 16 = 07:00..23:00
 Language = "en-US";
 ScheduleExportCount = 10;  ScheduleCandidatePoolSize = 15;
 DataExcelPath = null;      OrarFixExcelPath = null;
 ```
+
+Label helpers (**no constraint reads these**): `GetStartingMinute(class)`, `FormatTime(hour, minute)`, `FormatPeriodStart/Range(class, period)`, `FormatClassClockHour(class, clockHour)`, and `FormatAxisHour(clockHour)` — the last falls back to a bare hour unless `ShiftMinutesAligned`, because a row of the *shared* morning+afternoon axis cannot carry one shift's minutes without lying about the other. (The Excel exporter still takes that fallback; the **web** schedule grids do not — `ScheduleView.AxisHourLabels` resolves the row against each shift's own span and stacks both ringing times where the shifts overlap, so the UI never shows a bare hour.) `OrarFixLayout.FormatClockHour` is deliberately **not** routed through these: its labels are parsed back, so they stay on whole hours.
 
 Key methods: `GetStartingHour(class)`, `GetClockHour(class, period)`, and `GetScheduleWindowPeriods(class)` — morning classes get `MaxHoursPerDay` periods, afternoon classes get `max(MaxHoursPerDay, RoomDayLengthPeriods − afternoonOffset)` (11 under Unirea settings), a **wider window purely so they can start late** when the shared room is still busy.
 

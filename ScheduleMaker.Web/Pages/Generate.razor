@@ -14,8 +14,10 @@
     <div class="controls">
         <div class="field">
             <label for="profile">@Prefs.T("generate.settingsProfile")</label>
-            <select id="profile" @bind="_profile">
-                @foreach (var profile in Enum.GetValues<SettingsProfile>())
+            @* Unirea first: it is the real school's set. Explicit order rather than Enum.GetValues,
+               because the enum's numbering is persisted in the run state and must not be reshuffled. *@
+            <select id="profile" @bind="_profile" @bind:after="OnProfileSelected">
+                @foreach (var profile in SuggestedPresets)
                 {
                     <option value="@profile">@DescribeProfile(profile)</option>
                 }
@@ -51,6 +53,15 @@
             @(_isRunning ? Prefs.T("generate.running") : Prefs.T("generate.title"))
         </button>
     </div>
+
+    @* Generation uses the profile's saved settings, so show which hours those actually are. *@
+    <p class="list-warn">
+        @Prefs.T(
+            "generate.effectiveHours",
+            SchoolSettings.FormatTime(DataService.Settings.StartingHourMorning, DataService.Settings.StartingMinuteMorning),
+            SchoolSettings.FormatTime(DataService.Settings.StartingHourAfternoon, DataService.Settings.StartingMinuteAfternoon))
+        <a class="primary-link" href="hours">@Prefs.T("generate.editHours")</a>
+    </p>
 </div>
 
 @if (_result is not null)
@@ -179,7 +190,7 @@
                                 <td>@slot.ClassName</td>
                                 <td>@Prefs.Day(slot.Day)</td>
                                 <td>@slot.Period</td>
-                                <td>@slot.ClockHour:00–@(slot.ClockHour + 1):00</td>
+                                <td>@slot.TimeLabel</td>
                                 <td>@slot.Subject</td>
                                 <td>@slot.Teacher</td>
                                 <td>@slot.Classroom</td>
@@ -193,6 +204,13 @@
 }
 
 @code {
+    // Unirea first — see the dropdown above.
+    private static readonly SettingsProfile[] SuggestedPresets =
+    {
+        SettingsProfile.UnireaSettings,
+        SettingsProfile.DefaultSettings,
+    };
+
     private SettingsProfile _profile = SettingsProfile.DefaultSettings;
     private AlgorithmChoice _algorithm = AlgorithmChoice.Legacy;
     private ExcelFormat _excelFormat = ExcelFormat.Legacy;
@@ -214,9 +232,12 @@
         _isRunning = true;
         _result = null;
 
+        // The profile's saved settings, not a reloaded preset, so edited shift hours are honoured.
+        var settings = DataService.CloneSettings();
+
         // Generation (especially OR-Tools) can take seconds; keep the UI responsive.
         _result = await Task.Run(() =>
-            GenerationService.Generate(_profile, _algorithm, _excelFormat, _exportToExcel));
+            GenerationService.Generate(settings, _profile, _algorithm, _excelFormat, _exportToExcel));
 
         // Remember the choices for this profile, even if generation failed.
         DataService.SaveGenerateSelections(_profile, _algorithm, _excelFormat);
@@ -232,6 +253,10 @@
 
         _isRunning = false;
     }
+
+    // Choosing a preset here is the same gesture as pressing it on the Shift hours page: it fills in
+    // (and saves) the profile's settings, so what the dropdown says and what generation uses agree.
+    private void OnProfileSelected() => DataService.SaveSettings(SchoolDataService.PresetSettings(_profile), _profile);
 
     private string DescribeProfile(SettingsProfile profile) => profile switch
     {

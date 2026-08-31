@@ -46,7 +46,7 @@ Load-bearing details:
 
 Everything beyond the editable catalog lives in **one JSON blob** on the profile row, so a profile is one atomic snapshot and new fields need no schema change:
 
-- `Settings` (a serialized `SchoolSettings`), plus the last Generate-page selections (`SettingsProfile`, `Algorithm`, `ExcelFormat`).
+- `Settings` (a serialized `SchoolSettings`, including the shift start times the Shift hours page edits), plus the last Generate-page selections (`SettingsProfile`, `Algorithm`, `ExcelFormat`). Because the bundle carries the run state, **edited settings travel in an exported profile file** with no extra mapping.
 - The active schedule: `ScheduleLabel`, `ScheduleCreatedAt`, `ScheduleScore`, `ScheduleIsValid`, `ScheduleErrors`, and `Slots`.
 - `Snapshots` — named checkpoints (`ScheduleSnapshot`), each a deep clone of the schedule state. Restoring overwrites the live run state; snapshots survive "Fresh schedule".
 
@@ -77,10 +77,13 @@ Owns the active profile: the `GetData` catalog + `ProfileRunState`. One `_gate` 
 - Removals cascade through assignments and then call `PruneScheduleForData()`, dropping orphaned schedule slots.
 - Data sources: `ImportFromProject()` (resolves `Date_Reale.xlsx`, forces `UnireaSettings`, resets the schedule; falls back to the built-in sample data), `ImportFromExcelAsync` (spools the upload to a temp file because `GetData` only reads paths; 20 MB cap), `Clean()` (empty catalog).
 - Ordering: `ClassNameComparer` sorts class names naturally (`9A` before `10A`) by splitting leading digits from the section.
+- **Hour settings**: `CloneSettings()` hands a page a detached copy to bind to (the `Settings` property returns the live object every grid reads — never edit that in place); `PresetSettings(profile)` loads a preset *without* saving it, so a preset button is only a suggestion; `SaveSettings(settings, basedOn)` writes it to the run state and records which preset it came from.
 
 ### 6.2 `ScheduleGenerationService` — bridge to the engine
 
-`Generate(profile, algorithm, excelFormat, exportToExcel)` mirrors the console flow: load `SettingsProfile` → set the static `RuntimeSchoolSettings` → build the input → run the engine via `ScheduleGenerator.GenerateBestSchedules(ScheduleExportCount, ScheduleCandidatePoolSize)` (defaults 10 / 15) → optionally export.
+`Generate(settings, profile, algorithm, excelFormat, exportToExcel)` mirrors the console flow: set the static `RuntimeSchoolSettings` → build the input → run the engine via `ScheduleGenerator.GenerateBestSchedules(ScheduleExportCount, ScheduleCandidatePoolSize)` (defaults 10 / 15) → optionally export.
+
+> **`settings` is the profile's saved settings, passed in — not `SettingsSelector.Load(profile)`.** It used to reload the preset here, which silently threw away anything the user had edited on the Shift hours page. The `profile` argument is now only the label/`RuntimeSchoolSettings.CurrentProfile`. Choosing a preset in the Generate dropdown *applies and saves* it (`OnProfileSelected`), so the dropdown and the settings in force never disagree.
 
 > ⚠️ **The biggest gotcha in the app: generation does NOT use the profile catalog the user edited.** It builds a *fresh* `GetData` from `settings.DataExcelPath` — `UnireaSettings` re-reads `Date_Reale.xlsx`, and `DefaultSettings` has a null path, which means **the hardcoded sample dataset**. Ids in the generated schedule therefore come from that separate `GetData`, so a persisted schedule can rehydrate empty/partial against the profile graph (dangling ids are silently dropped).
 
@@ -138,22 +141,35 @@ The **only scoped service** in the app (one per Blazor circuit); everything else
 | `/teachers` | `Teachers.razor` | Add/remove teachers; the **only place assignments are created** (inline per-teacher add row) |
 | `/classes` | `Classes.razor` | Add/remove classes (name, track, shift, max hours/day); assignment lists are read-only here |
 | `/subjects` | `Subjects.razor` | Add/remove subjects (max hours/day, min consecutive, prefer-distributed) |
+| `/hours` | `ShiftHours.razor` | The profile's shift start times, to the minute, **typed straight into a plain text box on a 24-hour clock** (`HH:mm`; `8`, `730`, `7.30` are accepted and tidied on blur — never a native `type="time"` picker, which imposes the browser locale's AM/PM); preset buttons (**Unirea first**) fill the form as a suggestion, the user edits and saves |
 | `/generate` | `Generate.razor` | Pick settings profile / algorithm / Excel format, run generation on `Task.Run`, show results (summary grid, conflicts, warnings, flat best-schedule table); selections are remembered per profile |
-| `/schedule` | `ScheduleView.razor` | Timetable grids by Teacher / Class / Classroom, grid zoom, snapshots, and the drag-and-drop teacher edit board |
+| `/schedule` | `ScheduleView.razor` | Timetable grids by Teacher / Class / Classroom, grid zoom, snapshots, and the drag-and-drop edit boards (per teacher **and** per class) |
 
 The data pages share a sub-nav (`Shared/DataSubNav.razor`); `Shared/MainLayout.razor` carries the profile switcher, page zoom, and top nav, re-rendering on `ActiveProfileChanged`.
 
-> The **Data Management** tab is a plain `<a>` with a hand-computed `active` class, not a `NavLink`: its section is four *flat* routes (`data`, `teachers`, `classes`, `subjects` — listed in `DataSectionRoutes`), and a `NavLink href="data"` matches only the first, so the tab went dark the moment you opened Teachers/Classes/Subjects. Adding a page to the sub-nav means adding its route there too. `MainLayout` subscribes to `LocationChanged` because no `NavLink` is watching the URL on that tab's behalf. Its top-right corner (`.corner-prefs`) holds the two per-viewer toggles — **language (🌐 Română / English) and theme (☀️ Luminos / 🌙 Întunecat)**, each a single pill showing the setting in force with the action in its tooltip (§ 6.4).
+> The **Data Management** tab is a plain `<a>` with a hand-computed `active` class, not a `NavLink`: its section is several *flat* routes (`data`, `teachers`, `classes`, `subjects`, `hours` — listed in `DataSectionRoutes`), and a `NavLink href="data"` matches only the first, so the tab went dark the moment you opened Teachers/Classes/Subjects. Adding a page to the sub-nav means adding its route there too. `MainLayout` subscribes to `LocationChanged` because no `NavLink` is watching the URL on that tab's behalf. Its top-right corner (`.corner-prefs`) holds the two per-viewer toggles — **language (🌐 Română / English) and theme (☀️ Luminos / 🌙 Întunecat)**, each a single pill showing the setting in force with the action in its tooltip (§ 6.4).
 
 ## 8. The schedule editor (`ScheduleView.razor`)
 
-Selecting a specific teacher in "Edit teacher (drag & drop)" opens the edit board:
+There are **two edit boards — one per teacher, one per class** — and three ways into them: the "Edit teacher (drag & drop)" / "Edit class (drag & drop)" dropdown, or **clicking a name in the first column of the overview grid** (`OpenBoard`), which is the same click for either perspective. `BackToOverview` (and the dropdown's "— overview —" option) leaves. Only one board is open at a time; the Classroom perspective stays read-only, because a classroom is derived (`GetClassroom`), not assigned.
 
-- A **palette of post-its**, one per `ClassSubject` of that teacher, showing class, remaining hours (`NumberOfHoursPerWeek − PlacedHours`), and subject; colour comes from an 8-colour pastel palette indexed by `subjectId % 8` so a subject keeps its colour. Exhausted post-its are disabled.
-- Two gestures both funnel into `Place(...)`: click post-it → click cell, or native HTML5 drag-and-drop.
-- While a post-it is selected, **cells that can't take it shade red** (driven by `CanPlace`); errors render inline in the exact cell. Placed lessons get a `×` remove button.
+A board is a **palette of post-its** plus a drop grid:
+
+| | Teacher board | Class board |
+|---|---|---|
+| Palette | one post-it per `ClassSubject` of that teacher | one per `ClassSubject` of that class |
+| Post-it top line (`pi-main`) | class name | subject |
+| Post-it bottom line (`pi-alt`) | subject | **teacher who takes it** |
+| Grid rows | the *global* hour range (`GetHourRange`) — a teacher can hold both a morning and an afternoon class | that class's own day: shift start + `MaxHoursPerDay`, widened by already-placed slots (`ClassBoardHours`) |
+
+- `pi-main` / `pi-alt` are **layout roles, not fields** — which value goes where depends on the board. The `.for-class` modifier widens the tile, since subject and teacher names are longer than a class code.
+- Post-its show remaining hours (`NumberOfHoursPerWeek − PlacedHours`) and are disabled when exhausted; colour comes from an 8-colour palette indexed by `subjectId % 8` (a light and a dark set, § 6.4) so a subject keeps its colour.
+- Two gestures both funnel into one `Place(...)`, which resolves the dragged/selected post-it through `BoardClassSubjects()` — whichever board is open. Placement itself is unchanged: `ScheduleState.CanPlace` / `Place` is still the single authority, so both boards enforce the same three rules.
+- While a post-it is selected, **cells that can't take it shade red**; errors render inline in the exact cell. Placed lessons get a `×` remove button.
+- `ClassBoardHours` deliberately uses `MaxHoursPerDay`, **not** `GetScheduleWindowPeriods` — the latter stretches an afternoon class to the end of the shared room timeline and would draw rows nobody teaches in. Placement into those extra periods is still legal; the grid just doesn't offer them.
 - The **Snapshots** panel saves/restores/deletes named checkpoints; **"Fresh schedule"** clears the live schedule but keeps snapshots.
 - The read-only master grid shows one row per teacher/class/classroom with sticky row headers; hour range derives from each class's shift start + `MaxHoursPerDay`, widened by the schedule's own hours. Days are hardcoded **Monday–Friday**.
+- **Hour labels are ringing times, never bare hours.** The class board uses `FormatClassClockHour` (one class, one shift, so the minute is unambiguous). The master grid and the teacher board share an axis that carries both shifts, so they go through `AxisHourLabels`: one time when the shifts agree on the minute, otherwise the minute of whichever shift actually reaches that hour (`ShiftCovers` — its classes' `MaxHoursPerDay` day, widened by placed slots), and **both times stacked** on the rows where the two shifts overlap. `SchoolSettings.FormatAxisHour`'s bare-hour fallback is therefore only reachable from the Excel exporter.
 
 ## 9. Known gotchas
 

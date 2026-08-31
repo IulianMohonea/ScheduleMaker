@@ -7,6 +7,14 @@ namespace ProiectOrarV2.Algorithm.Settings
         public int StartingHourMorning { get; set; } = 7;
         public int StartingHourAfternoon { get; set; } = 13;
 
+        // Minutes past the hour at which each shift's first lesson begins, so a school that rings at
+        // 07:30 can say so. These are **labels only**: the solver's timeline is the integer period
+        // axis below, and a shift's minute offset moves every one of that shift's periods by the same
+        // amount, so it cannot change which placements are legal. Default 0, which is also what an
+        // older settings file or a stored profile without these fields deserialises to.
+        public int StartingMinuteMorning { get; set; }
+        public int StartingMinuteAfternoon { get; set; }
+
         // Length, in periods, of the shared morning+afternoon room timeline. The afternoon shift
         // is allowed to extend this far past the morning start so an afternoon class can begin
         // later (and end later) when its shared classroom is still occupied. 16 = 07:00..23:00.
@@ -42,6 +50,52 @@ namespace ProiectOrarV2.Algorithm.Settings
 
             int afternoonOffset = StartingHourAfternoon - StartingHourMorning;
             return Math.Max(classEntity.MaxHoursPerDay, RoomDayLengthPeriods - afternoonOffset);
+        }
+
+        // --- Wall-clock labels -----------------------------------------------------------
+        // Everything below only formats times for people to read (UI columns, Excel headers). None
+        // of it feeds a constraint. Note that OrarFix cells are deliberately NOT formatted here:
+        // OrarFixLayout.FormatClockHour round-trips through a parser and stays on whole hours.
+
+        public int GetStartingMinute(Class classEntity)
+        {
+            return classEntity.IsMorningShift ? StartingMinuteMorning : StartingMinuteAfternoon;
+        }
+
+        public static string FormatTime(int hour, int minute) => $"{hour:00}:{minute:00}";
+
+        /// <summary>When a class's given period starts, e.g. <c>07:30</c>.</summary>
+        public string FormatPeriodStart(Class classEntity, int periodIndex)
+        {
+            return FormatTime(GetClockHour(classEntity, periodIndex), GetStartingMinute(classEntity));
+        }
+
+        /// <summary>A class's period as a range, e.g. <c>07:30-08:30</c>.</summary>
+        public string FormatPeriodRange(Class classEntity, int periodIndex)
+        {
+            return $"{FormatPeriodStart(classEntity, periodIndex)}-{FormatPeriodStart(classEntity, periodIndex + 1)}";
+        }
+
+        /// <summary>The time a class reaches a given hour of the shared axis, e.g. <c>07:30</c>.</summary>
+        public string FormatClassClockHour(Class classEntity, int clockHour)
+        {
+            return FormatTime(clockHour, GetStartingMinute(classEntity));
+        }
+
+        /// <summary>
+        /// True when both shifts ring at the same minute past the hour, so one row of the shared
+        /// morning+afternoon axis can be labelled with a real time that is right for every class on it.
+        /// </summary>
+        public bool ShiftMinutesAligned => StartingMinuteMorning == StartingMinuteAfternoon;
+
+        /// <summary>
+        /// Label for a row of the shared hour axis: a wall-clock time when the two shifts agree on the
+        /// minute, otherwise the bare hour — the axis is a period offset, not a clock reading, and
+        /// stamping one shift's minutes on it would be wrong for the other.
+        /// </summary>
+        public string FormatAxisHour(int clockHour)
+        {
+            return ShiftMinutesAligned ? FormatTime(clockHour, StartingMinuteMorning) : clockHour.ToString();
         }
     }
 }

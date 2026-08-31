@@ -22,14 +22,19 @@ namespace ScheduleMaker.Web.Services
             _scheduleState = scheduleState;
         }
 
+        /// <param name="settings">
+        /// The active profile's <b>saved</b> settings, not a freshly loaded preset — a preset is only
+        /// the suggestion the Settings page starts from, and generation has to honour what the user
+        /// then edited and saved (shift hours, workbook path and all).
+        /// </param>
         public ScheduleGenerationResult Generate(
+            SchoolSettings settings,
             SettingsProfile profile,
             AlgorithmChoice algorithm,
             ExcelFormat excelFormat,
             bool exportToExcel)
         {
             // Mirror the console selectors: they set the same static runtime state before generating.
-            var settings = SettingsSelector.Load(profile);
             RuntimeSchoolSettings.Current = settings;
             RuntimeSchoolSettings.CurrentProfile = profile;
             RuntimeSchoolSettings.CurrentAlgorithm = algorithm;
@@ -156,12 +161,13 @@ namespace ScheduleMaker.Web.Services
                 .ThenBy(slot => slot.Hour)
                 .Select(slot =>
                 {
-                    int clockHour = settings.GetClockHour(slot.Class, slot.Hour);
                     return new ScheduleSlotRow(
                         slot.Class.Name,
                         slot.Day,
                         slot.Hour,
-                        clockHour,
+                        settings.GetClockHour(slot.Class, slot.Hour),
+                        // Formatted here, where the class (and so its shift's ringing minute) is known.
+                        settings.FormatPeriodRange(slot.Class, slot.Hour),
                         slot.ClassSubject.Subject.Name,
                         slot.ClassSubject.Teacher.Name,
                         slot.Classroom);
