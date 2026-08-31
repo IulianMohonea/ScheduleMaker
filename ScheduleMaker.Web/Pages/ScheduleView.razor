@@ -2,12 +2,13 @@
 @using System.Globalization
 @using ProiectOrarV2.Algorithm.Models
 @using ProiectOrarV2.Algorithm.Settings
+@inherits LocalizedComponentBase
 @inject ScheduleStateService ScheduleState
 @inject SchoolDataService DataService
 
-<PageTitle>Schedule</PageTitle>
+<PageTitle>@Prefs.T("nav.schedule")</PageTitle>
 
-<h2>Schedule</h2>
+<h2>@Prefs.T("nav.schedule")</h2>
 
 @{
     var (firstHour, lastHour) = GetHourRange();
@@ -19,20 +20,20 @@
 <div class="panel">
     <div class="controls">
         <div class="field">
-            <label>View by</label>
+            <label>@Prefs.T("schedule.viewBy")</label>
             <select @bind="_perspective" @bind:after="OnPerspectiveChanged">
-                <option value="@Perspective.Teacher">Teacher</option>
-                <option value="@Perspective.Class">Class</option>
-                <option value="@Perspective.Classroom">Classroom</option>
+                <option value="@Perspective.Teacher">@Prefs.T("perspective.teacher")</option>
+                <option value="@Perspective.Class">@Prefs.T("perspective.class")</option>
+                <option value="@Perspective.Classroom">@Prefs.T("perspective.classroom")</option>
             </select>
         </div>
 
         @if (_perspective == Perspective.Teacher)
         {
             <div class="field" style="min-width:260px;">
-                <label>Edit teacher (drag &amp; drop)</label>
+                <label>@Prefs.T("schedule.editTeacher")</label>
                 <select @bind="_editTeacherKey">
-                    <option value="">— overview (all teachers) —</option>
+                    <option value="">@Prefs.T("schedule.overviewAll")</option>
                     @foreach (var teacher in DataService.Data.Teachers.OrderBy(t => t.Name))
                     {
                         <option value="@teacher.Id">@teacher.Name</option>
@@ -42,58 +43,65 @@
         }
 
         <div class="field">
-            <label>Grid zoom</label>
+            <label>@Prefs.T("common.gridZoom")</label>
             <div class="zoom-control">
-                <button @onclick="() => GridZoom(-0.1)" title="Zoom out">−</button>
+                <button @onclick="() => GridZoom(-0.1)" title="@Prefs.T("common.zoomOut")">−</button>
                 <span class="zoom-value">@GridZoomPercent%</span>
-                <button @onclick="() => GridZoom(0.1)" title="Zoom in">+</button>
-                <button @onclick="ResetGridZoom" title="Reset">Reset</button>
+                <button @onclick="() => GridZoom(0.1)" title="@Prefs.T("common.zoomIn")">+</button>
+                <button @onclick="ResetGridZoom" title="@Prefs.T("common.reset")">@Prefs.T("common.reset")</button>
             </div>
         </div>
     </div>
 
     @if (ScheduleState.HasSchedule)
     {
-        <p class="list-warn">Showing schedule@(string.IsNullOrWhiteSpace(ScheduleState.Label) ? "" : $" · {ScheduleState.Label}").</p>
+        <p class="list-warn">
+            @(string.IsNullOrWhiteSpace(ScheduleState.Label)
+                ? Prefs.T("schedule.showing")
+                : Prefs.T("schedule.showingLabeled", ScheduleState.Label))
+        </p>
     }
     else
     {
-        <p class="list-warn">No schedule yet — drag post-its onto the grid to build one, or <a class="primary-link" href="generate">generate →</a></p>
+        <p class="list-warn">
+            @Prefs.T("schedule.none")
+            <a class="primary-link" href="generate">@Prefs.T("schedule.generateLink")</a>
+        </p>
     }
 </div>
 
 <div class="panel">
-    <h3>Snapshots</h3>
-    <p class="list-warn">Save the current schedule as a named checkpoint, then jump back to any saved one. Snapshots belong to this profile.</p>
+    <h3>@Prefs.T("schedule.snapshots")</h3>
+    <p class="list-warn">@Prefs.T("schedule.snapshotsHelp")</p>
     <div class="controls">
         <div class="field">
-            <label for="snapName">Name this schedule</label>
-            <input id="snapName" @bind="_snapshotName" placeholder="e.g. Before swapping Math" />
+            <label for="snapName">@Prefs.T("schedule.nameThis")</label>
+            <input id="snapName" @bind="_snapshotName" placeholder="@Prefs.T("schedule.snapshotPlaceholder")" />
         </div>
         <button class="primary" @onclick="SaveSnapshot" disabled="@(!ScheduleState.HasSchedule)">
-            Save current schedule
+            @Prefs.T("schedule.saveCurrent")
         </button>
         <button class="secondary" @onclick="FreshSchedule" disabled="@(!ScheduleState.HasSchedule)">
-            Fresh schedule
+            @Prefs.T("schedule.fresh")
         </button>
 
         @if (DataService.Snapshots.Count > 0)
         {
             <div class="field" style="min-width:280px;">
-                <label for="snapSelect">Saved snapshots</label>
+                <label for="snapSelect">@Prefs.T("schedule.savedSnapshots")</label>
                 <select id="snapSelect" @bind="_selectedSnapshotKey">
-                    <option value="">— select a snapshot —</option>
+                    <option value="">@Prefs.T("schedule.selectSnapshot")</option>
                     @foreach (var snap in DataService.Snapshots.OrderByDescending(s => s.CreatedAt))
                     {
-                        <option value="@snap.Id">@snap.Name (@snap.CreatedAt.ToString("g"))</option>
+                        <option value="@snap.Id">@snap.Name (@snap.CreatedAt.ToString("g", Prefs.Culture))</option>
                     }
                 </select>
             </div>
             <button class="primary" @onclick="RestoreSnapshot" disabled="@(string.IsNullOrEmpty(_selectedSnapshotKey))">
-                Restore
+                @Prefs.T("schedule.restore")
             </button>
             <button class="danger" @onclick="DeleteSnapshot" disabled="@(string.IsNullOrEmpty(_selectedSnapshotKey))">
-                Delete
+                @Prefs.T("common.delete")
             </button>
         }
     </div>
@@ -110,8 +118,8 @@
 {
     @* ---- Teacher edit board: palette + drop grid ---- *@
     <div class="panel">
-        <h3>@editTeacher.Name — classes</h3>
-        <p class="list-warn">Click a post-it then click an empty cell to place it — or drag it onto a cell.</p>
+        <h3>@Prefs.T("schedule.teacherClasses", editTeacher.Name)</h3>
+        <p class="list-warn">@Prefs.T("schedule.boardHelp")</p>
         <div class="palette">
             @foreach (var cs in editTeacher.ClassSubjects)
             {
@@ -123,7 +131,7 @@
                      @onclick="() => OnPostitClick(cs.Id)"
                      @ondragstart="() => OnDragStart(cs.Id)">
                     <div class="pi-class">@cs.Class.Name</div>
-                    <div class="pi-hours" title="hours left">@left</div>
+                    <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
                     <div class="pi-subject" title="@cs.Subject.Name">@cs.Subject.Name</div>
                 </div>
             }
@@ -135,19 +143,22 @@
         : editTeacher.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
 
     <div class="panel">
-        <h3>@editTeacher.Name — week</h3>
+        <h3>@Prefs.T("schedule.teacherWeek", editTeacher.Name)</h3>
         @if (selectedCs is not null)
         {
-            <p class="list-warn">Cells shaded red can't take <strong>@selectedCs.Class.Name / @selectedCs.Subject.Name</strong>.</p>
+            <p class="list-warn">
+                @Prefs.T("schedule.cantTakePre")
+                <strong>@selectedCs.Class.Name / @selectedCs.Subject.Name</strong>@Prefs.T("schedule.cantTakePost")
+            </p>
         }
         <div class="scroll">
             <table class="timetable board">
                 <thead>
                     <tr>
-                        <th class="time-col">Time</th>
+                        <th class="time-col">@Prefs.T("label.time")</th>
                         @foreach (var day in Days)
                         {
-                            <th>@day</th>
+                            <th>@Prefs.Day(day)</th>
                         }
                     </tr>
                 </thead>
@@ -169,7 +180,7 @@
                                     @foreach (var slot in placed)
                                     {
                                         <div class="postit placed" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
-                                            <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="remove">×</button>
+                                            <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-class">@slot.Class.Name</div>
                                             <div class="pi-subject">@slot.ClassSubject.Subject.Name</div>
                                         </div>
@@ -196,14 +207,18 @@ else
     {
         <div class="panel">
             <p class="list-warn">
-                No @(_perspective.ToString().ToLowerInvariant())s to show.
+                @EmptyRowsText()
                 @if (_perspective == Perspective.Classroom)
                 {
-                    <text>Classrooms appear once a schedule has lessons.</text>
+                    <text>@Prefs.T("schedule.classroomsAppear")</text>
                 }
                 else
                 {
-                    <text>Import data first on the <a class="primary-link" href="data">Data Management</a> page.</text>
+                    <text>
+                        @Prefs.T("schedule.importFirstPre")
+                        <a class="primary-link" href="data">@Prefs.T("nav.data")</a>
+                        @Prefs.T("schedule.importFirstPost")
+                    </text>
                 }
             </p>
         </div>
@@ -215,10 +230,10 @@ else
                 <table class="timetable master">
                     <thead>
                         <tr>
-                            <th rowspan="2" class="row-head-col">@_perspective</th>
+                            <th rowspan="2" class="row-head-col">@PerspectiveLabel()</th>
                             @foreach (var day in Days)
                             {
-                                <th colspan="@hours.Count" class="day-head">@day</th>
+                                <th colspan="@hours.Count" class="day-head">@Prefs.Day(day)</th>
                             }
                         </tr>
                         <tr>
@@ -278,10 +293,18 @@ else
     };
 
     // Pastel palette; subjects are coloured by id so the same subject is always the same colour.
-    private static readonly string[] SubjectPalette =
+    private static readonly string[] LightSubjectPalette =
     {
         "#ffd9d9", "#d9ecff", "#d9ffe1", "#fff3d9",
         "#ecd9ff", "#d9fff9", "#ffe0f0", "#e8ffd9",
+    };
+
+    // Same eight hues, deepened for the dark theme — the ink colour flips with it in the stylesheet
+    // (--ink-on-lesson), so a subject stays recognisable without glaring out of a dark grid.
+    private static readonly string[] DarkSubjectPalette =
+    {
+        "#5c3536", "#2f4562", "#2f5a3c", "#5d4a2a",
+        "#46345e", "#2b5450", "#5c3448", "#40532c",
     };
 
     private Perspective _perspective = Perspective.Teacher;
@@ -309,8 +332,25 @@ else
 
     private int ClockHour(TimeSlot slot) => ActiveSettings.GetClockHour(slot.Class, slot.Hour);
 
-    private static string SubjectColor(int subjectId) =>
-        SubjectPalette[Math.Abs(subjectId) % SubjectPalette.Length];
+    private string SubjectColor(int subjectId)
+    {
+        var palette = Prefs.Theme == UiTheme.Dark ? DarkSubjectPalette : LightSubjectPalette;
+        return palette[Math.Abs(subjectId) % palette.Length];
+    }
+
+    private string PerspectiveLabel() => _perspective switch
+    {
+        Perspective.Class => Prefs.T("perspective.class"),
+        Perspective.Classroom => Prefs.T("perspective.classroom"),
+        _ => Prefs.T("perspective.teacher"),
+    };
+
+    private string EmptyRowsText() => _perspective switch
+    {
+        Perspective.Class => Prefs.T("schedule.noClasses"),
+        Perspective.Classroom => Prefs.T("schedule.noClassrooms"),
+        _ => Prefs.T("schedule.noTeachers"),
+    };
 
     private void OnPerspectiveChanged()
     {
@@ -325,15 +365,15 @@ else
         // Discard the current schedule and start empty. Saved snapshots are kept.
         ScheduleState.Clear();
         _selectedSnapshotKey = string.Empty;
-        _snapshotMessage = "Started a fresh, empty schedule. Saved snapshots are kept.";
+        _snapshotMessage = Prefs.T("schedule.msg.fresh");
     }
 
     private void SaveSnapshot()
     {
         var snapshot = DataService.SaveSnapshot(_snapshotName);
         _snapshotMessage = snapshot is null
-            ? "Nothing to save — build or generate a schedule first."
-            : $"Saved snapshot '{snapshot.Name}'.";
+            ? Prefs.T("schedule.msg.nothingToSave")
+            : Prefs.T("schedule.msg.saved", snapshot.Name);
         _snapshotName = string.Empty;
     }
 
@@ -346,7 +386,7 @@ else
 
         var name = DataService.Snapshots.FirstOrDefault(s => s.Id == id)?.Name;
         DataService.RestoreSnapshot(id);
-        _snapshotMessage = name is null ? null : $"Restored '{name}'.";
+        _snapshotMessage = name is null ? null : Prefs.T("schedule.msg.restored", name);
     }
 
     private void DeleteSnapshot()
@@ -359,7 +399,7 @@ else
         var name = DataService.Snapshots.FirstOrDefault(s => s.Id == id)?.Name;
         DataService.DeleteSnapshot(id);
         _selectedSnapshotKey = string.Empty;
-        _snapshotMessage = $"Deleted snapshot '{name}'.";
+        _snapshotMessage = Prefs.T("schedule.msg.deleted", name);
     }
 
     // ---- Teacher edit board ----
@@ -445,15 +485,17 @@ else
 
         if (HoursLeft(cs) <= 0)
         {
-            SetCellError(day, clockHour, $"No hours left for {cs.Class.Name} / {cs.Subject.Name}.");
+            SetCellError(day, clockHour, Prefs.T("place.err.noHoursLeft", cs.Class.Name, cs.Subject.Name));
             return;
         }
 
-        ScheduleState.EnsureEditable(ActiveSettings, DataService.Data.ClassSubjects);
+        ScheduleState.EnsureEditable(
+            ActiveSettings, DataService.Data.ClassSubjects, Prefs.T("schedule.manualLabel"));
         var (ok, error) = ScheduleState.Place(cs, day, clockHour, ActiveSettings);
         if (!ok)
         {
-            SetCellError(day, clockHour, error);
+            // The service reports why as a translation key (it is shared by every tab).
+            SetCellError(day, clockHour, Prefs.TOrSelf(error));
             return;
         }
 

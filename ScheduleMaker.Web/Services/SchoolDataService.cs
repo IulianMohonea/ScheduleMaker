@@ -52,8 +52,8 @@ namespace ScheduleMaker.Web.Services
             }
         }
 
-        /// <summary>Human-readable description of where the current data came from.</summary>
-        public string SourceDescription { get; private set; } = "No data loaded yet.";
+        /// <summary>Where the current data came from, as a key the UI renders in its own language.</summary>
+        public DataSourceInfo Source { get; private set; } = new("source.none");
 
         public GetData Data
         {
@@ -269,7 +269,7 @@ namespace ScheduleMaker.Web.Services
         {
             if (!string.IsNullOrWhiteSpace(fileName))
             {
-                SourceDescription = $"Imported profile file: {fileName}";
+                Source = new DataSourceInfo("source.profileFile", fileName);
             }
         }
 
@@ -473,10 +473,14 @@ namespace ScheduleMaker.Web.Services
             UsingExcel = false;
 
             int total = loaded.Teachers.Count + loaded.Classes.Count + loaded.Subjects.Count;
-            SourceDescription = total == 0
-                ? $"Profile '{ActiveProfileName}' — empty."
-                : $"Profile '{ActiveProfileName}' — {loaded.Teachers.Count} teachers, " +
-                  $"{loaded.Classes.Count} classes, {loaded.Subjects.Count} subjects.";
+            Source = total == 0
+                ? new DataSourceInfo("source.profileEmpty", ActiveProfileName)
+                : new DataSourceInfo(
+                    "source.profileCounts",
+                    ActiveProfileName,
+                    loaded.Teachers.Count,
+                    loaded.Classes.Count,
+                    loaded.Subjects.Count);
         }
 
         // Rebuild the live Schedule from the run state's stored slots, linked to the current graph.
@@ -596,7 +600,7 @@ namespace ScheduleMaker.Web.Services
                     // The project workbook is the Unirea dataset, so use the Unirea hour settings.
                     _runState.Settings = SettingsSelector.Load(SettingsProfile.UnireaSettings);
                     _runState.SettingsProfile = SettingsProfile.UnireaSettings;
-                    SourceDescription = $"Project workbook: {resolved}";
+                    Source = new DataSourceInfo("source.projectWorkbook", resolved);
                 }
                 else
                 {
@@ -607,7 +611,7 @@ namespace ScheduleMaker.Web.Services
                     SourcePath = null;
                     UsingExcel = false;
                     _runState.Settings = new SchoolSettings();
-                    SourceDescription = "Built-in sample data (project workbook not found)";
+                    Source = new DataSourceInfo("source.sampleData");
                 }
 
                 // New catalog invalidates any prior schedule.
@@ -642,7 +646,7 @@ namespace ScheduleMaker.Web.Services
                     SourcePath = fileName;
                     UsingExcel = true;
                     _runState.Settings = new SchoolSettings();
-                    SourceDescription = $"Imported workbook: {fileName}";
+                    Source = new DataSourceInfo("source.importedWorkbook", fileName);
                     ResetScheduleRunState();
                     PersistData();
                     _repo.SaveRunState(_activeProfileId, _runState);
@@ -669,7 +673,7 @@ namespace ScheduleMaker.Web.Services
                 SourcePath = null;
                 UsingExcel = false;
                 _runState.Settings = new SchoolSettings();
-                SourceDescription = $"Profile '{ActiveProfileName}' — empty (cleaned).";
+                Source = new DataSourceInfo("source.profileCleaned", ActiveProfileName);
                 ResetScheduleRunState();
                 PersistData();
                 _repo.SaveRunState(_activeProfileId, _runState);

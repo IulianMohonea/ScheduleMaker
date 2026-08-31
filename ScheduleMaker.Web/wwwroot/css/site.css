@@ -1,12 +1,85 @@
+/*
+   Every colour in this file is a token, and [data-theme="dark"] below redefines the whole set — so
+   a new rule must never hardcode a hex value, or it will survive the theme switch unchanged. The
+   attribute is stamped on <html> by the bootstrap script in _Host.cshtml before the first paint and
+   updated by prefs.js when the viewer flips the switch.
+*/
 :root {
+    color-scheme: light;
+
     --bg: #f4f5f7;
     --panel: #ffffff;
+    --panel-alt: #f7f9fc;    /* raised-but-quiet fills: cards, summary cells, row headers */
+    --panel-soft: #fcfdfe;   /* barely-there fills: entity blocks, empty board cells */
+    --surface: #ffffff;      /* form controls and light buttons */
     --border: #d8dce0;
-    --accent: #2d6cdf;
-    --accent-dark: #1f4fa8;
-    --ok: #1c7c39;
-    --bad: #b3261e;
+    --head: #eef1f5;         /* table headings and nav hover */
+    --row-alt: #fafbfc;
+    --text: #1c2127;
     --muted: #5f6b76;
+
+    --accent: #2d6cdf;
+    --accent-hover: #1f4fa8; /* darker accent *behind* white text */
+    --accent-ink: #1f4fa8;   /* accent used *as* text, so it flips light in dark mode */
+
+    --ok: #1c7c39;
+    --ok-bg: #e2f3e7;
+    --bad: #b3261e;
+    --bad-bg: #fbe5e3;
+    --bad-bg-strong: #fbdbd7;
+    --bad-border: #e7b4b0;
+    --bad-solid: #b3261e;    /* filled error bubble, always with white text */
+    --invalid-bg: #fdecea;
+    --drop-hover: #f0f5ff;
+
+    /* Lesson tiles carry an inline pastel background from the subject palette in ScheduleView, so
+       their ink is a token of its own rather than the page text colour. */
+    --ink-on-lesson: #1c2127;
+    --ink-on-lesson-soft: #333333;
+    --lesson-edge: rgba(0, 0, 0, 0.12);
+    --lesson-bg: #eaf1fd;
+    --lesson-border: #cdddf7;
+
+    --shadow: rgba(0, 0, 0, 0.15);
+    --shadow-strong: rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="dark"] {
+    color-scheme: dark;
+
+    --bg: #15181d;
+    --panel: #1e232b;
+    --panel-alt: #242a33;
+    --panel-soft: #212730;
+    --surface: #2a313b;
+    --border: #39414d;
+    --head: #2b323d;
+    --row-alt: #232931;
+    --text: #e6eaef;
+    --muted: #9aa6b3;
+
+    --accent: #4d8bf0;
+    --accent-hover: #3a6fc4;
+    --accent-ink: #a8c8ff;
+
+    --ok: #6cd08f;
+    --ok-bg: #1f3a28;
+    --bad: #ff9a91;
+    --bad-bg: #3a201e;
+    --bad-bg-strong: #4a2724;
+    --bad-border: #6d3a35;
+    --bad-solid: #a13a33;
+    --invalid-bg: #3a201e;
+    --drop-hover: #29323f;
+
+    --ink-on-lesson: #f0f3f7;
+    --ink-on-lesson-soft: #cfd6de;
+    --lesson-edge: rgba(255, 255, 255, 0.14);
+    --lesson-bg: #23303f;
+    --lesson-border: #35485f;
+
+    --shadow: rgba(0, 0, 0, 0.45);
+    --shadow-strong: rgba(0, 0, 0, 0.6);
 }
 
 * {
@@ -17,7 +90,7 @@ html, body {
     margin: 0;
     font-family: "Segoe UI", system-ui, sans-serif;
     background: var(--bg);
-    color: #1c2127;
+    color: var(--text);
 }
 
 .page {
@@ -60,7 +133,8 @@ html, body {
 
 .profile-control select {
     border: 1px solid var(--border);
-    background: #fff;
+    background: var(--surface);
+    color: var(--text);
     border-radius: 6px;
     padding: 0.25rem 0.5rem;
     font-size: 0.85rem;
@@ -81,6 +155,41 @@ html, body {
 
 .profile-control .profile-manage:hover {
     text-decoration: underline;
+}
+
+/* Per-viewer preferences (language, light/dark), in the page's top-right corner. One pill each,
+   showing the setting currently in force. */
+.corner-prefs {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+}
+
+.pref-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 0.25rem 0.7rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.pref-toggle:hover {
+    border-color: var(--accent);
+    color: var(--accent-ink);
+}
+
+.pref-toggle .pref-glyph {
+    font-size: 0.95rem;
+    line-height: 1;
 }
 
 .zoom-control {
@@ -105,7 +214,8 @@ html, body {
 
 .zoom-control button {
     border: 1px solid var(--border);
-    background: #fff;
+    background: var(--surface);
+    color: var(--text);
     border-radius: 6px;
     padding: 0.2rem 0.55rem;
     font-size: 0.9rem;
@@ -116,7 +226,7 @@ html, body {
 
 .zoom-control button:hover {
     border-color: var(--accent);
-    color: var(--accent-dark);
+    color: var(--accent-ink);
 }
 
 .top-nav {
@@ -137,8 +247,8 @@ html, body {
 }
 
 .top-nav a:hover {
-    background: #eef1f5;
-    color: #1c2127;
+    background: var(--head);
+    color: var(--text);
 }
 
 .top-nav a.active {
@@ -161,12 +271,12 @@ html, body {
     padding: 0.3rem 0.7rem;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: #fff;
+    background: var(--surface);
 }
 
 .sub-nav a:hover {
     border-color: var(--accent);
-    color: #1c2127;
+    color: var(--text);
 }
 
 .sub-nav a.active {
@@ -186,7 +296,7 @@ html, body {
     display: block;
     text-decoration: none;
     color: inherit;
-    background: #f7f9fc;
+    background: var(--panel-alt);
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 1rem;
@@ -201,7 +311,7 @@ html, body {
 .menu-title {
     font-size: 1.1rem;
     font-weight: 700;
-    color: var(--accent-dark);
+    color: var(--accent-ink);
 }
 
 .menu-desc {
@@ -224,7 +334,7 @@ html, body {
     border-radius: 8px;
     padding: 0.85rem 1rem;
     margin-bottom: 0.85rem;
-    background: #fcfdfe;
+    background: var(--panel-soft);
 }
 
 .entity-head {
@@ -301,7 +411,8 @@ html, body {
     border: 1px solid var(--border);
     border-radius: 6px;
     font-size: 0.95rem;
-    background: #fff;
+    background: var(--surface);
+    color: var(--text);
 }
 
 .checkbox-field {
@@ -323,7 +434,7 @@ button.primary {
 }
 
 button.primary:hover {
-    background: var(--accent-dark);
+    background: var(--accent-hover);
 }
 
 button.primary:disabled {
@@ -345,12 +456,12 @@ a.button-primary {
 }
 
 a.button-primary:hover {
-    background: var(--accent-dark);
+    background: var(--accent-hover);
 }
 
 button.secondary {
-    background: #fff;
-    color: var(--accent-dark);
+    background: var(--surface);
+    color: var(--accent-ink);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 0.6rem 1.2rem;
@@ -369,9 +480,9 @@ button.secondary:disabled {
 }
 
 button.danger {
-    background: #fff;
+    background: var(--surface);
     color: var(--bad);
-    border: 1px solid #e7b4b0;
+    border: 1px solid var(--bad-border);
     border-radius: 6px;
     padding: 0.25rem 0.7rem;
     font-size: 0.8rem;
@@ -381,7 +492,7 @@ button.danger {
 }
 
 button.danger:hover {
-    background: #fbe5e3;
+    background: var(--bad-bg);
 }
 
 .badge {
@@ -392,8 +503,8 @@ button.danger:hover {
     font-weight: 600;
 }
 
-.badge.ok { background: #e2f3e7; color: var(--ok); }
-.badge.bad { background: #fbe5e3; color: var(--bad); }
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.bad { background: var(--bad-bg); color: var(--bad); }
 
 .summary-grid {
     display: grid;
@@ -403,7 +514,7 @@ button.danger:hover {
 }
 
 .summary-grid .cell {
-    background: #f7f9fc;
+    background: var(--panel-alt);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 0.6rem 0.75rem;
@@ -433,13 +544,13 @@ table.schedule td {
 }
 
 table.schedule th {
-    background: #eef1f5;
+    background: var(--head);
     position: sticky;
     top: 0;
 }
 
 table.schedule tbody tr:nth-child(even) {
-    background: #fafbfc;
+    background: var(--row-alt);
 }
 
 .list-warn {
@@ -475,14 +586,14 @@ table.timetable td {
 }
 
 table.timetable thead th {
-    background: #eef1f5;
+    background: var(--head);
     text-align: center;
     padding: 0.45rem 0.3rem;
 }
 
 .timetable .time-col {
     width: 64px;
-    background: #f7f9fc;
+    background: var(--panel-alt);
     text-align: center;
     font-weight: 600;
     color: var(--muted);
@@ -513,13 +624,13 @@ table.timetable.master {
 }
 
 .timetable.master .row-head-col {
-    background: #eef1f5;
+    background: var(--head);
     text-align: left;
     min-width: 180px;
 }
 
 .timetable.master .row-head {
-    background: #f7f9fc;
+    background: var(--panel-alt);
     text-align: left;
     white-space: nowrap;
     position: sticky;
@@ -553,8 +664,8 @@ table.timetable.master {
     width: 96px;
     height: 68px;
     border-radius: 6px;
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+    border: 1px solid var(--lesson-edge);
+    box-shadow: 0 1px 2px var(--shadow);
     padding: 4px 6px;
     cursor: grab;
     user-select: none;
@@ -585,7 +696,7 @@ table.timetable.master {
     text-align: center;
     font-weight: 700;
     font-size: 0.95rem;
-    color: #1c2127;
+    color: var(--ink-on-lesson);
 }
 
 .postit .pi-hours {
@@ -594,7 +705,7 @@ table.timetable.master {
     left: 5px;
     font-size: 0.72rem;
     font-weight: 700;
-    color: #1c2127;
+    color: var(--ink-on-lesson);
 }
 
 .postit .pi-subject {
@@ -602,7 +713,7 @@ table.timetable.master {
     bottom: 3px;
     right: 5px;
     font-size: 0.68rem;
-    color: #333;
+    color: var(--ink-on-lesson-soft);
     max-width: 64px;
     text-align: right;
     white-space: nowrap;
@@ -633,7 +744,7 @@ table.timetable.master {
     right: 2px;
     border: none;
     background: transparent;
-    color: #555;
+    color: var(--ink-on-lesson-soft);
     font-size: 0.85rem;
     line-height: 1;
     cursor: pointer;
@@ -648,21 +759,21 @@ table.timetable.board .drop-cell {
     position: relative;
     height: 56px;
     min-width: 130px;
-    background: #fcfdfe;
+    background: var(--panel-soft);
 }
 
 table.timetable.board .drop-cell:hover {
-    background: #f0f5ff;
+    background: var(--drop-hover);
 }
 
 /* A cell that can't take the currently-selected post-it */
 table.timetable.board .drop-cell.invalid {
-    background: #fdecea;
-    box-shadow: inset 0 0 0 1px #e7b4b0;
+    background: var(--invalid-bg);
+    box-shadow: inset 0 0 0 1px var(--bad-border);
 }
 
 table.timetable.board .drop-cell.invalid:hover {
-    background: #fbdbd7;
+    background: var(--bad-bg-strong);
 }
 
 /* Inline error shown next to the cell the user tried to place on */
@@ -673,18 +784,18 @@ table.timetable.board .drop-cell.invalid:hover {
     bottom: 100%;
     margin-bottom: 2px;
     z-index: 5;
-    background: var(--bad);
+    background: var(--bad-solid);
     color: #fff;
     font-size: 0.68rem;
     line-height: 1.15;
     padding: 2px 5px;
     border-radius: 4px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 1px 3px var(--shadow-strong);
 }
 
 .lesson {
-    background: #eaf1fd;
-    border: 1px solid #cdddf7;
+    background: var(--lesson-bg);
+    border: 1px solid var(--lesson-border);
     border-radius: 5px;
     padding: 0.25rem 0.35rem;
     margin-bottom: 0.25rem;
@@ -696,7 +807,7 @@ table.timetable.board .drop-cell.invalid:hover {
 
 /* Placed lesson rendered as a colored post-it in the overview grid */
 .cell-lesson {
-    border: 1px solid rgba(0, 0, 0, 0.12);
+    border: 1px solid var(--lesson-edge);
     border-radius: 4px;
     padding: 2px 4px;
     margin-bottom: 2px;
@@ -709,11 +820,11 @@ table.timetable.board .drop-cell.invalid:hover {
 
 .lesson-main {
     font-weight: 700;
-    color: var(--accent-dark);
+    color: var(--accent-ink);
 }
 
 .lesson-sub {
-    color: #1c2127;
+    color: var(--ink-on-lesson);
 }
 
 .lesson-room {
@@ -741,10 +852,10 @@ table.timetable.board .drop-cell.invalid:hover {
     bottom: 0;
     left: 0;
     right: 0;
-    background: #fbe5e3;
+    background: var(--bad-bg);
     color: var(--bad);
     padding: 0.6rem 1.25rem;
-    box-shadow: 0 -1px 2px rgba(0,0,0,0.1);
+    box-shadow: 0 -1px 2px var(--shadow);
 }
 
 #blazor-error-ui .reload,

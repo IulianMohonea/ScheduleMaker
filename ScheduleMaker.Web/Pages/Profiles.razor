@@ -1,33 +1,29 @@
 @page "/profiles"
 @using ScheduleMaker.Web.Data
-@implements IDisposable
+@inherits LocalizedComponentBase
 @inject SchoolDataService DataService
 
-<PageTitle>Profiles</PageTitle>
+<PageTitle>@Prefs.T("nav.profiles")</PageTitle>
 
-<h2>Profiles</h2>
+<h2>@Prefs.T("nav.profiles")</h2>
 
-<p class="list-warn">
-    A profile is an independent saved dataset — its own teachers, classes, subjects, assignments
-    and schedule. Switching profiles swaps everything. Data is saved automatically to a local
-    database.
-</p>
+<p class="list-warn">@Prefs.T("profiles.intro")</p>
 
 <div class="panel">
-    <h3>Create a new profile</h3>
+    <h3>@Prefs.T("profiles.create")</h3>
     <div class="controls">
         <div class="field">
-            <label for="newName">Name</label>
-            <input id="newName" @bind="_newName" placeholder="e.g. 2025-2026 Draft" />
+            <label for="newName">@Prefs.T("label.name")</label>
+            <input id="newName" @bind="_newName" placeholder="@Prefs.T("profiles.namePlaceholder")" />
         </div>
         <button class="primary" @onclick="Create" disabled="@string.IsNullOrWhiteSpace(_newName)">
-            Create &amp; switch
+            @Prefs.T("profiles.createAndSwitch")
         </button>
     </div>
 </div>
 
 <div class="panel">
-    <h3>Saved profiles</h3>
+    <h3>@Prefs.T("profiles.saved")</h3>
     @foreach (var profile in DataService.Profiles)
     {
         bool isActive = profile.Id == DataService.ActiveProfileId;
@@ -36,25 +32,25 @@
                 @if (_editingId == profile.Id)
                 {
                     <input @bind="_editName" />
-                    <button class="primary" @onclick="() => SaveRename(profile.Id)">Save</button>
-                    <button class="danger" @onclick="CancelRename">Cancel</button>
+                    <button class="primary" @onclick="() => SaveRename(profile.Id)">@Prefs.T("common.save")</button>
+                    <button class="danger" @onclick="CancelRename">@Prefs.T("common.cancel")</button>
                 }
                 else
                 {
                     <span class="entity-name">@profile.Name</span>
                     @if (isActive)
                     {
-                        <span class="badge ok">Active</span>
+                        <span class="badge ok">@Prefs.T("profiles.active")</span>
                     }
-                    <span class="entity-meta">Updated @profile.UpdatedAt.ToString("g")</span>
+                    <span class="entity-meta">@Prefs.T("profiles.updated", profile.UpdatedAt.ToString("g", Prefs.Culture))</span>
 
                     @if (!isActive)
                     {
-                        <button class="primary" @onclick="() => Switch(profile.Id)">Switch to</button>
+                        <button class="primary" @onclick="() => Switch(profile.Id)">@Prefs.T("profiles.switchTo")</button>
                     }
-                    <button class="primary" @onclick="() => Duplicate(profile.Id)">Duplicate</button>
-                    <button class="primary" @onclick="() => BeginRename(profile)">Rename</button>
-                    <button class="danger" @onclick="() => Delete(profile.Id)">Delete</button>
+                    <button class="primary" @onclick="() => Duplicate(profile.Id)">@Prefs.T("profiles.duplicate")</button>
+                    <button class="primary" @onclick="() => BeginRename(profile)">@Prefs.T("profiles.rename")</button>
+                    <button class="danger" @onclick="() => Delete(profile.Id)">@Prefs.T("common.delete")</button>
                 }
             </div>
         </div>
@@ -72,30 +68,30 @@
     private string _editName = string.Empty;
     private string? _message;
 
-    protected override void OnInitialized() => DataService.ActiveProfileChanged += OnChanged;
+    protected override void OnInitializedCore() => DataService.ActiveProfileChanged += OnChanged;
 
-    public void Dispose() => DataService.ActiveProfileChanged -= OnChanged;
+    protected override void DisposeCore() => DataService.ActiveProfileChanged -= OnChanged;
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
 
     private void Create()
     {
         var created = DataService.CreateProfile(_newName);
-        _message = $"Created and switched to '{created.Name}'.";
+        _message = Prefs.T("profiles.msg.created", created.Name);
         _newName = string.Empty;
     }
 
     private void Switch(int id)
     {
         DataService.SwitchProfile(id);
-        _message = $"Switched to '{DataService.ActiveProfileName}'.";
+        _message = Prefs.T("profiles.msg.switched", DataService.ActiveProfileName);
     }
 
     private void Duplicate(int id)
     {
         var source = DataService.Profiles.FirstOrDefault(p => p.Id == id);
-        var copy = DataService.DuplicateProfile(id, $"{source?.Name} (copy)");
-        _message = $"Duplicated into '{copy.Name}' and switched to it.";
+        var copy = DataService.DuplicateProfile(id, Prefs.T("profiles.copySuffix", source?.Name));
+        _message = Prefs.T("profiles.msg.duplicated", copy.Name);
     }
 
     private void BeginRename(DataProfileEntity profile)
@@ -108,7 +104,7 @@
     {
         DataService.RenameProfile(id, _editName);
         _editingId = null;
-        _message = "Profile renamed.";
+        _message = Prefs.T("profiles.msg.renamed");
     }
 
     private void CancelRename() => _editingId = null;
@@ -117,6 +113,6 @@
     {
         var name = DataService.Profiles.FirstOrDefault(p => p.Id == id)?.Name;
         DataService.DeleteProfile(id);
-        _message = $"Deleted '{name}'. Active profile is now '{DataService.ActiveProfileName}'.";
+        _message = Prefs.T("profiles.msg.deleted", name, DataService.ActiveProfileName);
     }
 }

@@ -1,11 +1,18 @@
 @page "/"
 @namespace ScheduleMaker.Web.Pages
+@using ScheduleMaker.Web.Services
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
 @{
     Layout = null;
+
+    // The viewer's language and theme travel in one cookie precisely so they can be read here, before
+    // a single byte is rendered: <html> gets the right lang/theme and the root component starts out in
+    // the right language, so there is no flash and no JS has to run first. See UiPreferences.
+    var cookies = ViewContext.HttpContext.Request.Cookies;
+    var (languageTag, themeTag) = UiPreferences.ParseCookie(cookies[UiPreferences.CookieName]);
 }
 <!DOCTYPE html>
-<html lang="en">
+<html lang="@languageTag" data-theme="@themeTag">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -14,7 +21,8 @@
     <link rel="stylesheet" href="css/site.css" />
 </head>
 <body>
-    <component type="typeof(App)" render-mode="ServerPrerendered" />
+    <component type="typeof(App)" render-mode="ServerPrerendered"
+               param-LanguageTag="languageTag" param-ThemeTag="themeTag" />
 
     <div id="blazor-error-ui">
         An unhandled error has occurred.
@@ -22,6 +30,7 @@
         <a class="dismiss">🗙</a>
     </div>
 
+    <script src="js/prefs.js"></script>
     <script src="_framework/blazor.server.js"></script>
 </body>
 </html>

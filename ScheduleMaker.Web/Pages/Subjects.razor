@@ -1,46 +1,47 @@
 @page "/subjects"
+@inherits LocalizedComponentBase
 @inject SchoolDataService DataService
 
-<PageTitle>Subjects</PageTitle>
+<PageTitle>@Prefs.T("nav.subjects")</PageTitle>
 
-<h2>Subjects</h2>
+<h2>@Prefs.T("nav.subjects")</h2>
 
 <DataSubNav />
 
 <div class="panel">
-    <h3>Add subject</h3>
+    <h3>@Prefs.T("subjects.add")</h3>
     <div class="controls">
         <div class="field">
-            <label for="newName">Name</label>
-            <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="e.g. Matematica" />
+            <label for="newName">@Prefs.T("label.name")</label>
+            <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="@Prefs.T("subjects.namePlaceholder")" />
         </div>
         <div class="field">
-            <label for="newMax">Max hours/day</label>
+            <label for="newMax">@Prefs.T("label.maxHoursPerDay")</label>
             <input id="newMax" type="number" min="1" max="12" @bind="_newMaxHoursPerDay" />
         </div>
         <div class="field">
-            <label for="newMin">Min consecutive</label>
+            <label for="newMin">@Prefs.T("label.minConsecutive")</label>
             <input id="newMin" type="number" min="1" max="12" @bind="_newMinConsecutive" />
         </div>
         <div class="field checkbox-field">
             <input id="newPref" type="checkbox" @bind="_newPreferDistributed" />
-            <label for="newPref">Prefer distributed</label>
+            <label for="newPref">@Prefs.T("subjects.preferDistributed")</label>
         </div>
-        <button class="primary" @onclick="AddSubject" disabled="@string.IsNullOrWhiteSpace(_newName)">Add</button>
+        <button class="primary" @onclick="AddSubject" disabled="@string.IsNullOrWhiteSpace(_newName)">@Prefs.T("common.add")</button>
     </div>
 </div>
 
 <div class="panel">
-    <p class="list-warn">@DataService.Data.Subjects.Count subjects loaded.</p>
+    <p class="list-warn">@Prefs.T("subjects.loaded", DataService.Data.Subjects.Count)</p>
 
     <table class="schedule">
         <thead>
             <tr>
-                <th>Subject</th>
-                <th>Max hours/day</th>
-                <th>Min consecutive</th>
-                <th>Prefer distributed</th>
-                <th>Classes</th>
+                <th>@Prefs.T("label.subject")</th>
+                <th>@Prefs.T("label.maxHoursPerDay")</th>
+                <th>@Prefs.T("label.minConsecutive")</th>
+                <th>@Prefs.T("subjects.preferDistributed")</th>
+                <th>@Prefs.T("label.classes")</th>
                 <th></th>
             </tr>
         </thead>
@@ -52,9 +53,9 @@
                     <td>@subject.Name</td>
                     <td>@subject.MaxHoursPerDay</td>
                     <td>@subject.MinConsecutiveHours</td>
-                    <td>@(subject.PreferDistributedSchedule ? "yes" : "no")</td>
+                    <td>@Prefs.T(subject.PreferDistributedSchedule ? "common.yes" : "common.no")</td>
                     <td>@classCount</td>
-                    <td><button class="danger" @onclick="() => RemoveSubject(subject.Id)">Remove</button></td>
+                    <td><button class="danger" @onclick="() => RemoveSubject(subject.Id)">@Prefs.T("common.remove")</button></td>
                 </tr>
             }
         </tbody>

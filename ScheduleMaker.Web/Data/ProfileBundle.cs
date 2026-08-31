@@ -44,8 +44,8 @@ namespace ScheduleMaker.Web.Data
         public byte[] ToBytes() => JsonSerializer.SerializeToUtf8Bytes(this, FileOptions);
 
         /// <summary>
-        /// Parse an exported file. Throws <see cref="InvalidDataException"/> with a message meant for
-        /// the user when the file is not a bundle this build can read.
+        /// Parse an exported file. Throws <see cref="ProfileBundleException"/> — carrying a
+        /// translation key for the page to render — when the file is not a bundle this build reads.
         /// </summary>
         public static async Task<ProfileBundle> ReadAsync(Stream stream, CancellationToken ct = default)
         {
@@ -56,23 +56,22 @@ namespace ScheduleMaker.Web.Data
             }
             catch (JsonException ex)
             {
-                throw new InvalidDataException($"Not a valid profile file — {ex.Message}");
+                throw new ProfileBundleException("bundle.err.invalidJson", ex.Message);
             }
 
             if (bundle is null)
             {
-                throw new InvalidDataException("The file is empty.");
+                throw new ProfileBundleException("bundle.err.empty");
             }
 
             if (!string.Equals(bundle.App, AppMarker, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("This file was not exported by School Schedule Maker.");
+                throw new ProfileBundleException("bundle.err.wrongApp");
             }
 
             if (bundle.Version > CurrentVersion)
             {
-                throw new InvalidDataException(
-                    $"The file was exported by a newer version (format {bundle.Version}; this build reads {CurrentVersion}).");
+                throw new ProfileBundleException("bundle.err.newerVersion", bundle.Version, CurrentVersion);
             }
 
             bundle.Normalize();
@@ -103,12 +102,13 @@ namespace ScheduleMaker.Web.Data
                 : $"{stem}.schedulemaker.json";
         }
 
-        /// <summary>Short summary of what an imported file holds, shown before/after the import.</summary>
-        public string Describe() =>
-            $"{Teachers.Count} teachers, {Classes.Count} classes, {Subjects.Count} subjects, " +
-            $"{ClassSubjects.Count} assignments" +
-            (RunState.Slots.Count > 0 ? $", a schedule of {RunState.Slots.Count} lessons" : ", no schedule") +
-            (RunState.Snapshots.Count > 0 ? $" and {RunState.Snapshots.Count} snapshot(s)" : string.Empty);
+        /// <summary>
+        /// Counts a page needs to summarise what an imported file holds. The sentence itself is built
+        /// on the page (keys <c>bundle.counts</c>…) so it can be shown in the viewer's language.
+        /// </summary>
+        public (int Teachers, int Classes, int Subjects, int Assignments, int Lessons, int Snapshots) Counts() =>
+            (Teachers.Count, Classes.Count, Subjects.Count, ClassSubjects.Count,
+             RunState.Slots.Count, RunState.Snapshots.Count);
 
         // A file may legitimately omit sections, and an explicit JSON null would otherwise leave a
         // null list for the import to trip over.

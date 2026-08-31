@@ -1,25 +1,26 @@
 @page "/teachers"
+@inherits LocalizedComponentBase
 @inject SchoolDataService DataService
 
-<PageTitle>Teachers</PageTitle>
+<PageTitle>@Prefs.T("nav.teachers")</PageTitle>
 
-<h2>Teachers</h2>
+<h2>@Prefs.T("nav.teachers")</h2>
 
 <DataSubNav />
 
 <div class="panel">
-    <h3>Add teacher</h3>
+    <h3>@Prefs.T("teachers.add")</h3>
     <div class="controls">
         <div class="field">
-            <label for="newTeacher">Name</label>
-            <input id="newTeacher" @bind="_newName" @bind:event="oninput" placeholder="e.g. Popescu Ana" />
+            <label for="newTeacher">@Prefs.T("label.name")</label>
+            <input id="newTeacher" @bind="_newName" @bind:event="oninput" placeholder="@Prefs.T("teachers.namePlaceholder")" />
         </div>
-        <button class="primary" @onclick="AddTeacher" disabled="@string.IsNullOrWhiteSpace(_newName)">Add</button>
+        <button class="primary" @onclick="AddTeacher" disabled="@string.IsNullOrWhiteSpace(_newName)">@Prefs.T("common.add")</button>
     </div>
 </div>
 
 <div class="panel">
-    <p class="list-warn">@DataService.Data.Teachers.Count teachers loaded.</p>
+    <p class="list-warn">@Prefs.T("teachers.loaded", DataService.Data.Teachers.Count)</p>
 
     @foreach (var teacher in DataService.Data.Teachers)
     {
@@ -29,22 +30,24 @@
         <div class="entity">
             <div class="entity-head">
                 <span class="entity-name">@teacher.Name</span>
-                <span class="entity-meta">ID @teacher.Id · @totalHours h/week@(teacher.IsLocked ? " · locked" : "")</span>
-                <button class="danger" @onclick="() => RemoveTeacher(teacher.Id)">Remove</button>
+                <span class="entity-meta">
+                    @Prefs.T("teachers.meta", teacher.Id, totalHours)@(teacher.IsLocked ? Prefs.T("teachers.locked") : "")
+                </span>
+                <button class="danger" @onclick="() => RemoveTeacher(teacher.Id)">@Prefs.T("common.remove")</button>
             </div>
 
             @if (teacher.ClassSubjects.Count == 0)
             {
-                <p class="list-warn">No assignments.</p>
+                <p class="list-warn">@Prefs.T("teachers.none")</p>
             }
             else
             {
                 <table class="schedule">
                     <thead>
                         <tr>
-                            <th>Class</th>
-                            <th>Subject</th>
-                            <th>Hours/week</th>
+                            <th>@Prefs.T("label.class")</th>
+                            <th>@Prefs.T("label.subject")</th>
+                            <th>@Prefs.T("label.hoursPerWeek")</th>
                             <th></th>
                         </tr>
                     </thead>
@@ -55,7 +58,7 @@
                                 <td>@cs.Class.Name</td>
                                 <td>@cs.Subject.Name</td>
                                 <td>@cs.NumberOfHoursPerWeek</td>
-                                <td><button class="danger" @onclick="() => RemoveAssignment(cs.Id)">Remove</button></td>
+                                <td><button class="danger" @onclick="() => RemoveAssignment(cs.Id)">@Prefs.T("common.remove")</button></td>
                             </tr>
                         }
                     </tbody>
@@ -64,7 +67,7 @@
 
             <div class="controls add-assignment">
                 <div class="field">
-                    <label>Class</label>
+                    <label>@Prefs.T("label.class")</label>
                     <select @bind="draft.ClassId">
                         @foreach (var classEntity in DataService.Data.Classes.OrderBy(c => c.Name))
                         {
@@ -73,7 +76,7 @@
                     </select>
                 </div>
                 <div class="field">
-                    <label>Subject</label>
+                    <label>@Prefs.T("label.subject")</label>
                     <select @bind="draft.SubjectId">
                         @foreach (var subject in DataService.Data.Subjects.OrderBy(s => s.Name))
                         {
@@ -82,12 +85,12 @@
                     </select>
                 </div>
                 <div class="field" style="min-width:120px;">
-                    <label>Hours/week</label>
+                    <label>@Prefs.T("label.hoursPerWeek")</label>
                     <input type="number" min="1" max="40" @bind="draft.Hours" />
                 </div>
                 <button class="primary" @onclick="() => AddAssignment(teacher.Id)"
                         disabled="@(draft.ClassId == 0 || draft.SubjectId == 0)">
-                    Add class
+                    @Prefs.T("teachers.addClass")
                 </button>
             </div>
         </div>

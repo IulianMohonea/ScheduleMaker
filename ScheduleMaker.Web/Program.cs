@@ -24,6 +24,11 @@ builder.Services.AddSingleton<ScheduleGenerationService>();
 builder.Services.AddSingleton<SchoolDataService>();
 builder.Services.AddSingleton<ScheduleStateService>();
 
+// The one deliberately non-singleton service: UI language and light/dark theme belong to whoever is
+// looking at the page, are stored in a cookie on that browser, and never reach the profile database
+// — so scoped (one instance per Blazor circuit), not shared like the data services.
+builder.Services.AddScoped<UiPreferences>();
+
 var app = builder.Build();
 
 // Create the database schema on first run. EnsureCreated is enough for this local single-user

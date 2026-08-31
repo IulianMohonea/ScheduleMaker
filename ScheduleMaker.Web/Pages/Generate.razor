@@ -1,18 +1,19 @@
 @page "/generate"
 @using ProiectOrarV2.Algorithm.Settings
+@inherits LocalizedComponentBase
 @inject ScheduleGenerationService GenerationService
 @inject ScheduleStateService ScheduleState
 @inject SchoolDataService DataService
 @inject NavigationManager Navigation
 
-<PageTitle>Generate schedule</PageTitle>
+<PageTitle>@Prefs.T("generate.title")</PageTitle>
 
-<h2>Generate schedule</h2>
+<h2>@Prefs.T("generate.title")</h2>
 
 <div class="panel">
     <div class="controls">
         <div class="field">
-            <label for="profile">Settings profile</label>
+            <label for="profile">@Prefs.T("generate.settingsProfile")</label>
             <select id="profile" @bind="_profile">
                 @foreach (var profile in Enum.GetValues<SettingsProfile>())
                 {
@@ -22,7 +23,7 @@
         </div>
 
         <div class="field">
-            <label for="algorithm">Algorithm</label>
+            <label for="algorithm">@Prefs.T("generate.algorithm")</label>
             <select id="algorithm" @bind="_algorithm">
                 @foreach (var algorithm in Enum.GetValues<AlgorithmChoice>())
                 {
@@ -32,7 +33,7 @@
         </div>
 
         <div class="field">
-            <label for="format">Excel format</label>
+            <label for="format">@Prefs.T("generate.excelFormat")</label>
             <select id="format" @bind="_excelFormat">
                 @foreach (var format in Enum.GetValues<ExcelFormat>())
                 {
@@ -43,11 +44,11 @@
 
         <div class="field checkbox-field">
             <input id="export" type="checkbox" @bind="_exportToExcel" />
-            <label for="export">Export to Excel</label>
+            <label for="export">@Prefs.T("generate.exportToExcel")</label>
         </div>
 
         <button class="primary" @onclick="GenerateAsync" disabled="@_isRunning">
-            @(_isRunning ? "Generating…" : "Generate schedule")
+            @(_isRunning ? Prefs.T("generate.running") : Prefs.T("generate.title"))
         </button>
     </div>
 </div>
@@ -58,14 +59,14 @@
 
     <div class="panel">
         <h2>
-            Result
+            @Prefs.T("generate.result")
             @if (result.Succeeded)
             {
-                <span class="badge ok">Valid</span>
+                <span class="badge ok">@Prefs.T("generate.valid")</span>
             }
             else
             {
-                <span class="badge bad">Failed</span>
+                <span class="badge bad">@Prefs.T("generate.failed")</span>
             }
         </h2>
 
@@ -73,27 +74,27 @@
         {
             <div class="summary-grid">
                 <div class="cell">
-                    <div class="label">Schedules generated</div>
+                    <div class="label">@Prefs.T("generate.schedulesGenerated")</div>
                     <div class="value">@result.GeneratedCount</div>
                 </div>
                 <div class="cell">
-                    <div class="label">Lessons (best)</div>
+                    <div class="label">@Prefs.T("generate.lessonsBest")</div>
                     <div class="value">@result.Slots.Count</div>
                 </div>
                 <div class="cell">
-                    <div class="label">Teacher schedule holes</div>
+                    <div class="label">@Prefs.T("generate.teacherHoles")</div>
                     <div class="value">@result.TeacherScheduleHoleCount</div>
                 </div>
                 <div class="cell">
-                    <div class="label">Conflicts</div>
+                    <div class="label">@Prefs.T("generate.conflicts")</div>
                     <div class="value">@result.Conflicts.Count</div>
                 </div>
                 <div class="cell">
-                    <div class="label">Pinned (fixed) lessons</div>
+                    <div class="label">@Prefs.T("generate.pinned")</div>
                     <div class="value">@result.FixedLessonCount</div>
                 </div>
                 <div class="cell">
-                    <div class="label">Manual HARD lessons</div>
+                    <div class="label">@Prefs.T("generate.manualHard")</div>
                     <div class="value">@result.ManualFixedCount</div>
                 </div>
             </div>
@@ -101,28 +102,33 @@
 
         @if (result.Succeeded)
         {
-            <p><a class="primary-link" href="schedule">View schedule →</a></p>
+            <p><a class="primary-link" href="schedule">@Prefs.T("generate.viewSchedule")</a></p>
         }
 
         @if (!string.IsNullOrWhiteSpace(result.DataPath))
         {
-            <p class="list-warn">Data: @result.DataPath</p>
+            <p class="list-warn">@Prefs.T("generate.dataPath", result.DataPath)</p>
         }
 
         @if (result.ExportedPaths.Count > 0)
         {
-            <p>Exported @result.ExportedPaths.Count file(s) to: <code>@System.IO.Path.GetDirectoryName(result.ExportedPaths[0])</code></p>
+            <p>
+                @Prefs.T("generate.exported", result.ExportedPaths.Count)
+                <code>@System.IO.Path.GetDirectoryName(result.ExportedPaths[0])</code>
+            </p>
         }
         @if (!string.IsNullOrWhiteSpace(result.ExportError))
         {
-            <p class="list-bad">Excel export error: @result.ExportError</p>
+            <p class="list-bad">@Prefs.T("generate.exportError", result.ExportError)</p>
         }
     </div>
 
     @if (result.Conflicts.Count > 0)
     {
         <div class="panel">
-            <h3>Conflicts / generation errors</h3>
+            <h3>@Prefs.T("generate.conflictsHeading")</h3>
+            @* Conflict text comes from the scheduling engine (the shared console project) and stays
+               in English — only web-authored messages carry a translation key. *@
             <ul class="list-bad">
                 @foreach (var conflict in result.Conflicts)
                 {
@@ -135,15 +141,15 @@
     @if (result.ImportWarnings.Count > 0 || result.FixedLessonWarnings.Count > 0)
     {
         <div class="panel">
-            <h3>Warnings</h3>
+            <h3>@Prefs.T("generate.warnings")</h3>
             <ul class="list-warn">
                 @foreach (var warning in result.ImportWarnings)
                 {
-                    <li>@warning</li>
+                    <li>@Prefs.TOrSelf(warning)</li>
                 }
                 @foreach (var warning in result.FixedLessonWarnings)
                 {
-                    <li>@warning</li>
+                    <li>@Prefs.TOrSelf(warning)</li>
                 }
             </ul>
         </div>
@@ -152,18 +158,18 @@
     @if (result.Slots.Count > 0)
     {
         <div class="panel">
-            <h3>Best schedule</h3>
+            <h3>@Prefs.T("generate.bestSchedule")</h3>
             <div class="scroll">
                 <table class="schedule">
                     <thead>
                         <tr>
-                            <th>Class</th>
-                            <th>Day</th>
-                            <th>Period</th>
-                            <th>Time</th>
-                            <th>Subject</th>
-                            <th>Teacher</th>
-                            <th>Room</th>
+                            <th>@Prefs.T("label.class")</th>
+                            <th>@Prefs.T("label.day")</th>
+                            <th>@Prefs.T("label.period")</th>
+                            <th>@Prefs.T("label.time")</th>
+                            <th>@Prefs.T("label.subject")</th>
+                            <th>@Prefs.T("label.teacher")</th>
+                            <th>@Prefs.T("label.room")</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -171,7 +177,7 @@
                         {
                             <tr>
                                 <td>@slot.ClassName</td>
-                                <td>@slot.Day</td>
+                                <td>@Prefs.Day(slot.Day)</td>
                                 <td>@slot.Period</td>
                                 <td>@slot.ClockHour:00–@(slot.ClockHour + 1):00</td>
                                 <td>@slot.Subject</td>
@@ -196,7 +202,7 @@
     private ScheduleGenerationResult? _result;
 
     // Restore the choices last used for the active profile.
-    protected override void OnInitialized()
+    protected override void OnInitializedCore()
     {
         _profile = DataService.LastSettingsProfile;
         _algorithm = DataService.LastAlgorithm;
@@ -227,24 +233,24 @@
         _isRunning = false;
     }
 
-    private static string DescribeProfile(SettingsProfile profile) => profile switch
+    private string DescribeProfile(SettingsProfile profile) => profile switch
     {
-        SettingsProfile.DefaultSettings => "Default settings",
-        SettingsProfile.UnireaSettings => "Unirea settings",
+        SettingsProfile.DefaultSettings => Prefs.T("settingsProfile.default"),
+        SettingsProfile.UnireaSettings => Prefs.T("settingsProfile.unirea"),
         _ => profile.ToString()
     };
 
-    private static string DescribeAlgorithm(AlgorithmChoice algorithm) => algorithm switch
+    private string DescribeAlgorithm(AlgorithmChoice algorithm) => algorithm switch
     {
-        AlgorithmChoice.Legacy => "Legacy (early-first search)",
-        AlgorithmChoice.Google => "Google (OR-Tools CP-SAT)",
+        AlgorithmChoice.Legacy => Prefs.T("algorithm.legacy"),
+        AlgorithmChoice.Google => Prefs.T("algorithm.google"),
         _ => algorithm.ToString()
     };
 
-    private static string DescribeFormat(ExcelFormat format) => format switch
+    private string DescribeFormat(ExcelFormat format) => format switch
     {
-        ExcelFormat.Legacy => "Legacy (overview + per-class + teacher)",
-        ExcelFormat.OrarUnirea => "Orar Unirea (one sheet per day)",
+        ExcelFormat.Legacy => Prefs.T("excelFormat.legacy"),
+        ExcelFormat.OrarUnirea => Prefs.T("excelFormat.orarUnirea"),
         _ => format.ToString()
     };
 }

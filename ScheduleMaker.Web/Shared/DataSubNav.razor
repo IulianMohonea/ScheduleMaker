@@ -1,6 +1,8 @@
+@inherits LocalizedComponentBase
+
 <nav class="sub-nav">
-    <NavLink href="data" Match="NavLinkMatch.All">Import / Overview</NavLink>
-    <NavLink href="teachers">Teachers</NavLink>
-    <NavLink href="classes">Classes</NavLink>
-    <NavLink href="subjects">Subjects</NavLink>
+    <NavLink href="data" Match="NavLinkMatch.All">@Prefs.T("nav.overview")</NavLink>
+    <NavLink href="teachers">@Prefs.T("nav.teachers")</NavLink>
+    <NavLink href="classes">@Prefs.T("nav.classes")</NavLink>
+    <NavLink href="subjects">@Prefs.T("nav.subjects")</NavLink>
 </nav>

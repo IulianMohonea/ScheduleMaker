@@ -58,13 +58,18 @@ namespace ScheduleMaker.Web.Services
 
         // --- Manual editing ---------------------------------------------------------------
 
-        /// <summary>Ensure there is a schedule to edit, creating an empty one if needed.</summary>
-        public Schedule EnsureEditable(SchoolSettings settings, IEnumerable<ClassSubject> required)
+        /// <summary>
+        /// Ensure there is a schedule to edit, creating an empty one if needed. The caller supplies
+        /// the label because it is stored with the schedule and shown as-is, so it has to be written
+        /// in the language the editor was using.
+        /// </summary>
+        public Schedule EnsureEditable(
+            SchoolSettings settings, IEnumerable<ClassSubject> required, string newScheduleLabel)
         {
             if (Current is null)
             {
                 Current = new Schedule { RequiredClassSubjects = required.ToList() };
-                Label ??= "Manual schedule";
+                Label ??= newScheduleLabel;
             }
 
             Settings ??= settings;
@@ -80,13 +85,17 @@ namespace ScheduleMaker.Web.Services
         /// cells before the user drops/clicks. Works even before a schedule exists (only the
         /// shift rule applies then).
         /// </summary>
+        /// <returns>
+        /// On failure, <c>Error</c> is a <see cref="UiStrings"/> key rather than a sentence — this
+        /// service is a singleton shared by every tab, so the language belongs to the page.
+        /// </returns>
         public (bool Ok, string? Error) CanPlace(
             ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings)
         {
             int period = clockHour - settings.GetStartingHour(classSubject.Class);
             if (period < 0 || period >= settings.GetScheduleWindowPeriods(classSubject.Class))
             {
-                return (false, "Outside this class's shift.");
+                return (false, "place.err.outsideShift");
             }
 
             var slots = Current?.TimeSlots;
@@ -98,14 +107,14 @@ namespace ScheduleMaker.Web.Services
                     settings.GetClockHour(ts.Class, ts.Hour) == clockHour);
                 if (teacherBusy)
                 {
-                    return (false, "Teacher already booked then.");
+                    return (false, "place.err.teacherBusy");
                 }
 
                 bool classBusy = slots.Any(ts =>
                     ts.ClassId == classSubject.ClassId && ts.Day == day && ts.Hour == period);
                 if (classBusy)
                 {
-                    return (false, "Class already has a lesson then.");
+                    return (false, "place.err.classBusy");
                 }
             }
 
@@ -117,7 +126,7 @@ namespace ScheduleMaker.Web.Services
         {
             if (Current is null)
             {
-                return (false, "No schedule to edit.");
+                return (false, "place.err.noSchedule");
             }
 
             var check = CanPlace(classSubject, day, clockHour, settings);

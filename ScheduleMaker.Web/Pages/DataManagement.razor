@@ -1,60 +1,61 @@
 @page "/data"
 @using Microsoft.AspNetCore.Components.Forms
 @using ScheduleMaker.Web.Data
+@inherits LocalizedComponentBase
 @inject SchoolDataService DataService
 
-<PageTitle>Data Management</PageTitle>
+<PageTitle>@Prefs.T("nav.data")</PageTitle>
 
-<h2>Data Management</h2>
+<h2>@Prefs.T("nav.data")</h2>
 
 <DataSubNav />
 
 <div class="panel">
     <div class="summary-grid">
         <div class="cell">
-            <div class="label">Teachers</div>
+            <div class="label">@Prefs.T("label.teachers")</div>
             <div class="value">@DataService.Data.Teachers.Count</div>
         </div>
         <div class="cell">
-            <div class="label">Classes</div>
+            <div class="label">@Prefs.T("label.classes")</div>
             <div class="value">@DataService.Data.Classes.Count</div>
         </div>
         <div class="cell">
-            <div class="label">Subjects</div>
+            <div class="label">@Prefs.T("label.subjects")</div>
             <div class="value">@DataService.Data.Subjects.Count</div>
         </div>
         <div class="cell">
-            <div class="label">Assignments</div>
+            <div class="label">@Prefs.T("label.assignments")</div>
             <div class="value">@DataService.Data.ClassSubjects.Count</div>
         </div>
     </div>
-    <p class="list-warn">Current source: @DataService.SourceDescription</p>
+    <p class="list-warn">@Prefs.T("data.currentSource", Prefs.T(DataService.Source.TextKey, DataService.Source.Args))</p>
 </div>
 
 <div class="panel">
-    <h3>Import / reset</h3>
+    <h3>@Prefs.T("data.importReset")</h3>
     <div class="controls">
         <div class="field">
-            <label>Project workbook</label>
+            <label>@Prefs.T("data.projectWorkbook")</label>
             <button class="primary" @onclick="ImportFromProject" disabled="@_busy">
-                Import from project
+                @Prefs.T("data.importFromProject")
             </button>
         </div>
 
         <div class="field">
-            <label for="excelUpload">Upload an Excel file</label>
+            <label for="excelUpload">@Prefs.T("data.uploadExcel")</label>
             <InputFile id="excelUpload" OnChange="ImportFromExcel" accept=".xlsx,.xlsm,.xls" disabled="@_busy" />
         </div>
 
         <div class="field">
-            <label>Start over</label>
-            <button class="danger" @onclick="Clean" disabled="@_busy">Clean state</button>
+            <label>@Prefs.T("data.startOver")</label>
+            <button class="danger" @onclick="Clean" disabled="@_busy">@Prefs.T("data.clean")</button>
         </div>
     </div>
 
     @if (_busy)
     {
-        <p class="list-warn">Importing…</p>
+        <p class="list-warn">@Prefs.T("data.importing")</p>
     }
     @if (!string.IsNullOrWhiteSpace(_message))
     {
@@ -68,39 +69,32 @@
 
 <div class="panel-row">
 <div class="panel">
-    <h3>Export profile to a file</h3>
-    <p class="list-warn">
-        Writes the active profile — teachers, classes, subjects, assignments, teacher restrictions
-        and hour settings — into one JSON file. Copy that file to another computer and import it
-        there. Unlike an Excel workbook it carries the restrictions and settings too.
-    </p>
+    <h3>@Prefs.T("data.export.title")</h3>
+    <p class="list-warn">@Prefs.T("data.export.desc")</p>
     <div class="controls">
         <div class="field checkbox-field">
             <input id="includeSchedule" type="checkbox" @bind="_includeSchedule" />
-            <label for="includeSchedule">Include the schedule and its snapshots</label>
+            <label for="includeSchedule">@Prefs.T("data.export.includeSchedule")</label>
         </div>
 
-        <a class="button-primary" href="@ExportUrl">Download profile file</a>
+        <a class="button-primary" href="@ExportUrl">@Prefs.T("data.export.download")</a>
     </div>
 </div>
 
 <div class="panel">
-    <h3>Import profile from a file</h3>
-    <p class="list-warn">
-        Reads a file produced by the export above. As a new profile nothing saved here is touched;
-        replacing overwrites the active profile's data and schedule.
-    </p>
+    <h3>@Prefs.T("data.import.title")</h3>
+    <p class="list-warn">@Prefs.T("data.import.desc")</p>
     <div class="controls">
         <div class="field">
-            <label for="importMode">Import as</label>
+            <label for="importMode">@Prefs.T("data.import.mode")</label>
             <select id="importMode" @bind="_importMode">
-                <option value="@ImportMode.NewProfile">A new profile (switch to it)</option>
-                <option value="@ImportMode.ReplaceActive">Replace the active profile</option>
+                <option value="@ImportMode.NewProfile">@Prefs.T("data.import.modeNew")</option>
+                <option value="@ImportMode.ReplaceActive">@Prefs.T("data.import.modeReplace")</option>
             </select>
         </div>
 
         <div class="field">
-            <label for="profileUpload">Profile file (.json)</label>
+            <label for="profileUpload">@Prefs.T("data.import.file")</label>
             <InputFile id="profileUpload" OnChange="ImportProfileFile" accept=".json" disabled="@_busy" />
         </div>
     </div>
@@ -142,9 +136,11 @@
         try
         {
             DataService.ImportFromProject();
-            _message = $"Loaded {DataService.Data.Teachers.Count} teachers, " +
-                       $"{DataService.Data.Classes.Count} classes, " +
-                       $"{DataService.Data.Subjects.Count} subjects from the project workbook.";
+            _message = Prefs.T(
+                "data.loadedFromProject",
+                DataService.Data.Teachers.Count,
+                DataService.Data.Classes.Count,
+                DataService.Data.Subjects.Count);
         }
         catch (Exception ex)
         {
@@ -162,13 +158,16 @@
             // 20 MB ceiling is well above any realistic timetable workbook.
             await using var stream = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
             await DataService.ImportFromExcelAsync(stream, e.File.Name);
-            _message = $"Loaded {DataService.Data.Teachers.Count} teachers, " +
-                       $"{DataService.Data.Classes.Count} classes, " +
-                       $"{DataService.Data.Subjects.Count} subjects from {e.File.Name}.";
+            _message = Prefs.T(
+                "data.loadedFromFile",
+                DataService.Data.Teachers.Count,
+                DataService.Data.Classes.Count,
+                DataService.Data.Subjects.Count,
+                e.File.Name);
         }
         catch (Exception ex)
         {
-            _error = $"Import failed: {ex.Message}";
+            _error = Prefs.T("data.importFailed", ex.Message);
         }
         finally
         {
@@ -191,18 +190,22 @@
             {
                 string replaced = DataService.ActiveProfileName;
                 DataService.ReplaceActiveProfileFromBundle(bundle, e.File.Name);
-                _profileMessage = $"Replaced '{replaced}' with {bundle.Describe()}, from {e.File.Name}.";
+                _profileMessage = Prefs.T("data.import.replaced", replaced, Describe(bundle), e.File.Name);
             }
             else
             {
                 var created = DataService.ImportProfileFromBundle(bundle, e.File.Name);
-                _profileMessage = $"Imported {bundle.Describe()} into a new profile " +
-                                  $"'{created.Name}' and switched to it.";
+                _profileMessage = Prefs.T("data.import.imported", Describe(bundle), created.Name);
             }
+        }
+        catch (ProfileBundleException ex)
+        {
+            // A file this build can't read: the reason is a key, so it shows in the chosen language.
+            _profileError = Prefs.T("data.importFailed", Prefs.T(ex.TextKey, ex.Args));
         }
         catch (Exception ex)
         {
-            _profileError = $"Import failed: {ex.Message}";
+            _profileError = Prefs.T("data.importFailed", ex.Message);
         }
         finally
         {
@@ -210,11 +213,31 @@
         }
     }
 
+    // What an imported file holds, assembled here rather than in ProfileBundle so it can be phrased
+    // in the viewer's language.
+    private string Describe(ProfileBundle bundle)
+    {
+        var counts = bundle.Counts();
+        string text = Prefs.T(
+            "bundle.counts", counts.Teachers, counts.Classes, counts.Subjects, counts.Assignments);
+
+        text += counts.Lessons > 0
+            ? Prefs.T("bundle.withSchedule", counts.Lessons)
+            : Prefs.T("bundle.noSchedule");
+
+        if (counts.Snapshots > 0)
+        {
+            text += Prefs.T("bundle.withSnapshots", counts.Snapshots);
+        }
+
+        return text;
+    }
+
     private void Clean()
     {
         Reset();
         DataService.Clean();
-        _message = "Data cleared. The model is now empty.";
+        _message = Prefs.T("data.cleaned");
     }
 
     private void Reset()

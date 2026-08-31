@@ -1,40 +1,41 @@
 @page "/classes"
+@inherits LocalizedComponentBase
 @inject SchoolDataService DataService
 
-<PageTitle>Classes</PageTitle>
+<PageTitle>@Prefs.T("nav.classes")</PageTitle>
 
-<h2>Classes</h2>
+<h2>@Prefs.T("nav.classes")</h2>
 
 <DataSubNav />
 
 <div class="panel">
-    <h3>Add class</h3>
+    <h3>@Prefs.T("classes.add")</h3>
     <div class="controls">
         <div class="field">
-            <label for="newName">Name</label>
-            <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="e.g. 10A" />
+            <label for="newName">@Prefs.T("label.name")</label>
+            <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="@Prefs.T("classes.namePlaceholder")" />
         </div>
         <div class="field">
-            <label for="newProfile">Profile</label>
-            <input id="newProfile" @bind="_newProfile" placeholder="e.g. Matematica-Informatica" />
+            <label for="newProfile">@Prefs.T("classes.track")</label>
+            <input id="newProfile" @bind="_newProfile" placeholder="@Prefs.T("classes.trackPlaceholder")" />
         </div>
         <div class="field">
-            <label for="newShift">Shift</label>
+            <label for="newShift">@Prefs.T("label.shift")</label>
             <select id="newShift" @bind="_newIsMorning">
-                <option value="true">Morning</option>
-                <option value="false">Afternoon</option>
+                <option value="true">@Prefs.T("shift.morning")</option>
+                <option value="false">@Prefs.T("shift.afternoon")</option>
             </select>
         </div>
         <div class="field">
-            <label for="newMax">Max hours/day</label>
+            <label for="newMax">@Prefs.T("label.maxHoursPerDay")</label>
             <input id="newMax" type="number" min="1" max="12" @bind="_newMaxHoursPerDay" />
         </div>
-        <button class="primary" @onclick="AddClass" disabled="@string.IsNullOrWhiteSpace(_newName)">Add</button>
+        <button class="primary" @onclick="AddClass" disabled="@string.IsNullOrWhiteSpace(_newName)">@Prefs.T("common.add")</button>
     </div>
 </div>
 
 <div class="panel">
-    <p class="list-warn">@DataService.Data.Classes.Count classes loaded.</p>
+    <p class="list-warn">@Prefs.T("classes.loaded", DataService.Data.Classes.Count)</p>
 
     @foreach (var classEntity in DataService.Data.Classes)
     {
@@ -44,27 +45,29 @@
             <div class="entity-head">
                 <span class="entity-name">@classEntity.Name</span>
                 <span class="entity-meta">
-                    ID @classEntity.Id ·
-                    @(string.IsNullOrWhiteSpace(classEntity.Profile) ? "no profile" : classEntity.Profile) ·
-                    @(classEntity.IsMorningShift ? "morning" : "afternoon") ·
-                    max @classEntity.MaxHoursPerDay h/day ·
-                    @totalHours h/week
+                    @Prefs.T(
+                        "classes.meta",
+                        classEntity.Id,
+                        string.IsNullOrWhiteSpace(classEntity.Profile) ? Prefs.T("classes.noTrack") : classEntity.Profile,
+                        Prefs.T(classEntity.IsMorningShift ? "shift.morningShort" : "shift.afternoonShort"),
+                        classEntity.MaxHoursPerDay,
+                        totalHours)
                 </span>
-                <button class="danger" @onclick="() => RemoveClass(classEntity.Id)">Remove</button>
+                <button class="danger" @onclick="() => RemoveClass(classEntity.Id)">@Prefs.T("common.remove")</button>
             </div>
 
             @if (classEntity.ClassSubjects.Count == 0)
             {
-                <p class="list-warn">No subjects assigned.</p>
+                <p class="list-warn">@Prefs.T("classes.noSubjects")</p>
             }
             else
             {
                 <table class="schedule">
                     <thead>
                         <tr>
-                            <th>Subject</th>
-                            <th>Teacher</th>
-                            <th>Hours/week</th>
+                            <th>@Prefs.T("label.subject")</th>
+                            <th>@Prefs.T("label.teacher")</th>
+                            <th>@Prefs.T("label.hoursPerWeek")</th>
                         </tr>
                     </thead>
                     <tbody>

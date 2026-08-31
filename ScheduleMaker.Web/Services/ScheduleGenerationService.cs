@@ -49,9 +49,9 @@ namespace ScheduleMaker.Web.Services
             var allFixedWarnings = fixedSchedule.Warnings.Concat(manualWarnings).ToList();
             if (manualPins.Count > 0 && algorithm != AlgorithmChoice.Google)
             {
-                allFixedWarnings.Add(
-                    "Your manually-placed lessons are HARD only under the Google (OR-Tools) algorithm. " +
-                    "The selected Legacy algorithm ignored them — choose Google to keep them fixed.");
+                // A UiStrings key, not a sentence: this service is a singleton shared by every tab,
+                // so the Generate page resolves it in the viewer's language (UiPreferences.TOrSelf).
+                allFixedWarnings.Add("gen.warn.manualPinsLegacy");
             }
 
             var engine = ScheduleAlgorithmFactory.Create(algorithm);

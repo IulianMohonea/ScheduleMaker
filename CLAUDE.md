@@ -7,7 +7,7 @@
 - **[docs/SCHEDULING_ALGORITHMS.md](docs/SCHEDULING_ALGORITHMS.md)** - Read before touching either engine. Legacy's no-holes rule is **validated, not enforced** (commented out in `SchedulePlacementContext.CanPlace`) and its randomization is effectively inert; the CP-SAT model encodes everything structurally and is the only engine that honours fixed pins.
 - **[docs/FIXED_HOURS.md](docs/FIXED_HOURS.md)** - OrarFix workbooks and the web editor's manual pins; **HARD only under OR-Tools**.
 - **[docs/EXCEL_IMPORT_EXPORT.md](docs/EXCEL_IMPORT_EXPORT.md)** - The `Date_Reale.xlsx` schema and derivation rules; both export formats.
-- **[docs/WEB_APP.md](docs/WEB_APP.md)** - Read before touching `ScheduleMaker.Web`. Biggest gotcha: **generation re-reads the workbook named by the settings profile, not the profile catalog the user edited.**
+- **[docs/WEB_APP.md](docs/WEB_APP.md)** - Read before touching `ScheduleMaker.Web`. Biggest gotcha: **generation re-reads the workbook named by the settings profile, not the profile catalog the user edited.** The UI is bilingual (Romanian default / English): **every string goes in `Services/UiStrings.cs`, is rendered with `Prefs.T("key")`, and its component must `@inherits LocalizedComponentBase`** (Blazor skips re-rendering an unchanged child, so a page won't follow the language switch otherwise) — never a literal in a `.razor` file. Every CSS colour must be a token from `site.css`, or it won't follow the dark/light switch.
 
 Key concepts: **Class / Subject / Teacher / ClassSubject** (the assignment = search unit), **TimeSlot** (one scheduled lesson), **Schedule** (+ `GetConflicts()` = the single validation authority), **ScheduleBlock** (consecutive-period placement unit), **FixedAssignment** (a HARD pin).
 

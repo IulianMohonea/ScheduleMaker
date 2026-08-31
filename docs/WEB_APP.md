@@ -9,7 +9,7 @@
 `ScheduleMaker.Web` is a **Blazor Server** app (classic `AddServerSideBlazor` model, .NET 8) that wraps the `ProiectOrarV2` scheduling engine in a browser UI. It is deliberately a **local, single-user tool**:
 
 - All services are **singletons** — one active profile, one schedule, one edit board shared by every browser tab. This matches the engine, which keeps its selections in the process-wide static `RuntimeSchoolSettings`.
-- No auth, no HTTPS redirection, no custom JavaScript, **zero JS interop** — even the file download works through a plain `<a>` to a minimal-API endpoint.
+- No auth, no HTTPS redirection. **One 20-line JS file** (`wwwroot/js/prefs.js`) and one interop call, used solely to write the UI-preferences cookie and flip `<html data-theme>`; everything else, including the file download, is plain HTML (a `<a>` to a minimal-API endpoint).
 - The only bridge to the engine is a `ProjectReference` to `ProiectOrarV2.csproj`; the web app consumes `ProiectOrarV2.Algorithm.*` types directly (no DTO layer) and even stores them as JSON inside the DB.
 
 ## 2. Hosting & persistence (`Program.cs`)
@@ -18,6 +18,7 @@
 - **DB file: `%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db`** — the path is computed in code; there is **no connection string in `appsettings.json`**. Placed outside the repo/output folder on purpose so it survives rebuilds.
 - Schema comes from **`EnsureCreated()` — there are no EF migrations**. Any entity change requires deleting the `.db` file (or introducing migrations first).
 - Middleware is minimal: static files → routing → one minimal-API endpoint (`GET /api/profile/export`) → `MapBlazorHub()` → `MapFallbackToPage("/_Host")`.
+- `_Host.cshtml` reads the UI-preferences cookie and passes language/theme into the root component, so the page is rendered in the right language from the first byte (§ 6.4).
 - `Date_Reale.xlsx` and `UnireaSettings.json` are linked into the output directory by the csproj, because the engine resolves them relative to the working directory (see `DataPathResolver`).
 - Launch URLs: `https://localhost:62666` / `http://localhost:62667` (`launchSettings.json`).
 
@@ -92,9 +93,40 @@ Owns the active profile: the `GetData` catalog + `ProfileRunState`. One `_gate` 
 
 Mirrors `SchoolDataService.ActiveSchedule` on profile change; `Set(...)` persists through `PersistSchedule`. For the editor:
 
-- `EnsureEditable` creates an empty `Schedule` labelled `"Manual schedule"` when none exists.
+- `EnsureEditable(settings, required, newScheduleLabel)` creates an empty `Schedule` when none exists; **the caller supplies the label** (the Schedule page passes the translated `schedule.manualLabel`) because it is stored with the schedule and later shown verbatim.
 - `CanPlace(cs, day, clockHour, settings)` — non-mutating check: shift window, teacher double-booking, class double-booking. **It does not check teacher unavailability/restrictions** — those are only honoured by the solver.
 - `Place` re-checks and persists; `RemoveSlot` removes by id.
+- On failure both return **`Error` as a `UiStrings` key**, not a sentence (`place.err.*`) — see § 6.4.
+
+### 6.4 `UiPreferences` — interface language & light/dark theme
+
+The **only scoped service** in the app (one per Blazor circuit); everything else is a singleton. It holds the viewer's two UI choices and the `T(...)` translation call every component uses.
+
+- **Languages: Romanian (default) and English.** All chrome lives in one hand-written table, `Services/UiStrings.cs` — `Dictionary<string, (string Ro, string En)>`, no `.resx`, no satellite assemblies. `Prefs.T("key")` translates, `Prefs.T("key", a, b)` also `string.Format`s `{0}`…, `Prefs.Day(dayOfWeek)` translates a weekday, `Prefs.Culture` is the matching `CultureInfo` for `ToString("g", …)` dates. **An unknown key renders as itself**, so a typo is visible rather than blank.
+- **Stored in one cookie**, `schedulemaker.prefs` = `ro|light` / `en|dark`, for a year — never in SQLite, so it is per person/per machine and neither travels in an exported profile bundle nor is touched by importing one.
+- **A cookie, not `localStorage`, because the server has to read it**: `_Host.cshtml` parses it (`UiPreferences.ParseCookie`), stamps `lang`/`data-theme` on `<html>`, and passes both tags to `App` as `param-LanguageTag` / `param-ThemeTag`; `App.OnInitialized` calls `Prefs.Adopt(...)` before the first render. So prerendering stays on, the first paint is already correct, and **no JS runs before anything renders** — a blank page is not a possible failure mode.
+- **Writing** is the one interop call: `prefs.js`'s `save(...)` sets the cookie and flips `<html data-theme>` (that element is outside the Blazor render tree). It catches everything — a browser refusing cookies still gets the change for the session, just not remembered.
+- **The setters are synchronous** (`SetLanguage` / `SetTheme` / `ToggleLanguage` / `ToggleTheme`): they mutate, raise `Changed`, and *then* start the cookie write without awaiting it. This ordering is load-bearing — an earlier version awaited the interop call inside the event handler and the UI only repainted on the next navigation.
+- **Re-render — the part that is easy to get wrong.** Blazor **skips re-rendering a child component whose parameters are definitely unchanged** (`ParameterView.DefinitelyEquals`), and a routed page has no parameters at all. So `MainLayout` re-rendering does **not** re-render the page in its `@Body`: an earlier version repainted the header and nav into the new language while the page underneath stayed in the old one until the next navigation. Every component that renders translated text therefore inherits **`Shared/LocalizedComponentBase`**, which injects `Prefs` and subscribes to `Changed` → `InvokeAsync(StateHasChanged)`. It seals `OnInitialized` and implements `IDisposable` explicitly so the subscription can't be lost; override `OnInitializedCore` / `DisposeCore` instead, and **don't add `@implements IDisposable`** to a component that inherits it. `MainLayout` can't inherit it (it needs `LayoutComponentBase`) so it subscribes by hand.
+
+> The same skip-the-unchanged-child rule means **switching the dataset from the header switcher doesn't refresh the page either** — `Profiles.razor` only works because it subscribes to `ActiveProfileChanged` itself. Pre-existing, and unrelated to localization.
+
+**Singletons must not hold translated text.** `SchoolDataService`, `ScheduleStateService`, `ScheduleGenerationService` and `ProfileBundle` are shared by every tab, so they hand the UI a key and let the page resolve it:
+
+| Producer | Carries | Rendered by |
+|---|---|---|
+| `SchoolDataService.Source` | `DataSourceInfo(TextKey, Args)` — `source.*` | `Prefs.T(Source.TextKey, Source.Args)` |
+| `ScheduleStateService.CanPlace` / `Place` | `Error` = a `place.err.*` key | `Prefs.TOrSelf(error)` |
+| `ScheduleGenerationService` warnings | `gen.warn.*` key mixed with engine English | `Prefs.TOrSelf(warning)` |
+| `ProfileBundle.ReadAsync` | `ProfileBundleException(TextKey, Args)` | `Prefs.T(ex.TextKey, ex.Args)` |
+
+`Prefs.TOrSelf(s)` translates `s` when it is a known key and returns it unchanged otherwise — the bridge for lists that mix web-authored keys with engine text.
+
+> **Text from the scheduling engine is not translated.** Generation conflicts and `FixedScheduleReader` warnings come from the shared `ProiectOrarV2` project and stay in English in both languages; only web-authored messages carry a key.
+
+**Theming.** `wwwroot/css/site.css` defines the whole palette as custom properties on `:root` and redefines every one of them under `[data-theme="dark"]`. A new rule must use a token — **a hardcoded hex survives the theme switch unchanged**. Lesson tiles are the exception: their background is an inline style from `ScheduleView`'s subject palette, which has a light and a dark set of the same eight hues (`LightSubjectPalette` / `DarkSubjectPalette`, indexed by `subjectId % 8`), with the ink supplied by the `--ink-on-lesson` token.
+
+**Adding UI text**: add one entry to `UiStrings.Table` with both languages, then `@Prefs.T("your.key")` — and make the component `@inherits LocalizedComponentBase`, or its text will not follow the language switch. Never put a literal sentence in a `.razor` file.
 
 ## 7. Pages & user workflow
 
@@ -109,7 +141,7 @@ Mirrors `SchoolDataService.ActiveSchedule` on profile change; `Set(...)` persist
 | `/generate` | `Generate.razor` | Pick settings profile / algorithm / Excel format, run generation on `Task.Run`, show results (summary grid, conflicts, warnings, flat best-schedule table); selections are remembered per profile |
 | `/schedule` | `ScheduleView.razor` | Timetable grids by Teacher / Class / Classroom, grid zoom, snapshots, and the drag-and-drop teacher edit board |
 
-The data pages share a sub-nav (`Shared/DataSubNav.razor`); `Shared/MainLayout.razor` carries the profile switcher, page zoom, and top nav, re-rendering on `ActiveProfileChanged`.
+The data pages share a sub-nav (`Shared/DataSubNav.razor`); `Shared/MainLayout.razor` carries the profile switcher, page zoom, and top nav, re-rendering on `ActiveProfileChanged`. Its top-right corner (`.corner-prefs`) holds the two per-viewer toggles — **language (🌐 Română / English) and theme (☀️ Luminos / 🌙 Întunecat)**, each a single pill showing the setting in force with the action in its tooltip (§ 6.4).
 
 ## 8. The schedule editor (`ScheduleView.razor`)
 
@@ -133,6 +165,7 @@ Selecting a specific teacher in "Edit teacher (drag & drop)" opens the edit boar
 8. `Index.razor`'s data-source line is misleading — `UsingExcel` resets to `false` on every profile load, so it always reports built-in sample data.
 9. The grouping fields on assignments (`ParallelGroupId`, `SharedLessonGroupId`, `SynchronizedScheduleGroupId`, `DisplayAlias`, `PreferredClassroom`) round-trip through the DB and bundle files but are only populated by Excel import.
 10. `DataPathResolver` searches the current directory and `AppContext.BaseDirectory` and walks **upwards through parents** — a stray `Date_Reale.xlsx` higher in the tree can win.
+11. **UI language and theme are per browser, not per profile** (a cookie, § 6.4) — they are not in the DB and not in a profile bundle. Engine-produced text stays English in both languages, and a new CSS rule with a hardcoded colour will not follow the theme switch.
 
 ## 10. Source-file map
 
@@ -143,13 +176,19 @@ Selecting a specific teacher in "Edit teacher (drag & drop)" opens the edit boar
 | `Data/SchoolMakerDbContext.cs` | DbSets, composite `(ProfileId, Id)` keys |
 | `Data/ProfileRepository.cs` | Row ↔ `GetData` mapping, profile CRUD, delete-and-reinsert saves, bundle export/import |
 | `Data/ProfileRunState.cs` | The run-state blob: settings, schedule (`SlotState`), snapshots |
-| `Data/ProfileBundle.cs` | Portable profile file format (v1), validation ladder, filename/describe helpers |
+| `Data/ProfileBundle.cs` | Portable profile file format (v1), validation ladder, filename helper, `Counts()` for the summary line |
+| `Data/ProfileBundleException.cs` | An unreadable bundle, as a translation key + args |
+| `Services/UiPreferences.cs` | Scoped: the viewer's language/theme, `T(...)`, cookie write via interop |
+| `Services/UiStrings.cs` | The whole UI text table, Romanian + English, and `UiLanguage` |
+| `Services/DataSourceInfo.cs` | "Where the data came from", as a key + args instead of a sentence |
+| `wwwroot/js/prefs.js` | The app's only JS: write the preferences cookie, flip `<html data-theme>` |
 | `Services/SchoolDataService.cs` | Active profile hub: catalog mutations, data sources, snapshots, persistence |
 | `Services/ScheduleGenerationService.cs` | Web bridge to the engine: settings statics, pins, generate, export |
 | `Services/ScheduleGenerationResult.cs` | Generation result DTO + `ScheduleSlotRow` |
 | `Services/ScheduleStateService.cs` | Shared viewed/edited schedule; `CanPlace` / `Place` / `RemoveSlot` |
 | `Pages/*.razor` | See § 7 |
-| `Shared/MainLayout.razor` | Profile switcher, page zoom, top nav |
+| `Shared/MainLayout.razor` | Profile switcher, page zoom, top nav, the corner language/theme toggles |
+| `Shared/LocalizedComponentBase.cs` | Base for every component with translated text: injects `Prefs`, repaints on `Changed` |
 | `wwwroot/css/site.css` | The app's entire styling (hand-written, no frameworks, no JS) |
 
 ## See also

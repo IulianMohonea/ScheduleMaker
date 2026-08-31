@@ -2,37 +2,55 @@
 @using System.Globalization
 @implements IDisposable
 @inject SchoolDataService DataService
+@inject UiPreferences Prefs
 
 <main class="page">
+    @* The viewer's own two choices, pinned to the top-right corner: each is a single toggle showing
+       the setting currently in force, with the tooltip saying what a click will do. *@
+    <div class="corner-prefs">
+        <button type="button" class="pref-toggle"
+                @onclick="ToggleLanguage"
+                title="@Prefs.T(IsEnglish ? "header.switchToRomanian" : "header.switchToEnglish")">
+            <span class="pref-glyph">🌐</span>
+            <span class="pref-text">@Prefs.T(IsEnglish ? "header.languageEn" : "header.languageRo")</span>
+        </button>
+        <button type="button" class="pref-toggle"
+                @onclick="ToggleTheme"
+                title="@Prefs.T(IsDark ? "header.themeToLight" : "header.themeToDark")">
+            <span class="pref-glyph">@(IsDark ? "🌙" : "☀️")</span>
+            <span class="pref-text">@Prefs.T(IsDark ? "header.themeDark" : "header.themeLight")</span>
+        </button>
+    </div>
+
     <header>
         <div class="header-row">
-            <h1 class="app-title">School Schedule Maker</h1>
+            <h1 class="app-title">@Prefs.T("app.title")</h1>
             <div class="header-tools">
                 <div class="profile-control">
-                    <span class="profile-label">Profile</span>
-                    <select value="@DataService.ActiveProfileId" @onchange="OnProfileChanged" title="Active dataset">
+                    <span class="profile-label">@Prefs.T("header.profile")</span>
+                    <select value="@DataService.ActiveProfileId" @onchange="OnProfileChanged" title="@Prefs.T("header.activeDataset")">
                         @foreach (var profile in DataService.Profiles)
                         {
                             <option value="@profile.Id">@profile.Name</option>
                         }
                     </select>
-                    <NavLink href="profiles" class="profile-manage" title="Manage profiles">Manage</NavLink>
+                    <NavLink href="profiles" class="profile-manage" title="@Prefs.T("header.manageProfiles")">@Prefs.T("header.manage")</NavLink>
                 </div>
                 <div class="zoom-control">
-                    <span class="zoom-label">Page zoom</span>
-                    <button @onclick="() => Zoom(-0.1)" title="Zoom out">−</button>
+                    <span class="zoom-label">@Prefs.T("header.pageZoom")</span>
+                    <button @onclick="() => Zoom(-0.1)" title="@Prefs.T("common.zoomOut")">−</button>
                     <span class="zoom-value">@ZoomPercent%</span>
-                    <button @onclick="() => Zoom(0.1)" title="Zoom in">+</button>
-                    <button @onclick="ResetZoom" title="Reset">Reset</button>
+                    <button @onclick="() => Zoom(0.1)" title="@Prefs.T("common.zoomIn")">+</button>
+                    <button @onclick="ResetZoom" title="@Prefs.T("common.reset")">@Prefs.T("common.reset")</button>
                 </div>
             </div>
         </div>
         <nav class="top-nav">
-            <NavLink href="" Match="NavLinkMatch.All">Menu</NavLink>
-            <NavLink href="data">Data Management</NavLink>
-            <NavLink href="generate">Generate</NavLink>
-            <NavLink href="schedule">Schedule</NavLink>
-            <NavLink href="profiles">Profiles</NavLink>
+            <NavLink href="" Match="NavLinkMatch.All">@Prefs.T("nav.menu")</NavLink>
+            <NavLink href="data">@Prefs.T("nav.data")</NavLink>
+            <NavLink href="generate">@Prefs.T("nav.generate")</NavLink>
+            <NavLink href="schedule">@Prefs.T("nav.schedule")</NavLink>
+            <NavLink href="profiles">@Prefs.T("nav.profiles")</NavLink>
         </nav>
     </header>
     <article class="content" style="zoom:@ZoomCss">
@@ -49,12 +67,25 @@
     private void Zoom(double delta) => _zoom = Math.Clamp(Math.Round(_zoom + delta, 2), 0.3, 1.5);
     private void ResetZoom() => _zoom = 1.0;
 
-    protected override void OnInitialized() => DataService.ActiveProfileChanged += OnActiveProfileChanged;
+    private bool IsDark => Prefs.Theme == UiTheme.Dark;
+    private bool IsEnglish => Prefs.Language == UiLanguage.English;
 
-    public void Dispose() => DataService.ActiveProfileChanged -= OnActiveProfileChanged;
+    protected override void OnInitialized()
+    {
+        DataService.ActiveProfileChanged += OnActiveProfileChanged;
+        Prefs.Changed += OnPrefsChanged;
+    }
 
-    // Switching the dataset reloads every page that reads DataService.Data; @Body is part of this
-    // layout's render tree, so re-rendering the layout re-renders the visible page too.
+    public void Dispose()
+    {
+        DataService.ActiveProfileChanged -= OnActiveProfileChanged;
+        Prefs.Changed -= OnPrefsChanged;
+    }
+
+    // Note: re-rendering this layout does NOT re-render the page in @Body — Blazor skips a child
+    // whose parameters are definitely unchanged, and a routed page has none. Pages pick up a language
+    // or theme change by inheriting LocalizedComponentBase, and the Profiles page picks up a dataset
+    // switch by subscribing to ActiveProfileChanged itself.
     private void OnProfileChanged(ChangeEventArgs e)
     {
         if (int.TryParse(e.Value?.ToString(), out int id))
@@ -63,6 +94,15 @@
         }
     }
 
+    // Both toggles are synchronous, so Blazor re-renders as soon as the handler returns; the cookie
+    // write happens in the background and the repaint never waits on it.
+    private void ToggleLanguage() => Prefs.ToggleLanguage();
+
+    private void ToggleTheme() => Prefs.ToggleTheme();
+
     // Keep the dropdown selection in sync when the profile changes elsewhere (e.g. Profiles page).
     private void OnActiveProfileChanged() => InvokeAsync(StateHasChanged);
+
+    // Belt and braces alongside the automatic re-render, and it also covers a change made elsewhere.
+    private void OnPrefsChanged() => InvokeAsync(StateHasChanged);
 }
