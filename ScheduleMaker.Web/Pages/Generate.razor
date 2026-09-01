@@ -116,9 +116,16 @@
             <p><a class="primary-link" href="schedule">@Prefs.T("generate.viewSchedule")</a></p>
         }
 
-        @if (!string.IsNullOrWhiteSpace(result.DataPath))
+        @if (result.SourceClassCount > 0)
         {
-            <p class="list-warn">@Prefs.T("generate.dataPath", result.DataPath)</p>
+            <p class="list-warn">
+                @Prefs.T(
+                    "generate.dataFromProfile",
+                    DataService.ActiveProfileName,
+                    result.SourceClassCount,
+                    result.SourceTeacherCount,
+                    result.SourceAssignmentCount)
+            </p>
         }
 
         @if (result.ExportedPaths.Count > 0)
@@ -139,11 +146,11 @@
         <div class="panel">
             <h3>@Prefs.T("generate.conflictsHeading")</h3>
             @* Conflict text comes from the scheduling engine (the shared console project) and stays
-               in English — only web-authored messages carry a translation key. *@
+               in English; the few web-authored entries (gen.error.*) are keys, hence TOrSelf. *@
             <ul class="list-bad">
                 @foreach (var conflict in result.Conflicts)
                 {
-                    <li>@conflict</li>
+                    <li>@Prefs.TOrSelf(conflict)</li>
                 }
             </ul>
         </div>
@@ -235,9 +242,13 @@
         // The profile's saved settings, not a reloaded preset, so edited shift hours are honoured.
         var settings = DataService.CloneSettings();
 
+        // The profile's own catalog — whatever was imported and then edited here — as a private copy
+        // the engine may mutate. Nothing is re-read from a workbook.
+        var data = DataService.CloneDataForGeneration();
+
         // Generation (especially OR-Tools) can take seconds; keep the UI responsive.
         _result = await Task.Run(() =>
-            GenerationService.Generate(settings, _profile, _algorithm, _excelFormat, _exportToExcel));
+            GenerationService.Generate(data, settings, _profile, _algorithm, _excelFormat, _exportToExcel));
 
         // Remember the choices for this profile, even if generation failed.
         DataService.SaveGenerateSelections(_profile, _algorithm, _excelFormat);

@@ -64,6 +64,33 @@ namespace ScheduleMaker.Web.Services
             }
         }
 
+        /// <summary>
+        /// A fresh, private copy of the active profile's catalog, for a generation run to consume.
+        /// <para>
+        /// Generation must never be handed <see cref="Data"/> itself: the legacy engine mutates
+        /// <c>ClassSubject.ScheduledHours</c> on the graph it is given (see CLAUDE.md — <c>GetData</c>
+        /// graphs are not reentrant), and that graph is the one every editor page is bound to and
+        /// that <c>PersistData</c> writes back. Reloading from the store also means the run sees
+        /// exactly what was saved, since every edit writes through immediately.
+        /// </para>
+        /// Ids are preserved, so a schedule generated from this copy rehydrates against the profile.
+        /// </summary>
+        public GetData CloneDataForGeneration()
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+
+                var copy = _repo.LoadProfile(_activeProfileId);
+                SortData(copy);
+
+                // The warnings belong to the import that produced this catalog; carry them along so
+                // the Generate page can still show them without re-importing anything.
+                copy.ImportWarnings.AddRange(_runState.ImportWarnings);
+                return copy;
+            }
+        }
+
         // --- Run state exposed to the schedule view / generate page ----------------------
 
         /// <summary>The active profile's saved schedule (rebuilt against the live graph), or null.</summary>
@@ -638,6 +665,7 @@ namespace ScheduleMaker.Web.Services
                     // The project workbook is the Unirea dataset, so use the Unirea hour settings.
                     _runState.Settings = SettingsSelector.Load(SettingsProfile.UnireaSettings);
                     _runState.SettingsProfile = SettingsProfile.UnireaSettings;
+                    _runState.ImportWarnings = projectData.ImportWarnings.ToList();
                     Source = new DataSourceInfo("source.projectWorkbook", resolved);
                 }
                 else
@@ -649,6 +677,7 @@ namespace ScheduleMaker.Web.Services
                     SourcePath = null;
                     UsingExcel = false;
                     _runState.Settings = new SchoolSettings();
+                    _runState.ImportWarnings = new List<string>();
                     Source = new DataSourceInfo("source.sampleData");
                 }
 
@@ -684,6 +713,9 @@ namespace ScheduleMaker.Web.Services
                     SourcePath = fileName;
                     UsingExcel = true;
                     _runState.Settings = new SchoolSettings();
+                    // Kept with the profile: this is the run's only record of what the import found,
+                    // because generation reads the stored catalog and never the workbook again.
+                    _runState.ImportWarnings = loaded.ImportWarnings.ToList();
                     Source = new DataSourceInfo("source.importedWorkbook", fileName);
                     ResetScheduleRunState();
                     PersistData();
@@ -711,6 +743,7 @@ namespace ScheduleMaker.Web.Services
                 SourcePath = null;
                 UsingExcel = false;
                 _runState.Settings = new SchoolSettings();
+                _runState.ImportWarnings = new List<string>();
                 Source = new DataSourceInfo("source.profileCleaned", ActiveProfileName);
                 ResetScheduleRunState();
                 PersistData();

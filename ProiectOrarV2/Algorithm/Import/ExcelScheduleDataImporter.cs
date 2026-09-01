@@ -6,6 +6,10 @@ namespace ProiectOrarV2.Algorithm.Import
     {
         private const string ClassesSheetName = "Clase - rezumat";
         private const string TeachersSheetName = "Profesori - rezumat";
+        private const string RoomsHeaderLabel = "Sali";
+        private const int HeaderRow = 4;
+        private const int FirstDataRow = 5;
+        private const int RoomsColumn = 3;
         private const int ClassDailyCapacityDays = 5;
 
         public ExcelScheduleDataImportResult Import(ExcelWorkbookSnapshot workbook)
@@ -34,11 +38,17 @@ namespace ProiectOrarV2.Algorithm.Import
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name)
                 .ToList();
-            var maxHoursBySubject = classesRows
+            // The class summary no longer restates weekly hours, so a subject's busiest week comes
+            // from the teacher rows. It feeds nothing but Subject.MaxHoursPerDay, which both engines
+            // enforce per assignment per day, so the aggregation only has to be sane:
+            // GetClassWeeklyHours reproduces the figures the school's own class summary carried.
+            var maxHoursBySubject = teacherRows
                 .GroupBy(row => row.SubjectCode, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
                     group => group.Key,
-                    group => group.Max(row => row.HoursPerWeek),
+                    group => group
+                        .GroupBy(row => row.ClassName, StringComparer.OrdinalIgnoreCase)
+                        .Max(GetClassWeeklyHours),
                     StringComparer.OrdinalIgnoreCase);
 
             result.Classes = classNames
@@ -80,12 +90,6 @@ namespace ProiectOrarV2.Algorithm.Import
                     group => group.Key,
                     group => string.Join(", ", group.Select(row => row.Rooms).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct()),
                     StringComparer.OrdinalIgnoreCase);
-            var classHoursByClassSubject = classesRows
-                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(
-                    group => group.Key,
-                    group => group.Sum(row => row.HoursPerWeek),
-                    StringComparer.OrdinalIgnoreCase);
             var teacherRowsByClassSubject = teacherRows
                 .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
@@ -105,7 +109,7 @@ namespace ProiectOrarV2.Algorithm.Import
 
                 classRoomByClassSubject.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out string? rooms);
                 string key = BuildClassSubjectKey(row.ClassName, row.SubjectCode);
-                bool isParallelSplit = IsParallelSplit(row, classHoursByClassSubject, teacherRowsByClassSubject);
+                bool isParallelSplit = IsParallelSplit(row, teacherRowsByClassSubject);
                 var languageGroup = GetLanguageGroup(row.ClassName, row.SubjectCode, row.HoursPerWeek, teacher.Id);
 
                 var classSubject = new ClassSubject
@@ -143,24 +147,36 @@ namespace ProiectOrarV2.Algorithm.Import
 
         private static List<ClassSummaryRow> ReadClassesRows(ExcelWorksheetSnapshot worksheet)
         {
+            int roomsColumn = FindRoomsColumn(worksheet);
+
             return worksheet.Cells
-                .Where(cell => cell.Row >= 5)
+                .Where(cell => cell.Row >= FirstDataRow)
                 .GroupBy(cell => cell.Row)
                 .Select(group => new ClassSummaryRow(
                     GetCellText(group, 1),
                     GetCellText(group, 2),
-                    ParseHours(GetCellText(group, 3)),
-                    GetCellText(group, 4)))
+                    GetCellText(group, roomsColumn)))
                 .Where(row => !string.IsNullOrWhiteSpace(row.ClassName) &&
-                    !string.IsNullOrWhiteSpace(row.SubjectCode) &&
-                    row.HoursPerWeek > 0)
+                    !string.IsNullOrWhiteSpace(row.SubjectCode))
                 .ToList();
+        }
+
+        // The rooms column sits in C since the redundant Ore_pe_saptamana column was dropped, and in
+        // D in older workbooks that still carry it. Locate it by its header so both generations
+        // import correctly: a fixed column would silently read hour counts as room numbers.
+        private static int FindRoomsColumn(ExcelWorksheetSnapshot worksheet)
+        {
+            var header = worksheet.Cells.FirstOrDefault(cell =>
+                cell.Row == HeaderRow &&
+                cell.Text.Trim().Equals(RoomsHeaderLabel, StringComparison.OrdinalIgnoreCase));
+
+            return header?.Column ?? RoomsColumn;
         }
 
         private static List<TeacherSummaryRow> ReadTeacherRows(ExcelWorksheetSnapshot worksheet)
         {
             return worksheet.Cells
-                .Where(cell => cell.Row >= 5)
+                .Where(cell => cell.Row >= FirstDataRow)
                 .GroupBy(cell => cell.Row)
                 .Select(group => new TeacherSummaryRow(
                     GetCellText(group, 1),
@@ -174,26 +190,58 @@ namespace ProiectOrarV2.Algorithm.Import
                 .ToList();
         }
 
+        // The two summaries no longer restate each other's hours, so what is worth cross-checking is
+        // coverage: a room declared for a subject nobody teaches, or a taught subject the class
+        // summary never gives a room for.
         private static void AddConsistencyWarnings(
             List<ClassSummaryRow> classesRows,
             List<TeacherSummaryRow> teacherRows,
             List<string> warnings)
         {
-            var teacherHours = teacherRows
-                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(
-                    group => group.Key,
-                    group => group.Count() > 1 ? group.Max(row => row.HoursPerWeek) : group.Sum(row => row.HoursPerWeek),
-                    StringComparer.OrdinalIgnoreCase);
+            var taughtKeys = teacherRows
+                .Select(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var declaredKeys = classesRows
+                .Select(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var row in classesRows.OrderBy(row => GetClassSortKey(row.ClassName)).ThenBy(row => row.SubjectCode))
+            foreach (var row in classesRows
+                .Where(row => !taughtKeys.Contains(BuildClassSubjectKey(row.ClassName, row.SubjectCode)))
+                .DistinctBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
+                .OrderBy(row => GetClassSortKey(row.ClassName))
+                .ThenBy(row => row.SubjectCode))
             {
-                teacherHours.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out int assignedHours);
-                if (assignedHours != row.HoursPerWeek)
-                {
-                    warnings.Add($"{row.ClassName} - {row.SubjectCode}: class summary has {row.HoursPerWeek}h, teacher summary has {assignedHours}h.");
-                }
+                warnings.Add($"{row.ClassName} - {row.SubjectCode}: listed in the class summary but no teacher summary row assigns it.");
             }
+
+            foreach (var row in teacherRows
+                .Where(row => !declaredKeys.Contains(BuildClassSubjectKey(row.ClassName, row.SubjectCode)))
+                .DistinctBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
+                .OrderBy(row => GetClassSortKey(row.ClassName))
+                .ThenBy(row => row.SubjectCode))
+            {
+                warnings.Add($"{row.ClassName} - {row.SubjectCode}: taught but missing from the class summary, so it has no room.");
+            }
+        }
+
+        // A class's weekly hours for one subject, read off its teacher rows: one teacher's hours, or
+        // the largest when several share the subject (either groups taught in the same hour, or an
+        // auxiliary teacher covering part of the same allowance). This reproduces the numbers the
+        // class summary used to carry before its Ore_pe_saptamana column was dropped as redundant.
+        private static int GetClassWeeklyHours(IEnumerable<TeacherSummaryRow> rows)
+        {
+            int total = 0;
+            int largest = 0;
+            int count = 0;
+
+            foreach (var row in rows)
+            {
+                total += row.HoursPerWeek;
+                largest = Math.Max(largest, row.HoursPerWeek);
+                count++;
+            }
+
+            return count > 1 ? largest : total;
         }
 
         private static string GetCellText(IEnumerable<ExcelCellSnapshot> rowCells, int column)
@@ -213,30 +261,24 @@ namespace ProiectOrarV2.Algorithm.Import
 
         private static bool IsParallelSplit(
             TeacherSummaryRow row,
-            IReadOnlyDictionary<string, int> classHoursByClassSubject,
             IReadOnlyDictionary<string, List<TeacherSummaryRow>> teacherRowsByClassSubject)
         {
             // Only genuinely split subjects are co-taught in the same hour: the school
-            // encodes these as combined codes ("FR/GER", "MUZ/DES"). Single-code subjects
-            // such as MAT/INF/IST/ROM never run two teachers in parallel — when they list a
-            // second teacher it is an extra/auxiliary assignment that must occupy its own hour.
+            // encodes these as combined codes ("FR/GER", "MUZ/DES"), one group per code.
+            // Single-code subjects such as MAT/INF/IST/ROM never run two teachers in parallel —
+            // when they list a second teacher it is an extra/auxiliary assignment that must
+            // occupy its own hour.
             if (!IsCombinedSplitSubject(row.SubjectCode))
             {
                 return false;
             }
 
-            string key = BuildClassSubjectKey(row.ClassName, row.SubjectCode);
-            if (!classHoursByClassSubject.TryGetValue(key, out int classHours) ||
-                !teacherRowsByClassSubject.TryGetValue(key, out var rows) ||
-                rows.Count <= 1)
-            {
-                return false;
-            }
-
-            int teacherHoursSum = rows.Sum(item => item.HoursPerWeek);
-            int largestTeacherHours = rows.Max(item => item.HoursPerWeek);
-
-            return teacherHoursSum > classHours && largestTeacherHours == classHours;
+            // This also used to require sum(teacherHours) > classHours && max(teacherHours) ==
+            // classHours, read off the class summary. With the weekly hours now derived from these
+            // very rows that comparison is vacuous, so a combined code taught by more than one
+            // teacher is the whole rule.
+            return teacherRowsByClassSubject.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out var rows) &&
+                rows.Count > 1;
         }
 
         private static LanguageGroup? GetLanguageGroup(string className, string subjectCode, int hoursPerWeek, int teacherId)
@@ -339,7 +381,7 @@ namespace ProiectOrarV2.Algorithm.Import
             return int.TryParse(digits, out int grade) ? grade : int.MaxValue;
         }
 
-        private readonly record struct ClassSummaryRow(string ClassName, string SubjectCode, int HoursPerWeek, string Rooms);
+        private readonly record struct ClassSummaryRow(string ClassName, string SubjectCode, string Rooms);
         private readonly record struct TeacherSummaryRow(string TeacherName, string ClassName, string SubjectCode, int HoursPerWeek);
         private readonly record struct LanguageGroup(string SynchronizedScheduleGroupId, string SharedLessonGroupId);
     }

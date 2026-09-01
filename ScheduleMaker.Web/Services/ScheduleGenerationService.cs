@@ -9,8 +9,8 @@ namespace ScheduleMaker.Web.Services
 {
     /// <summary>
     /// Web-facing wrapper around the same pipeline the console <c>ScheduleExample.DemonstrateUsage</c>
-    /// runs: pick a settings profile / algorithm / Excel format, load the data workbook, generate the
-    /// best schedules, validate them and (optionally) export to Excel. Instead of writing to the
+    /// runs: pick a settings profile / algorithm / Excel format, generate the best schedules from the
+    /// caller's catalog, validate them and (optionally) export to Excel. Instead of writing to the
     /// console it returns a structured <see cref="ScheduleGenerationResult"/> the UI can render.
     /// </summary>
     public class ScheduleGenerationService
@@ -22,12 +22,20 @@ namespace ScheduleMaker.Web.Services
             _scheduleState = scheduleState;
         }
 
+        /// <param name="data">
+        /// The catalog to schedule — the active profile's own data (what the editor pages show and
+        /// what an Excel import loaded into it), <b>not</b> a workbook re-read from disk. It must be
+        /// a private copy: the engines mutate <c>ClassSubject.ScheduledHours</c> in place, so handing
+        /// over the live graph would corrupt what the UI is bound to. See
+        /// <see cref="SchoolDataService.CloneDataForGeneration"/>.
+        /// </param>
         /// <param name="settings">
         /// The active profile's <b>saved</b> settings, not a freshly loaded preset — a preset is only
         /// the suggestion the Settings page starts from, and generation has to honour what the user
-        /// then edited and saved (shift hours, workbook path and all).
+        /// then edited and saved (shift hours and all).
         /// </param>
         public ScheduleGenerationResult Generate(
+            GetData data,
             SchoolSettings settings,
             SettingsProfile profile,
             AlgorithmChoice algorithm,
@@ -40,15 +48,23 @@ namespace ScheduleMaker.Web.Services
             RuntimeSchoolSettings.CurrentAlgorithm = algorithm;
             RuntimeSchoolSettings.CurrentExcelFormat = excelFormat;
 
-            string? dataPath = DataPathResolver.Resolve(settings.DataExcelPath);
-            var data = new GetData(dataPath);
+            if (data.Classes.Count == 0 || data.ClassSubjects.Count == 0)
+            {
+                // Nothing to schedule. Say so instead of quietly generating a timetable for data the
+                // user never loaded, which is what falling back to a workbook path used to do.
+                return new ScheduleGenerationResult
+                {
+                    Succeeded = false,
+                    Conflicts = { "gen.error.noData" },
+                };
+            }
 
             var fixedSchedule = new FixedScheduleReader().Read(
                 DataPathResolver.Resolve(settings.OrarFixExcelPath), data, settings);
 
             // Treat everything placed by hand in the Schedule editor as HARD pins the solver
-            // must keep. They are matched to the generation data by class/subject/teacher name
-            // so it works even when ids differ between the two GetData instances.
+            // must keep. They are matched by class/subject/teacher name rather than id, which also
+            // covers a schedule carried over from a catalog whose ids have since been rebuilt.
             var (manualPins, manualWarnings) = BuildManualPins(_scheduleState.Current, data, settings);
 
             var allFixedWarnings = fixedSchedule.Warnings.Concat(manualWarnings).ToList();
@@ -78,7 +94,9 @@ namespace ScheduleMaker.Web.Services
                 ManualFixedCount = manualPins.Count,
                 FixedLessonWarnings = allFixedWarnings,
                 GeneratedCount = schedules.Count,
-                DataPath = dataPath,
+                SourceClassCount = data.Classes.Count,
+                SourceTeacherCount = data.Teachers.Count,
+                SourceAssignmentCount = data.ClassSubjects.Count,
             };
 
             if (!best.IsValid)

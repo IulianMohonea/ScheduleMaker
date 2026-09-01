@@ -46,7 +46,7 @@ Both sheets are required (`InvalidOperationException` otherwise). Header labels 
   - `SharedLessonGroupId = "LANG_SHARED_T{teacherId}_{grade}_{chunk}_{hours}H"` (one teacher booking)
   - `ParallelGroupId = "LANG_CLASS_{className}"` (one class cell holds both groups)
   - `DisplayAlias = "Limba moderna 2"`
-- **Consistency warnings** (`AddConsistencyWarnings`): class-summary hours vs teacher-summary hours per (class, subject) → warnings like `"9A - MAT: class summary has 4h, teacher summary has 5h."`, surfaced as `GetData.ImportWarnings` (shown by the console and the web Generate page).
+- **Consistency warnings** (`AddConsistencyWarnings`): class-summary hours vs teacher-summary hours per (class, subject) → warnings like `"9A - MAT: class summary has 4h, teacher summary has 5h."`, surfaced as `GetData.ImportWarnings` (shown by the console and the web Generate page — the web app copies them onto the profile's run state at import time, because generation never re-reads the workbook; see [WEB_APP.md § 4](WEB_APP.md#4-run-state-schedule-storage--snapshots-dataprofilerunstatecs)).
 
 > Note: `Date_Reale_Expired.xlsx` / `Date_Reale_Expired2.xlsx` at the repo root are older snapshots of the same format, kept for reference.
 

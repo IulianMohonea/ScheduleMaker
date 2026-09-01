@@ -13,6 +13,11 @@ namespace ScheduleMaker.Web.Data
         // Hour mapping + generation parameters this run was built with.
         public SchoolSettings Settings { get; set; } = new SchoolSettings();
 
+        // Warnings raised by the Excel import that filled this profile (the class-vs-teacher hour
+        // mismatches). Kept with the run because generation works from the stored catalog and no
+        // longer re-imports the workbook that produced them — this is where they survive now.
+        public List<string> ImportWarnings { get; set; } = new();
+
         // Last-used selections on the Generate page, restored when the profile is reopened.
         public SettingsProfile SettingsProfile { get; set; } = SettingsProfile.DefaultSettings;
         public AlgorithmChoice Algorithm { get; set; } = AlgorithmChoice.Legacy;

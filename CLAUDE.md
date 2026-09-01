@@ -7,7 +7,7 @@
 - **[docs/SCHEDULING_ALGORITHMS.md](docs/SCHEDULING_ALGORITHMS.md)** - Read before touching either engine. Legacy's no-holes rule is **validated, not enforced** (commented out in `SchedulePlacementContext.CanPlace`) and its randomization is effectively inert; the CP-SAT model encodes everything structurally and is the only engine that honours fixed pins.
 - **[docs/FIXED_HOURS.md](docs/FIXED_HOURS.md)** - OrarFix workbooks and the web editor's manual pins; **HARD only under OR-Tools**.
 - **[docs/EXCEL_IMPORT_EXPORT.md](docs/EXCEL_IMPORT_EXPORT.md)** - The `Date_Reale.xlsx` schema and derivation rules; both export formats.
-- **[docs/WEB_APP.md](docs/WEB_APP.md)** - Read before touching `ScheduleMaker.Web`. Biggest gotcha: **generation re-reads the workbook named by the settings profile, not the profile catalog the user edited.** The UI is bilingual (Romanian default / English): **every string goes in `Services/UiStrings.cs`, is rendered with `Prefs.T("key")`, and its component must `@inherits LocalizedComponentBase`** (Blazor skips re-rendering an unchanged child, so a page won't follow the language switch otherwise) — never a literal in a `.razor` file. Every CSS colour must be a token from `site.css`, or it won't follow the dark/light switch.
+- **[docs/WEB_APP.md](docs/WEB_APP.md)** - Read before touching `ScheduleMaker.Web`. **Generation runs on `SchoolDataService.CloneDataForGeneration()` — a copy of the active profile's catalog, never a workbook re-read from disk.** It must stay a copy: the legacy engine writes `ScheduledHours` into the graph it is given, and `Data` is what every editor page is bound to. The UI is bilingual (Romanian default / English): **every string goes in `Services/UiStrings.cs`, is rendered with `Prefs.T("key")`, and its component must `@inherits LocalizedComponentBase`** (Blazor skips re-rendering an unchanged child, so a page won't follow the language switch otherwise) — never a literal in a `.razor` file. Every CSS colour must be a token from `site.css`, or it won't follow the dark/light switch.
 
 Key concepts: **Class / Subject / Teacher / ClassSubject** (the assignment = search unit), **TimeSlot** (one scheduled lesson), **Schedule** (+ `GetConflicts()` = the single validation authority), **ScheduleBlock** (consecutive-period placement unit), **FixedAssignment** (a HARD pin).
 
@@ -29,13 +29,23 @@ The solution is `ProiectOrarV2.sln` with two projects: `ProiectOrarV2` (console;
 - The web DB uses `EnsureCreated()` with **no migrations** — an entity change requires deleting `%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db` (or introducing migrations first).
 
 ## Testing
-There are no test projects. Verify engine changes with the console self-test modes (run from the repo root):
+There are no test projects.
+
+**Never run a generation mode — no `--verify-full-generation`, `--verify-best-generation`,
+`--verify-ortools-generation`, `--verify-orarfix-selftest`, `--verify-language-groups` or
+`--verify-unirea-export`.** They take far too long and almost always crash, so a failure tells you
+nothing about your change. Running generation is the operator's call, not an agent's.
+
+What to verify a change with instead (all fast, no solving):
 ```powershell
-dotnet run --project ProiectOrarV2 -- --verify-full-generation      # legacy engine, sample data
-dotnet run --project ProiectOrarV2 -- --verify-ortools-generation 2 # CP-SAT engine
-dotnet run --project ProiectOrarV2 -- --verify-orarfix-selftest     # end-to-end pin proof (PASS/FAIL)
-dotnet run --project ProiectOrarV2 -- --verify-best-generation      # real workbook (slow: OR-Tools is 30 s/solve)
+dotnet build ProiectOrarV2/ProiectOrarV2.csproj                     # must stay warning-clean
+dotnet run --project ProiectOrarV2 -- --analyze-excel-data Date_Reale.xlsx  # import: counts, hours, warnings
+dotnet run --project ProiectOrarV2 -- --inspect-excel Date_Reale.xlsx       # raw sheet dump
 ```
+For anything deeper, a throwaway console project outside the repo that references
+`ProiectOrarV2.csproj` can dump the imported model (assignments, rooms, group ids) and diff it
+against the same dump built from `git show HEAD:<file>` — that pins down exactly what a change
+altered without ever invoking an engine.
 
 ## Documentation upkeep
 When behavior documented in `docs/` changes (constraints, schemas, formats, gotchas), update the affected doc **and** its one-line description in `docs/README.md` in the same change.

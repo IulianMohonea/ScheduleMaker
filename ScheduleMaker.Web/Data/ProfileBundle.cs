@@ -120,6 +120,7 @@ namespace ScheduleMaker.Web.Data
             ClassSubjects ??= new();
             RunState ??= new();
             RunState.Settings ??= new();
+            RunState.ImportWarnings ??= new();
             RunState.ScheduleErrors ??= new();
             RunState.Slots ??= new();
             RunState.Snapshots ??= new();

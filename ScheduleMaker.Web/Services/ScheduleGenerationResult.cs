@@ -9,7 +9,12 @@ namespace ScheduleMaker.Web.Services
     public class ScheduleGenerationResult
     {
         public bool Succeeded { get; set; }
-        public string? DataPath { get; set; }
+
+        // What the run was actually built from: counts taken off the catalog handed to the engine,
+        // so the page can state the source instead of leaving the user to guess.
+        public int SourceClassCount { get; set; }
+        public int SourceTeacherCount { get; set; }
+        public int SourceAssignmentCount { get; set; }
 
         public Schedule? Schedule { get; set; }
         public SchoolSettings? Settings { get; set; }

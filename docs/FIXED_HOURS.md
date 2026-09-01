@@ -64,6 +64,8 @@ The web app's second source of pins: everything the user hand-placed on the drag
 
 `dotnet run --project ProiectOrarV2 -- --verify-orarfix-selftest` runs the whole chain on hardcoded data: write a template → pin `9A`/`Matematica` on Monday period 2 → read it back → OR-Tools solve of grade 9 → assert the pinned slot landed where pinned → print `RESULT: PASS/FAIL`. Uses `%TEMP%`; the closest thing the repo has to an automated test.
 
+⚠️ It still runs a solve, so it falls under the rule in [SCHEDULEMAKER_CONTEXT.md § 11](SCHEDULEMAKER_CONTEXT.md#11-testing): **don't run it as a check** — too slow, and it usually crashes. Reason about pin changes from the model instead, and leave the run to the operator.
+
 ## 5. Source-file map
 
 | File / class | Responsibility |

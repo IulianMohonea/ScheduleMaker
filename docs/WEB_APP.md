@@ -47,6 +47,7 @@ Load-bearing details:
 Everything beyond the editable catalog lives in **one JSON blob** on the profile row, so a profile is one atomic snapshot and new fields need no schema change:
 
 - `Settings` (a serialized `SchoolSettings`, including the shift start times the Shift hours page edits), plus the last Generate-page selections (`SettingsProfile`, `Algorithm`, `ExcelFormat`). Because the bundle carries the run state, **edited settings travel in an exported profile file** with no extra mapping.
+- `ImportWarnings` — what the Excel import that filled this profile complained about (`GetData.ImportWarnings`, the class-vs-teacher hour mismatches). Stored here because **generation reads the catalog, never the workbook**, so this is the only place those warnings survive; `CloneDataForGeneration` copies them back onto the graph it hands the run, and the Generate page renders them.
 - The active schedule: `ScheduleLabel`, `ScheduleCreatedAt`, `ScheduleScore`, `ScheduleIsValid`, `ScheduleErrors`, and `Slots`.
 - `Snapshots` — named checkpoints (`ScheduleSnapshot`), each a deep clone of the schedule state. Restoring overwrites the live run state; snapshots survive "Fresh schedule".
 
@@ -54,7 +55,7 @@ Everything beyond the editable catalog lives in **one JSON blob** on the profile
 
 > ⚠️ **`SlotState.Hour` is a class-local period index (0-based), not a clock hour.** The clock hour is always derived via `SchoolSettings.GetClockHour(class, period)` = shift starting hour + period. If the profile's shift start hours change after a schedule is saved, the same slots render at different clock times.
 
-`SchoolDataService.BuildSlots` rehydrates `SlotState` → `TimeSlot` against the loaded graph; slots referencing missing ids are **silently dropped** (see gotcha § 6.2).
+`SchoolDataService.BuildSlots` rehydrates `SlotState` → `TimeSlot` against the loaded graph; slots referencing missing ids are **silently dropped**. Ids now line up by construction — generation runs on a copy of the profile catalog, which preserves them (§ 6.2) — so this only bites a slot whose assignment was deleted after the schedule was saved.
 
 ## 5. Portable profile files (`Data/ProfileBundle.cs`)
 
@@ -75,19 +76,21 @@ Owns the active profile: the `GetData` catalog + `ProfileRunState`. One `_gate` 
 
 - **Every edit writes straight through** — each mutator (`AddTeacher`, `AddClass`, `AddSubject`, `AddAssignment`, `Remove*`…) sorts and persists immediately. There is no Save button.
 - Removals cascade through assignments and then call `PruneScheduleForData()`, dropping orphaned schedule slots.
-- Data sources: `ImportFromProject()` (resolves `Date_Reale.xlsx`, forces `UnireaSettings`, resets the schedule; falls back to the built-in sample data), `ImportFromExcelAsync` (spools the upload to a temp file because `GetData` only reads paths; 20 MB cap), `Clean()` (empty catalog).
+- Data sources: `ImportFromProject()` (resolves `Date_Reale.xlsx`, forces `UnireaSettings`, resets the schedule; falls back to the built-in sample data), `ImportFromExcelAsync` (spools the upload to a temp file because `GetData` only reads paths; 20 MB cap), `Clean()` (empty catalog). Each records the import's warnings on the run state (§ 4) and, apart from the project workbook, leaves the hour settings at their defaults.
+- **`CloneDataForGeneration()` is what generation consumes** — a fresh `LoadProfile` of the active profile, sorted, with the stored import warnings put back on it. It must be a copy: the legacy engine writes `ClassSubject.ScheduledHours` into the graph it is handed, and `Data` is the graph every editor page is bound to. Reloading from SQLite is safe precisely because every edit writes through immediately.
 - Ordering: `ClassNameComparer` sorts class names naturally (`9A` before `10A`) by splitting leading digits from the section.
 - **Hour settings**: `CloneSettings()` hands a page a detached copy to bind to (the `Settings` property returns the live object every grid reads — never edit that in place); `PresetSettings(profile)` loads a preset *without* saving it, so a preset button is only a suggestion; `SaveSettings(settings, basedOn)` writes it to the run state and records which preset it came from.
 
 ### 6.2 `ScheduleGenerationService` — bridge to the engine
 
-`Generate(settings, profile, algorithm, excelFormat, exportToExcel)` mirrors the console flow: set the static `RuntimeSchoolSettings` → build the input → run the engine via `ScheduleGenerator.GenerateBestSchedules(ScheduleExportCount, ScheduleCandidatePoolSize)` (defaults 10 / 15) → optionally export.
+`Generate(data, settings, profile, algorithm, excelFormat, exportToExcel)` mirrors the console flow: set the static `RuntimeSchoolSettings` → run the engine on the caller's catalog via `ScheduleGenerator.GenerateBestSchedules(ScheduleExportCount, ScheduleCandidatePoolSize)` (defaults 10 / 15) → optionally export.
 
-> **`settings` is the profile's saved settings, passed in — not `SettingsSelector.Load(profile)`.** It used to reload the preset here, which silently threw away anything the user had edited on the Shift hours page. The `profile` argument is now only the label/`RuntimeSchoolSettings.CurrentProfile`. Choosing a preset in the Generate dropdown *applies and saves* it (`OnProfileSelected`), so the dropdown and the settings in force never disagree.
+> **Both inputs are the active profile's own, passed in by the page** — `settings` from `CloneSettings()`, `data` from `CloneDataForGeneration()`. Neither is reloaded from a preset or a workbook inside the service. `settings` used to be `SettingsSelector.Load(profile)`, which silently threw away edited shift hours; `data` used to be a fresh `GetData(settings.DataExcelPath)`, which silently threw away the whole edited catalog — under `DefaultSettings`' null path it scheduled **the hardcoded sample dataset** instead. The `profile` argument is now only the label/`RuntimeSchoolSettings.CurrentProfile`. Choosing a preset in the Generate dropdown *applies and saves* it (`OnProfileSelected`); since it no longer decides the data, it only moves the hours.
 
-> ⚠️ **The biggest gotcha in the app: generation does NOT use the profile catalog the user edited.** It builds a *fresh* `GetData` from `settings.DataExcelPath` — `UnireaSettings` re-reads `Date_Reale.xlsx`, and `DefaultSettings` has a null path, which means **the hardcoded sample dataset**. Ids in the generated schedule therefore come from that separate `GetData`, so a persisted schedule can rehydrate empty/partial against the profile graph (dangling ids are silently dropped).
+> **An empty catalog stops the run**: no classes or no assignments returns `Succeeded = false` carrying the `gen.error.noData` key, instead of quietly scheduling data the user never loaded. `settings.DataExcelPath` is now read by nothing in the web app (the console still uses it); `OrarFixExcelPath` is still a workbook and still read here.
 
-- Fixed hours: reads `OrarFix` pins via `FixedScheduleReader`, and converts everything hand-placed in the schedule editor into **HARD `FixedAssignment` pins matched by class/subject/teacher *name*** (not id — deliberately, to survive the two-`GetData` id mismatch). See [FIXED_HOURS.md](FIXED_HOURS.md).
+- The result reports what it actually ran on — `SourceClassCount` / `SourceTeacherCount` / `SourceAssignmentCount`, rendered as `generate.dataFromProfile`.
+- Fixed hours: reads `OrarFix` pins via `FixedScheduleReader`, and converts everything hand-placed in the schedule editor into **HARD `FixedAssignment` pins matched by class/subject/teacher *name*** (not id). Name matching predates the catalog switch — the two graphs now share ids — but it still covers a schedule saved before its assignments were rebuilt. See [FIXED_HOURS.md](FIXED_HOURS.md).
 - **Manual pins are HARD only under the Google (OR-Tools) algorithm** — the Legacy engine ignores them, and the result carries an explicit warning saying so.
 - Excel export goes through `ScheduleExportBatch`, which writes to a **hardcoded root**: `C:\Users\IulianMohonea\PersonalStuff\Generated Schedules\{timestamp}_{profileName}\Schedule_NN.xlsx`. Export exceptions are caught into `result.ExportError`.
 - Runs on `Task.Run` from the Generate page. Because it mutates process-wide statics, **two concurrent generations would race**.
@@ -120,12 +123,12 @@ The **only scoped service** in the app (one per Blazor circuit); everything else
 |---|---|---|
 | `SchoolDataService.Source` | `DataSourceInfo(TextKey, Args)` — `source.*` | `Prefs.T(Source.TextKey, Source.Args)` |
 | `ScheduleStateService.CanPlace` / `Place` | `Error` = a `place.err.*` key | `Prefs.TOrSelf(error)` |
-| `ScheduleGenerationService` warnings | `gen.warn.*` key mixed with engine English | `Prefs.TOrSelf(warning)` |
+| `ScheduleGenerationService` warnings and conflicts | `gen.warn.*` / `gen.error.*` key mixed with engine English | `Prefs.TOrSelf(warning)` |
 | `ProfileBundle.ReadAsync` | `ProfileBundleException(TextKey, Args)` | `Prefs.T(ex.TextKey, ex.Args)` |
 
 `Prefs.TOrSelf(s)` translates `s` when it is a known key and returns it unchanged otherwise — the bridge for lists that mix web-authored keys with engine text.
 
-> **Text from the scheduling engine is not translated.** Generation conflicts and `FixedScheduleReader` warnings come from the shared `ProiectOrarV2` project and stay in English in both languages; only web-authored messages carry a key.
+> **Text from the scheduling engine is not translated.** Generation conflicts and `FixedScheduleReader` warnings come from the shared `ProiectOrarV2` project and stay in English in both languages; only web-authored messages carry a key. The conflict list mixes the two — the web's own `gen.error.*` entries sit among engine sentences — so it renders through `TOrSelf`, not `T`.
 
 **Theming.** `wwwroot/css/site.css` defines the whole palette as custom properties on `:root` and redefines every one of them under `[data-theme="dark"]`. A new rule must use a token — **a hardcoded hex survives the theme switch unchanged**. Lesson tiles are the exception: their background is an inline style from `ScheduleView`'s subject palette, which has a light and a dark set of the same eight hues (`LightSubjectPalette` / `DarkSubjectPalette`, indexed by `subjectId % 8`), with the ink supplied by the `--ink-on-lesson` token.
 
@@ -173,7 +176,7 @@ A board is a **palette of post-its** plus a drop grid:
 
 ## 9. Known gotchas
 
-1. **Generation ignores the edited profile catalog** (§ 6.2) — it re-reads the workbook named by the settings profile, or the sample data under `DefaultSettings`.
+1. **Generation runs on the profile catalog** (§ 6.2) — the imported-and-edited data, not a workbook. An empty profile refuses to generate rather than falling back to sample data. The catalog reaches the engine as a **copy**, so a run never writes `ScheduledHours` into the graph the UI is bound to; hand generation `Data` directly and it would.
 2. **Manual placements are HARD only under OR-Tools**; Legacy drops them (with a warning).
 3. **No migrations** — schema changes require deleting `%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db`.
 4. **Excel export path is hardcoded** in `ProiectOrarV2/Algorithm/ScheduleExportBatch.cs`.

@@ -344,7 +344,9 @@ namespace ScheduleMaker.Web.Services
             ["generate.pinned"] = ("Lecții fixate (OrarFix)", "Pinned (fixed) lessons"),
             ["generate.manualHard"] = ("Lecții manuale HARD", "Manual HARD lessons"),
             ["generate.viewSchedule"] = ("Vezi orarul →", "View schedule →"),
-            ["generate.dataPath"] = ("Date: {0}", "Data: {0}"),
+            ["generate.dataFromProfile"] = (
+                "Date: profilul „{0}” ({1} clase, {2} profesori, {3} repartiții)",
+                "Data: profile \"{0}\" ({1} classes, {2} teachers, {3} assignments)"),
             ["generate.exported"] = ("S-au exportat {0} fișier(e) în:", "Exported {0} file(s) to:"),
             ["generate.exportError"] = ("Eroare la exportul Excel: {0}", "Excel export error: {0}"),
             ["generate.conflictsHeading"] = ("Conflicte / erori de generare", "Conflicts / generation errors"),
@@ -359,6 +361,12 @@ namespace ScheduleMaker.Web.Services
                 "Clasic (sumar + pe clase + profesori)",
                 "Legacy (overview + per-class + teacher)"),
             ["excelFormat.orarUnirea"] = ("Orar Unirea (o foaie pe zi)", "Orar Unirea (one sheet per day)"),
+
+            ["gen.error.noData"] = (
+                "Profilul activ nu conține date. Importă un fișier Excel sau încarcă datele " +
+                "proiectului din pagina Date, apoi generează din nou.",
+                "The active profile has no data. Import an Excel workbook or load the project data " +
+                "on the Data page, then generate again."),
 
             ["gen.warn.manualPinsLegacy"] = (
                 "Lecțiile plasate manual sunt HARD doar cu algoritmul Google (OR-Tools). " +

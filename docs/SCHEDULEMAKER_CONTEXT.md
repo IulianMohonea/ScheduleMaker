@@ -309,11 +309,13 @@ Four numbered prompts (settings profile → algorithm → Excel format → fixed
 
 > The `--verify-*` modes mostly set `RuntimeSchoolSettings.Current` but not `CurrentProfile` — so export folder naming can say `DefaultSettings` even when Unirea settings are loaded.
 
+> ⚠️ **Do not run the generation modes** (`--verify-full-generation`, `--verify-best-generation`, `--verify-ortools-generation`, `--verify-orarfix-selftest`, `--verify-language-groups`, `--verify-unirea-export`). They take far too long and almost always crash — a run that dies proves nothing about the change under test, and several of them write export files to the hardcoded output folder. `--inspect-excel` and `--analyze-excel-data` are the safe, fast ones. See § 11.
+
 ---
 
 ## 8. Web Application
 
-See [WEB_APP.md](WEB_APP.md) — hosting, the SQLite profile store, run state & snapshots, portable profile files, the generation bridge (and its biggest gotcha: **generation re-reads the workbook named by the settings profile, not the profile catalog the user edited**), and the drag-and-drop editor.
+See [WEB_APP.md](WEB_APP.md) — hosting, the SQLite profile store, run state & snapshots, portable profile files, the generation bridge (**it runs on a copy of the active profile's catalog — the imported-and-edited data — not on a workbook re-read from disk**), and the drag-and-drop editor.
 
 ## 9. Export
 
@@ -326,6 +328,17 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 ## 11. Testing
 
 **There are no test projects.** The `--verify-*` CLI modes (§ 7.2) are the de-facto self-tests — `--verify-orarfix-selftest` is a real end-to-end assertion. Adding a proper test project is the standing gap.
+
+**But the generation modes are not usable as a check, and must not be run as one:** they take far too long and almost always crash, so their output says nothing about the change being tested. Running one is the operator's decision.
+
+What to verify with instead:
+
+| Check | Command |
+|---|---|
+| It compiles (keep it warning-clean) | `dotnet build ProiectOrarV2/ProiectOrarV2.csproj` |
+| Import still yields the same model | `dotnet run --project ProiectOrarV2 -- --analyze-excel-data Date_Reale.xlsx` |
+| Raw workbook contents | `dotnet run --project ProiectOrarV2 -- --inspect-excel Date_Reale.xlsx` |
+| Exactly what a change altered | throwaway console project **outside the repo** referencing `ProiectOrarV2.csproj` that dumps the imported model, diffed against the same dump built from `git show HEAD:<file>` |
 
 ---
 
@@ -391,8 +404,9 @@ The alternative "class-by-class, cell-by-cell" legacy search strategy is never e
 
 ```powershell
 dotnet run --project ProiectOrarV2            # interactive console
-dotnet run --project ProiectOrarV2 -- --verify-full-generation
+dotnet run --project ProiectOrarV2 -- --analyze-excel-data Date_Reale.xlsx   # fast import check
 dotnet run --project ScheduleMaker.Web        # web UI at https://localhost:62666
+# generation modes (--verify-full-generation & friends): operator-only, see § 11
 ```
 
 ## 15. See Also
