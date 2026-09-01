@@ -16,9 +16,6 @@ namespace ScheduleMaker.Web.Services
     /// </summary>
     public class SchoolDataService
     {
-        // Same default workbook the Unirea profile points at and the console app ships with.
-        private const string DefaultWorkbook = "Date_Reale.xlsx";
-
         private readonly object _gate = new();
         private readonly ProfileRepository _repo;
 
@@ -647,49 +644,6 @@ namespace ScheduleMaker.Web.Services
         };
 
         // --- Data sources ----------------------------------------------------------------
-
-        /// <summary>Load the project workbook (Date_Reale.xlsx) into the active profile.</summary>
-        public void ImportFromProject()
-        {
-            lock (_gate)
-            {
-                EnsureInitializedLocked();
-
-                string? resolved = DataPathResolver.Resolve(DefaultWorkbook);
-                if (!string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved))
-                {
-                    var projectData = new GetData(resolved);
-                    SortData(projectData);
-                    _data = projectData;
-                    SourcePath = resolved;
-                    UsingExcel = true;
-                    // The project workbook is the Unirea dataset, so use the Unirea hour settings.
-                    _runState.Settings = SettingsSelector.Load(SettingsProfile.UnireaSettings);
-                    _runState.SettingsProfile = SettingsProfile.UnireaSettings;
-                    _runState.ImportWarnings = projectData.ImportWarnings.ToList();
-                    Source = new DataSourceInfo("source.projectWorkbook", resolved);
-                }
-                else
-                {
-                    // Workbook missing: fall back to the built-in sample data rather than crashing.
-                    var sample = new GetData();
-                    SortData(sample);
-                    _data = sample;
-                    SourcePath = null;
-                    UsingExcel = false;
-                    _runState.Settings = new SchoolSettings();
-                    _runState.ImportWarnings = new List<string>();
-                    Source = new DataSourceInfo("source.sampleData");
-                }
-
-                // New catalog invalidates any prior schedule.
-                ResetScheduleRunState();
-                PersistData();
-                _repo.SaveRunState(_activeProfileId, _runState);
-            }
-
-            RaiseChanged();
-        }
 
         /// <summary>Replace the active profile's data with the contents of an uploaded workbook.</summary>
         public async Task ImportFromExcelAsync(Stream stream, string fileName)

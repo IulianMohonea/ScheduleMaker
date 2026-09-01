@@ -579,6 +579,44 @@ a.button-primary:hover {
     background: var(--accent-hover);
 }
 
+/* The Excel import is one control, not two: the file input is hidden inside this label, so the
+   label is the button and clicking it opens the browse dialog. */
+label.file-button {
+    position: relative;
+    align-self: flex-start;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 6px;
+    padding: 0.6rem 1.4rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+label.file-button:hover {
+    background: var(--accent-hover);
+}
+
+/* The input still takes keyboard focus, so the button has to show it. */
+label.file-button:focus-within {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+}
+
+label.file-button input[type="file"] {
+    position: absolute;
+    inset: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+label.file-button.is-busy {
+    opacity: 0.6;
+    cursor: default;
+    pointer-events: none;
+}
+
 button.secondary {
     background: var(--surface);
     color: var(--accent-ink);

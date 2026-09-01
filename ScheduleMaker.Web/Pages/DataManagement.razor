@@ -36,15 +36,13 @@
     <h3>@Prefs.T("data.importReset")</h3>
     <div class="controls">
         <div class="field">
-            <label>@Prefs.T("data.projectWorkbook")</label>
-            <button class="primary" @onclick="ImportFromProject" disabled="@_busy">
-                @Prefs.T("data.importFromProject")
-            </button>
-        </div>
-
-        <div class="field">
-            <label for="excelUpload">@Prefs.T("data.uploadExcel")</label>
-            <InputFile id="excelUpload" OnChange="ImportFromExcel" accept=".xlsx,.xlsm,.xls" disabled="@_busy" />
+            <label for="excelUpload">@Prefs.T("data.excelFile")</label>
+            <!-- One control, not two: the native input is hidden inside the label, so clicking
+                 "Import" opens the file browser straight away. -->
+            <label class="@ImportButtonClass">
+                @Prefs.T("data.import")
+                <InputFile id="excelUpload" OnChange="ImportFromExcel" accept=".xlsx,.xlsm,.xls" disabled="@_busy" />
+            </label>
         </div>
 
         <div class="field">
@@ -126,27 +124,13 @@
     private string? _profileMessage;
     private string? _profileError;
 
+    // The label around the hidden file input is the Import button; while an import runs it goes
+    // flat and stops taking clicks.
+    private string ImportButtonClass => _busy ? "file-button is-busy" : "file-button";
+
     // The checkbox is part of the URL so the plain download link needs no JS interop.
     private string ExportUrl =>
         $"api/profile/export?includeSchedule={(_includeSchedule ? "true" : "false")}";
-
-    private void ImportFromProject()
-    {
-        Reset();
-        try
-        {
-            DataService.ImportFromProject();
-            _message = Prefs.T(
-                "data.loadedFromProject",
-                DataService.Data.Teachers.Count,
-                DataService.Data.Classes.Count,
-                DataService.Data.Subjects.Count);
-        }
-        catch (Exception ex)
-        {
-            _error = ex.Message;
-        }
-    }
 
     private async Task ImportFromExcel(InputFileChangeEventArgs e)
     {

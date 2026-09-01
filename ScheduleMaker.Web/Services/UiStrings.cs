@@ -149,15 +149,11 @@ namespace ScheduleMaker.Web.Services
             // ---- Data Management ----
             ["data.currentSource"] = ("Sursa curentă: {0}", "Current source: {0}"),
             ["data.importReset"] = ("Import / resetare", "Import / reset"),
-            ["data.projectWorkbook"] = ("Fișierul din proiect", "Project workbook"),
-            ["data.importFromProject"] = ("Importă din proiect", "Import from project"),
-            ["data.uploadExcel"] = ("Încarcă un fișier Excel", "Upload an Excel file"),
+            ["data.excelFile"] = ("Fișier Excel (.xlsx)", "Excel workbook (.xlsx)"),
+            ["data.import"] = ("Importă", "Import"),
             ["data.startOver"] = ("Începe de la zero", "Start over"),
             ["data.clean"] = ("Curăță starea", "Clean state"),
             ["data.importing"] = ("Se importă…", "Importing…"),
-            ["data.loadedFromProject"] = (
-                "S-au încărcat {0} profesori, {1} clase și {2} materii din fișierul proiectului.",
-                "Loaded {0} teachers, {1} classes, {2} subjects from the project workbook."),
             ["data.loadedFromFile"] = (
                 "S-au încărcat {0} profesori, {1} clase și {2} materii din {3}.",
                 "Loaded {0} teachers, {1} classes, {2} subjects from {3}."),
@@ -200,10 +196,6 @@ namespace ScheduleMaker.Web.Services
             ["source.profileCounts"] = (
                 "Profilul '{0}' — {1} profesori, {2} clase, {3} materii.",
                 "Profile '{0}' — {1} teachers, {2} classes, {3} subjects."),
-            ["source.projectWorkbook"] = ("Fișierul proiectului: {0}", "Project workbook: {0}"),
-            ["source.sampleData"] = (
-                "Date-exemplu incluse (fișierul proiectului nu a fost găsit)",
-                "Built-in sample data (project workbook not found)"),
             ["source.importedWorkbook"] = ("Fișier Excel importat: {0}", "Imported workbook: {0}"),
 
             // ---- Portable profile files ----
