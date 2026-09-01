@@ -75,7 +75,9 @@
             <label for="includeSchedule">@Prefs.T("data.export.includeSchedule")</label>
         </div>
 
-        <a class="button-primary" href="@ExportUrl">@Prefs.T("data.export.download")</a>
+        @* `download` keeps Blazor's click interceptor off this link — see the note on the Schedule
+           page's CSV export. Without it the click tears the circuit down as the browser navigates. *@
+        <a class="button-primary" href="@ExportUrl" download>@Prefs.T("data.export.download")</a>
     </div>
 </div>
 

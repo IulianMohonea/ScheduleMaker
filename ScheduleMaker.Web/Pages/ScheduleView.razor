@@ -84,6 +84,24 @@
                 <button @onclick="ResetGridZoom" title="@Prefs.T("common.reset")">@Prefs.T("common.reset")</button>
             </div>
         </div>
+
+        @* A plain link, not a @onclick: the browser saves the attachment and this page stays where
+           it is. It cannot be `disabled`, so with no schedule to export it goes flat and stops
+           taking clicks.
+
+           `download` is load-bearing, not decoration. Blazor's click interceptor skips an anchor
+           only when it carries that attribute (`!e.hasAttribute("download")`); without it the click
+           is preventDefault-ed and routed through the server's NavigationManager, which finds no
+           component for /api/... and forces a full page load over JS interop — the browser then
+           navigates away mid-call, the circuit is disposed, and the page dies with a
+           TaskCanceledException. With it, the browser just downloads the file and the circuit is
+           never involved. The name still comes from Content-Disposition, so the timestamp survives. *@
+        <a class="button-primary @(ScheduleState.HasSchedule ? "" : "is-disabled")"
+           href="api/schedule/export/unirea-csv"
+           download
+           title="@Prefs.T("schedule.exportUnireaHelp")">
+            @Prefs.T("schedule.exportUnirea")
+        </a>
     </div>
 
     @if (ScheduleState.HasSchedule)

@@ -37,7 +37,7 @@ Input (Date_Reale.xlsx | hardcoded sample | web profile)
 
 ## 2. Domain Model
 
-All models live in `ProiectOrarV2/Algorithm/Models/`. **The week is Monday–Friday everywhere** — hardcoded in at least six places (`ClassDailyLoadPlan.SchoolDays`, `SchedulingGrid.SchoolDays`, `Schedule.GetSchoolDays`, `TeacherRestrictionHelper`, `UnireaScheduleExporter`, `ScheduleExporter.DaysInWeek`).
+All models live in `ProiectOrarV2/Algorithm/Models/`. **The week is Monday–Friday everywhere** — hardcoded in at least six places (`ClassDailyLoadPlan.SchoolDays`, `SchedulingGrid.SchoolDays`, `Schedule.GetSchoolDays`, `TeacherRestrictionHelper`, `UnireaScheduleLayout.SchoolDays`, `ScheduleExporter.DaysInWeek`).
 
 ### 2.1 Core entities
 
@@ -333,7 +333,7 @@ See [WEB_APP.md](WEB_APP.md) — hosting, the SQLite profile store, run state & 
 
 ## 9. Export
 
-See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (overview + per-class + teachers sheets), the room-centric "Orar Unirea" format (one sheet per day), `ScheduleExportBatch`, and the hardcoded output folder.
+See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (overview + per-class + teachers sheets), the room-centric "Orar Unirea" format (one sheet per day, computed by `UnireaScheduleLayout` and written either as a workbook or, from the web app's Schedule page, as one CSV per sheet in a zip), `ScheduleExportBatch`, and the hardcoded output folder.
 
 ## 10. Localization
 
@@ -421,7 +421,7 @@ The alternative "class-by-class, cell-by-cell" legacy search strategy is never e
 | Input importer | `Algorithm/Import/ExcelScheduleDataImporter.cs` |
 | Settings + global state | `Algorithm/Settings/` (`RuntimeSchoolSettings`) |
 | Grading | `Algorithm/ScheduleGrading/` |
-| Exporters | `Algorithm/ScheduleExporter.cs`, `UnireaScheduleExporter.cs`, `ScheduleExportBatch.cs` |
+| Exporters | `Algorithm/ScheduleExporter.cs`, `UnireaScheduleLayout.cs` (+ `UnireaScheduleExporter.cs`, `UnireaCsvExporter.cs`), `ScheduleExportBatch.cs` |
 | Web DB | `%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db` |
 | Generated Excel output | `C:\Users\IulianMohonea\PersonalStuff\Generated Schedules\` (hardcoded) |
 

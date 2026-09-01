@@ -579,6 +579,14 @@ a.button-primary:hover {
     background: var(--accent-hover);
 }
 
+/* An <a> takes no `disabled` attribute, so a download with nothing to download is flattened and
+   made unclickable instead — the same treatment label.file-button.is-busy gets. */
+a.button-primary.is-disabled {
+    opacity: 0.6;
+    cursor: default;
+    pointer-events: none;
+}
+
 /* The Excel import is one control, not two: the file input is hidden inside this label, so the
    label is the button and clicking it opens the browse dialog. */
 label.file-button {

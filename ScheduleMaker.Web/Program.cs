@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using ProiectOrarV2.Algorithm;
 using ScheduleMaker.Web.Data;
 using ScheduleMaker.Web.Services;
 
@@ -56,6 +57,29 @@ app.MapGet("/api/profile/export", (HttpContext http, SchoolDataService data, boo
     // The profile keeps changing as the user edits, so never let the browser reuse an old download.
     http.Response.Headers.CacheControl = "no-store";
     return Results.File(bundle.ToBytes(), "application/json", bundle.SuggestedFileName());
+});
+
+// The schedule being viewed, in the "Orar Unirea" layout, as one CSV per sheet in a zip. CSV has
+// no sheets, so the ten worksheets become ten files. Same plain-GET download the profile export
+// uses, which keeps the button an <a> and leaves the Blazor page it sits on untouched.
+app.MapGet("/api/schedule/export/unirea-csv", (
+    HttpContext http, ScheduleStateService scheduleState, SchoolDataService data) =>
+{
+    var schedule = scheduleState.Current;
+    if (schedule is null || schedule.TimeSlots.Count == 0)
+    {
+        // The button is inert without a schedule, so this is only reachable by typing the URL.
+        return Results.NotFound();
+    }
+
+    // The settings the schedule was built with, exactly as the Schedule page reads them: they carry
+    // the period-to-clock-hour mapping the whole layout is addressed by.
+    var exporter = new UnireaCsvExporter(scheduleState.Settings ?? data.Settings);
+    byte[] archive = exporter.BuildZip(schedule, data.Data.Classes.ToList());
+
+    // The schedule keeps changing as the user edits, so never let the browser reuse an old download.
+    http.Response.Headers.CacheControl = "no-store";
+    return Results.File(archive, "application/zip", UnireaCsvExporter.SuggestedZipFileName());
 });
 
 app.MapBlazorHub();

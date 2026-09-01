@@ -1,6 +1,6 @@
 # Excel Import & Export
 
-> **Purpose**: The input workbook schema (`Date_Reale.xlsx`) and every derivation rule the importer applies — including how the FR/GER language groups get their grouping labels — plus the two export formats, the batch exporter, and EPPlus licensing. Code lives in `ProiectOrarV2/Algorithm/Import/` and the `Schedule*Exporter*` files.
+> **Purpose**: The input workbook schema (`Date_Reale.xlsx`) and every derivation rule the importer applies — including how the FR/GER language groups get their grouping labels — plus the two Excel export formats, the Unirea CSV export, the batch exporter, and EPPlus licensing. Code lives in `ProiectOrarV2/Algorithm/Import/` and the `Schedule*Exporter*` / `Unirea*` files.
 
 ---
 
@@ -73,18 +73,30 @@ Both sheets are required (`InvalidOperationException` otherwise). Header labels 
 
 Cosmetic notes: subject colors are indexed by `name.GetHashCode() % 8` — **not stable across runs** (string hashing is randomized in .NET); some intended ✓/✗ glyphs render as `?`.
 
-### 2.3 "Orar Unirea" format — `UnireaScheduleExporter`
+### 2.3 "Orar Unirea" format — `UnireaScheduleLayout` + `UnireaScheduleExporter`
 
 Ten sheets: `Clase LUNI…VINERI` then `Profesori LUNI…VINERI`.
 
+> **The layout is not the writer.** `UnireaScheduleLayout` computes the whole model — sheet order and names, which room owns which column, what each cell reads, the row kinds, the column widths and where the bordered box starts and ends — as plain text plus presentation hints (`UnireaLayoutSheet` / `UnireaLayoutRow` / `UnireaRowKind`, every row padded to the sheet width). `UnireaScheduleExporter` only styles that into a workbook, and `UnireaCsvExporter` (§ 2.4) only serialises it. **Change the layout in one place and both follow**; a fix applied to a writer instead will make them disagree. It takes its `SchoolSettings` as a constructor argument, so a caller that already holds the right settings needn't touch `RuntimeSchoolSettings` — the exporter still reads that static at construction time, as before.
+
 - **Class day sheets are room-centric** — one column per room: a `SALA` row of room numbers, the morning class names, morning period rows (labels `StartingHourMorning + period`), a gap row, the afternoon block (labels `StartingHourAfternoon + period`), afternoon class names, and a mirrored bottom `SALA` row. Cells show distinct subject codes joined by `" / "`. Below the grid, an `Obs:` note lists German-group rooms that differ from the class home room (`"Grupele de germana la sala 12, 27"`).
 - `BuildClassColumns` computes each class's home room from the *scheduled* `Classroom` values (most frequent) and pairs each morning class with an afternoon class sharing that room; unmatched afternoon classes get their own column.
+- **A class with no hours placed yet falls back to the catalog**: `ComputeHomeRooms` counts its assignments' `PreferredClassroom` (the `Sali` column) instead. That is the same string `GetClassroom` stamps on a `TimeSlot` once the hour *is* placed, so the column a class gets while empty is the column it keeps. Without the fallback every hourless class collapsed into a single blank room and lost its pairing — a morning class never met the afternoon class it shares a room with, and both sat out of line with the rest of the grid. A scheduled room always wins over the catalog one.
 - **Teacher day sheets**: `Nr. | Profesor |` + one column per clock hour across the schedule's actual range; cells = space-joined class names taught at that hour. The roster is the teachers appearing in the schedule **plus any teacher with a blocked hour**, so a fully-blocked teacher still gets a row.
 - **Blocked hours are a marker, not a sentence, in this format** — an `X` in the cell, because these columns are 6.5 characters wide and the sheet is meant to be printed. The reasons go under the class-day grid in the existing `Obs:` block, one line each: `Blocat: 9A 12:00 (Consiliu profesoral)`. Both the class grid and the teacher grid mark their own blocks.
 
 > **Time labels follow the shift start times, to the minute.** Each shift's own block on the per-day sheets is labelled with that shift's ringing minute; the cross-shift header row goes through `settings.FormatAxisHour`, which drops to a bare hour when the two shifts ring on different minutes, because one row there serves both. The **OrarFix** workbook is the exception — its `7:00`-style labels are parsed back on read, so they stay on whole hours (`OrarFixLayout`).
 
-### 2.4 Batch export — `ScheduleExportBatch`
+### 2.4 "Orar Unirea" as CSV — `UnireaCsvExporter`
+
+The same ten sheets from the same `UnireaScheduleLayout`, with the styling dropped. CSV has no notion of sheets, so **each one becomes its own file** — `BuildFiles` returns `Clase LUNI.csv … Profesori VINERI.csv` in workbook order, and `BuildZip` bundles them into one `Orar_Unirea_{yyyyMMdd_HHmmss}.zip` a browser can save. Sheet and day names follow the export **language of the settings passed in**, exactly as the workbook's do.
+
+- **Blocked hours export as empty cells**, and the `Blocat:` lines go with them: in this file a blocked hour reads exactly like a free one. A teacher whose only entry was a blocked hour is left out of the teacher sheets too — the workbook keeps that row because its `X` marks need somewhere to appear, and here there are none. The German-groups `Obs:` line stays, being a fact about the schedule rather than about a block.
+- Lines are CRLF, fields are RFC 4180-quoted only where they need it, and **every line carries the same field count** (title and note rows are padded), so the file stays a rectangle a CSV reader can take.
+- Files are **UTF-8 with a BOM** — without it Excel opens them in the system codepage and mangles the diacritics in Romanian teacher names. The BOM comes from a `StreamWriter`; `Encoding.GetBytes` never emits a preamble on its own.
+- Reached from the web app's Schedule page (`GET /api/schedule/export/unirea-csv`, see [WEB_APP.md § 8](WEB_APP.md#8-the-schedule-editor-scheduleviewrazor)). The console does not offer it.
+
+### 2.5 Batch export — `ScheduleExportBatch`
 
 What the applications actually call: exports the whole candidate list into a timestamped run folder,
 
@@ -109,7 +121,9 @@ The project pins **EPPlus 5.8.14** — the last major version under the *Polyfor
 | `Algorithm/Import/ExcelScheduleDataImporter.cs` | The schema (incl. `FindRoomsColumn` header sniffing), all derivation rules, `GetClassWeeklyHours`, language groups, warnings |
 | `Algorithm/Import/ExcelScheduleDataImportResult.cs` | Import result container |
 | `Algorithm/ScheduleExporter.cs` | Legacy 3-part format |
-| `Algorithm/UnireaScheduleExporter.cs` | Room-centric per-day format |
+| `Algorithm/UnireaScheduleLayout.cs` | The room-centric per-day layout itself, shared by both Unirea writers |
+| `Algorithm/UnireaScheduleExporter.cs` | That layout as a styled workbook |
+| `Algorithm/UnireaCsvExporter.cs` | That layout as one CSV per sheet, zipped; blocked hours as empty cells |
 | `Algorithm/ScheduleExporterFactory.cs` / `IScheduleExporter.cs` | Format selection |
 | `Algorithm/ScheduleExportBatch.cs` | Timestamped run folder, `Schedule_NN.xlsx` |
 | `Algorithm/Localization/*` | Export label tables (ro/en) |

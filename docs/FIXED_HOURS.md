@@ -134,8 +134,15 @@ the lesson first), and a cell that is already blocked (the `×` is the way out).
 
 ### 5.4 In the exports
 
-Both formats carry blocks, so a printed timetable explains its own gaps — see
+Both **Excel** formats carry blocks, so a printed timetable explains its own gaps — see
 [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md).
+
+The **Unirea CSV** export is the deliberate exception: there a blocked hour is written as an empty
+cell and its reason is left out
+([EXCEL_IMPORT_EXPORT.md § 2.4](EXCEL_IMPORT_EXPORT.md#24-orar-unirea-as-csv--unireacsvexporter)).
+The printed sheet is read by a human who needs to know why an hour is empty; the CSV is read by
+something parsing the columns, for which "nothing is taught then" is the whole answer. The block
+itself is untouched either way — it is a catalog fact, and no export writes back.
 
 ---
 
@@ -153,7 +160,8 @@ Both formats carry blocks, so a printed timetable explains its own gaps — see
 | `Algorithm/Models/ClassBlockedSlot.cs` | A class-level blocked period |
 | `Algorithm/Models/TeacherRestriction.cs` | A teacher-level blocked clock-hour window |
 | `Algorithm/TeacherRestrictions/TeacherRestrictionHelper.cs` | Where **both** kinds of block become HARD, for every engine at once |
-| `Algorithm/BlockedHourExport.cs` | Shared text/roster helpers both exporters use to print blocks |
+| `Algorithm/BlockedHourExport.cs` | Shared text/roster helpers both Excel exporters use to print blocks |
+| `Algorithm/UnireaScheduleLayout.cs` | `markBlockedHours` — the one switch that turns blocks into empty cells (the CSV export) |
 | `ScheduleMaker.Web/Pages/ScheduleView.razor` | The "block this hour" gesture and the blocked tiles |
 | `ScheduleMaker.Web/Services/SchoolDataService.cs` | `BlockTeacherHour` / `BlockClassPeriod` and their unblock pair |
 

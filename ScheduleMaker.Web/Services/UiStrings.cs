@@ -416,6 +416,13 @@ namespace ScheduleMaker.Web.Services
             ["schedule.msg.restored"] = ("'{0}' a fost restaurat.", "Restored '{0}'."),
             ["schedule.msg.deleted"] = ("Instantaneul '{0}' a fost șters.", "Deleted snapshot '{0}'."),
             ["schedule.manualLabel"] = ("Orar manual", "Manual schedule"),
+            ["schedule.exportUnirea"] = ("Exportă CSV (model Unirea)", "Export CSV (Unirea model)"),
+            ["schedule.exportUnireaHelp"] = (
+                "Descarcă o arhivă .zip cu un fișier CSV pentru fiecare foaie din modelul Unirea: " +
+                "cele cinci zile pe clase, apoi cele cinci zile pe profesori. Orele blocate se " +
+                "exportă ca celule goale.",
+                "Downloads a .zip with one CSV per sheet of the Unirea model: the five class days, " +
+                "then the five teacher days. Blocked hours export as empty cells."),
             ["schedule.teacherClasses"] = ("{0} — clase", "{0} — classes"),
             ["schedule.classSubjects"] = ("{0} — materii de plasat", "{0} — subjects to place"),
             ["schedule.boardWeek"] = ("{0} — săptămâna", "{0} — week"),
