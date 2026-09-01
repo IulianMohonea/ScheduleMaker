@@ -2,6 +2,7 @@ using System.Text.Json;
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
+using ProiectOrarV2.Algorithm.TeacherRestrictions;
 using ScheduleMaker.Web.Data;
 
 namespace ScheduleMaker.Web.Services
@@ -844,6 +845,98 @@ namespace ScheduleMaker.Web.Services
             }
 
             RaiseChanged();
+        }
+
+        // --- Blocked hours ---------------------------------------------------------------
+        // Hours nobody may be scheduled into, with the reason typed by whoever blocked them. These
+        // are catalog facts, not schedule annotations: they live on the teacher / class, survive
+        // "Fresh schedule" and regeneration, and travel in an exported profile — which is the point,
+        // since their whole job is to constrain the next generation. Both engines honour them (see
+        // TeacherRestrictionHelper), so a block is HARD under Legacy *and* OR-Tools — unlike a
+        // manual pin, which only OR-Tools keeps.
+        //
+        // The two are stored in different coordinates on purpose: a teacher block spans both shifts
+        // so it is a CLOCK HOUR, a class block belongs to one shift so it is a PERIOD index.
+        //
+        // These deliberately do NOT go through PersistData(): that rewrites every row of the
+        // profile, which for a real school is several hundred inserts to store one JSON column.
+        // Blocking is a fast, repeated gesture, so it writes the single row it actually changed
+        // (SaveTeacherConstraints / SaveClassBlocks) — and raises no ActiveProfileChanged, because
+        // nothing else depends on a block: the page repaints from its own click handler.
+
+        /// <summary>Block one clock hour for a teacher. A duplicate block is ignored.</summary>
+        public void BlockTeacherHour(int teacherId, DayOfWeek day, int clockHour, string? reason)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var teacher = _data!.Teachers.FirstOrDefault(t => t.Id == teacherId);
+                if (teacher is null || teacher.Restrictions.Any(rule => rule.Blocks(day, clockHour)))
+                {
+                    return;
+                }
+
+                teacher.Restrictions.Add(TeacherRestrictionHelper.NoTeachingAt(day, clockHour, reason));
+                _repo.SaveTeacherConstraints(_activeProfileId, teacher);
+            }
+        }
+
+        /// <summary>
+        /// Lift the block covering this teacher's clock hour. A restriction spanning several hours
+        /// (an imported one, say) is removed whole — the editor's tooltip names the range it will
+        /// clear so that is never a surprise.
+        /// </summary>
+        public void UnblockTeacherHour(int teacherId, DayOfWeek day, int clockHour)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var teacher = _data!.Teachers.FirstOrDefault(t => t.Id == teacherId);
+                if (teacher is null || teacher.Restrictions.RemoveAll(rule => rule.Blocks(day, clockHour)) == 0)
+                {
+                    return;
+                }
+
+                _repo.SaveTeacherConstraints(_activeProfileId, teacher);
+            }
+        }
+
+        /// <summary>Block one period for a class. A duplicate block is ignored.</summary>
+        public void BlockClassPeriod(int classId, DayOfWeek day, int period, string? reason)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var classEntity = _data!.Classes.FirstOrDefault(c => c.Id == classId);
+                if (classEntity is null || classEntity.BlockedSlots.Any(slot => slot.Blocks(day, period)))
+                {
+                    return;
+                }
+
+                classEntity.BlockedSlots.Add(new ClassBlockedSlot
+                {
+                    Day = day,
+                    Period = period,
+                    Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
+                });
+                _repo.SaveClassBlocks(_activeProfileId, classEntity);
+            }
+        }
+
+        /// <summary>Lift the block on this class's period.</summary>
+        public void UnblockClassPeriod(int classId, DayOfWeek day, int period)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var classEntity = _data!.Classes.FirstOrDefault(c => c.Id == classId);
+                if (classEntity is null || classEntity.BlockedSlots.RemoveAll(slot => slot.Blocks(day, period)) == 0)
+                {
+                    return;
+                }
+
+                _repo.SaveClassBlocks(_activeProfileId, classEntity);
+            }
         }
 
         public Subject AddSubject(string name, int maxHoursPerDay, int minConsecutiveHours, bool preferDistributed)

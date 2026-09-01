@@ -1,0 +1,241 @@
+using Xunit;
+
+namespace ScheduleMaker.Tests;
+
+/// <summary>
+/// <see cref="ScheduleMaker.Web.Services.SchoolDataService"/> — the hub that owns the active
+/// profile's catalog and run state. Covers the Excel upload path, write-through editing, and the
+/// isolated copy generation consumes.
+/// </summary>
+public class SchoolDataServiceTests : IDisposable
+{
+    private readonly SqliteTestHost _host = new();
+    private readonly List<string> _workbooks = new();
+
+    public void Dispose()
+    {
+        _host.Dispose();
+        foreach (var path in _workbooks.Where(File.Exists))
+        {
+            File.Delete(path);
+        }
+    }
+
+    private string Workbook(
+        (string Class, string Subject, string Rooms)[] classRows,
+        (string Teacher, string Class, string Subject, int Hours)[] teacherRows)
+    {
+        string path = TempWorkbook.NewPath();
+        TempWorkbook.WriteSummary(path, classRows, teacherRows);
+        _workbooks.Add(path);
+        return path;
+    }
+
+    private async Task ImportAsync(string path)
+    {
+        await using var stream = File.OpenRead(path);
+        await _host.Data.ImportFromExcelAsync(stream, Path.GetFileName(path));
+    }
+
+    private string SimpleWorkbook() => Workbook(
+        new[] { ("9A", "MAT", "12"), ("9A", "ROM", "12") },
+        new[] { ("POP ANA", "9A", "MAT", 4), ("ION DAN", "9A", "ROM", 4) });
+
+    [Fact]
+    public void AFreshStoreSeedsOneEmptyDefaultProfile()
+    {
+        Assert.Equal("Default", Assert.Single(_host.Data.Profiles).Name);
+        Assert.Empty(_host.Data.Data.Classes);
+        Assert.Empty(_host.Data.Data.Teachers);
+    }
+
+    [Fact]
+    public async Task ImportFromExcel_FillsTheActiveProfile()
+    {
+        await ImportAsync(SimpleWorkbook());
+
+        Assert.Single(_host.Data.Data.Classes);
+        Assert.Equal(2, _host.Data.Data.Teachers.Count);
+        Assert.Equal(2, _host.Data.Data.ClassSubjects.Count);
+        Assert.True(_host.Data.UsingExcel);
+        Assert.NotNull(_host.Data.SourcePath);
+    }
+
+    [Fact]
+    public async Task ImportFromExcel_RecordsTheImportWarningsOnTheProfile()
+    {
+        // ROM is declared for the class but nobody teaches it.
+        await ImportAsync(Workbook(
+            new[] { ("9A", "MAT", "12"), ("9A", "ROM", "12") },
+            new[] { ("POP ANA", "9A", "MAT", 4) }));
+
+        var warning = Assert.Single(_host.Data.Data.ImportWarnings);
+        Assert.Contains("9A - ROM", warning);
+
+        // They belong to the profile, not to the in-memory graph: a reload must still have them.
+        _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
+        Assert.Single(_host.Data.CloneDataForGeneration().ImportWarnings);
+    }
+
+    [Fact]
+    public async Task ImportFromExcel_ReplacesWhateverTheProfileHeldBefore()
+    {
+        await ImportAsync(SimpleWorkbook());
+        await ImportAsync(Workbook(
+            new[] { ("5A", "BIO", "25") },
+            new[] { ("MARIN ELENA", "5A", "BIO", 1) }));
+
+        Assert.Equal("5A", Assert.Single(_host.Data.Data.Classes).Name);
+        Assert.Equal("MARIN ELENA", Assert.Single(_host.Data.Data.Teachers).Name);
+    }
+
+    [Fact]
+    public void EditsAreWrittenThroughImmediately()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+        var subject = _host.Data.AddSubject("MAT", 2, 1, true);
+        var classEntity = _host.Data.AddClass("9A", "Test", true, 6);
+        _host.Data.AddAssignment(teacher.Id, classEntity.Id, subject.Id, 4);
+
+        // Re-reading the profile from SQLite must show the same thing: there is no Save button.
+        var reloaded = _host.Repository.LoadProfile(_host.Data.ActiveProfileId);
+
+        Assert.Equal("POP ANA", Assert.Single(reloaded.Teachers).Name);
+        Assert.Equal(4, Assert.Single(reloaded.ClassSubjects).NumberOfHoursPerWeek);
+    }
+
+    [Fact]
+    public void RemovingAClassCascadesToItsAssignments()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+        var subject = _host.Data.AddSubject("MAT", 2, 1, true);
+        var first = _host.Data.AddClass("9A", "Test", true, 6);
+        var second = _host.Data.AddClass("9B", "Test", true, 6);
+        _host.Data.AddAssignment(teacher.Id, first.Id, subject.Id, 4);
+        _host.Data.AddAssignment(teacher.Id, second.Id, subject.Id, 4);
+
+        _host.Data.RemoveClass(first.Id);
+
+        Assert.Equal("9B", Assert.Single(_host.Data.Data.Classes).Name);
+        Assert.Equal(second.Id, Assert.Single(_host.Data.Data.ClassSubjects).ClassId);
+        Assert.Single(_host.Repository.LoadProfile(_host.Data.ActiveProfileId).ClassSubjects);
+    }
+
+    [Fact]
+    public async Task CloneDataForGeneration_IsASeparateGraphWithTheSameIds()
+    {
+        await ImportAsync(SimpleWorkbook());
+
+        var copy = _host.Data.CloneDataForGeneration();
+
+        Assert.NotSame(_host.Data.Data, copy);
+        Assert.Equal(
+            _host.Data.Data.ClassSubjects.Select(cs => cs.Id).OrderBy(id => id),
+            copy.ClassSubjects.Select(cs => cs.Id).OrderBy(id => id));
+        Assert.All(copy.ClassSubjects, assignment =>
+            Assert.DoesNotContain(_host.Data.Data.ClassSubjects, live => ReferenceEquals(live, assignment)));
+    }
+
+    [Fact]
+    public async Task CloneDataForGeneration_ProtectsTheLiveGraphFromTheEnginesScratchState()
+    {
+        await ImportAsync(SimpleWorkbook());
+        var copy = _host.Data.CloneDataForGeneration();
+
+        // This is what the legacy search does to the graph it is handed.
+        foreach (var assignment in copy.ClassSubjects)
+        {
+            assignment.ScheduledHours = 3;
+        }
+
+        Assert.All(_host.Data.Data.ClassSubjects, assignment => Assert.Equal(0, assignment.ScheduledHours));
+    }
+
+    [Fact]
+    public void CloneDataForGeneration_ReflectsEditsMadeSinceTheImport()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+        var subject = _host.Data.AddSubject("MAT", 2, 1, true);
+        var first = _host.Data.AddClass("9A", "Test", true, 6);
+        var second = _host.Data.AddClass("9B", "Test", true, 6);
+        _host.Data.AddAssignment(teacher.Id, first.Id, subject.Id, 4);
+        _host.Data.AddAssignment(teacher.Id, second.Id, subject.Id, 4);
+
+        _host.Data.RemoveClass(second.Id);
+
+        Assert.Equal("9A", Assert.Single(_host.Data.CloneDataForGeneration().Classes).Name);
+    }
+
+    [Fact]
+    public async Task Clean_EmptiesTheCatalogAndItsWarnings()
+    {
+        await ImportAsync(Workbook(
+            new[] { ("9A", "MAT", "12"), ("9A", "ROM", "12") },
+            new[] { ("POP ANA", "9A", "MAT", 4) }));
+        Assert.NotEmpty(_host.Data.Data.ImportWarnings);
+
+        _host.Data.Clean();
+
+        Assert.Empty(_host.Data.Data.Classes);
+        Assert.Empty(_host.Data.Data.ClassSubjects);
+        Assert.Empty(_host.Data.CloneDataForGeneration().ImportWarnings);
+        Assert.False(_host.Data.UsingExcel);
+    }
+
+    [Fact]
+    public void CloneSettings_HandsOutADetachedCopy()
+    {
+        var staged = _host.Data.CloneSettings();
+        staged.StartingHourMorning = 9;
+
+        Assert.NotEqual(9, _host.Data.Settings.StartingHourMorning);
+
+        _host.Data.SaveSettings(staged);
+
+        Assert.Equal(9, _host.Data.Settings.StartingHourMorning);
+    }
+
+    [Fact]
+    public void SavedSettingsSurviveAProfileReload()
+    {
+        // Values no preset would hand out, so the assertion cannot pass by defaulting.
+        var staged = _host.Data.CloneSettings();
+        staged.StartingHourAfternoon = 12;
+        staged.StartingMinuteAfternoon = 15;
+        _host.Data.SaveSettings(staged);
+
+        _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
+
+        Assert.Equal(12, _host.Data.Settings.StartingHourAfternoon);
+        Assert.Equal(15, _host.Data.Settings.StartingMinuteAfternoon);
+    }
+
+    [Fact]
+    public async Task SwitchingProfilesSwapsTheWholeWorkingSet()
+    {
+        await ImportAsync(SimpleWorkbook());
+        int imported = _host.Data.ActiveProfileId;
+
+        // CreateProfile makes the new profile the active one.
+        _host.Data.CreateProfile("Empty");
+        Assert.Empty(_host.Data.Data.Classes);
+
+        _host.Data.SwitchProfile(imported);
+        Assert.Single(_host.Data.Data.Classes);
+    }
+
+    [Fact]
+    public async Task SwitchingToAProfileTheServiceHasNotSeenIsIgnored()
+    {
+        // The service switches only between the profiles it has listed; an id created behind its
+        // back (straight through the repository) leaves the active dataset alone rather than
+        // loading something the UI never offered.
+        await ImportAsync(SimpleWorkbook());
+        var unknown = _host.Repository.CreateProfile("Created behind the service");
+
+        _host.Data.SwitchProfile(unknown.Id);
+
+        Assert.NotEqual(unknown.Id, _host.Data.ActiveProfileId);
+        Assert.Single(_host.Data.Data.Classes);
+    }
+}

@@ -52,7 +52,7 @@ namespace ProiectOrarV2.Algorithm
             filePath = ResolveOutputFilePath(filePath);
 
             var columns = BuildClassColumns(schedule, classes);
-            var teachers = BuildTeacherOrder(schedule);
+            var teachers = BuildTeacherOrder(schedule, classes);
             var (firstClockHour, lastClockHour) = GetClockHourRange(schedule);
 
             using (var package = new ExcelPackage())
@@ -114,7 +114,7 @@ namespace ProiectOrarV2.Algorithm
                     var morningClass = columns[index].MorningClass;
                     if (morningClass != null)
                     {
-                        worksheet.Cells[row, index + 2].Value = GetLessonCellText(schedule, morningClass.Id, day, period);
+                        worksheet.Cells[row, index + 2].Value = GetClassCellText(schedule, morningClass, day, period);
                     }
                 }
             }
@@ -135,7 +135,7 @@ namespace ProiectOrarV2.Algorithm
                     var afternoonClass = columns[index].AfternoonClass;
                     if (afternoonClass != null)
                     {
-                        worksheet.Cells[row, index + 2].Value = GetLessonCellText(schedule, afternoonClass.Id, day, period);
+                        worksheet.Cells[row, index + 2].Value = GetClassCellText(schedule, afternoonClass, day, period);
                     }
                 }
             }
@@ -154,7 +154,7 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells[notesRow, 1].Value = _translations.ObservationsLabel;
             worksheet.Cells[notesRow, 1].Style.Font.Bold = true;
 
-            foreach (var note in BuildObservationNotes(schedule, columns))
+            foreach (var note in BuildObservationNotes(schedule, columns, day))
             {
                 notesRow++;
                 worksheet.Cells[notesRow, 1].Value = note;
@@ -253,7 +253,8 @@ namespace ProiectOrarV2.Algorithm
             return columns;
         }
 
-        private IEnumerable<string> BuildObservationNotes(Schedule schedule, IReadOnlyList<ClassColumn> columns)
+        private IEnumerable<string> BuildObservationNotes(
+            Schedule schedule, IReadOnlyList<ClassColumn> columns, DayOfWeek day)
         {
             var columnClassIds = columns
                 .SelectMany(column => new[] { column.MorningClass?.Id, column.AfternoonClass?.Id })
@@ -283,6 +284,34 @@ namespace ProiectOrarV2.Algorithm
             if (germanRooms.Count > 0)
             {
                 yield return $"{_translations.GermanGroupsNote} {string.Join(", ", germanRooms)}";
+            }
+
+            // What every X in this day's grid means. The marker keeps the printed columns narrow;
+            // the reason belongs here, where there is room for a sentence.
+            foreach (var note in BuildBlockedNotes(columns, day))
+            {
+                yield return note;
+            }
+        }
+
+        private IEnumerable<string> BuildBlockedNotes(IReadOnlyList<ClassColumn> columns, DayOfWeek day)
+        {
+            var classes = columns
+                .SelectMany(column => new[] { column.MorningClass, column.AfternoonClass })
+                .Where(classEntity => classEntity != null)
+                .Select(classEntity => classEntity!)
+                .DistinctBy(classEntity => classEntity.Id);
+
+            foreach (var classEntity in classes)
+            {
+                foreach (var blocked in classEntity.BlockedSlots
+                    .Where(blocked => blocked.Day == day)
+                    .OrderBy(blocked => blocked.Period))
+                {
+                    int clockHour = _settings.GetClockHour(classEntity, blocked.Period);
+                    yield return $"{_translations.BlockedNotesLabel} {classEntity.Name} " +
+                        $"{FormatClockHour(clockHour)}{BlockedHourExport.FormatReasonSuffix(blocked.Reason)}";
+                }
             }
         }
 
@@ -334,7 +363,7 @@ namespace ProiectOrarV2.Algorithm
                 for (int hourIndex = 0; hourIndex < clockHourCount; hourIndex++)
                 {
                     int clockHour = firstClockHour + hourIndex;
-                    worksheet.Cells[row, hourIndex + 3].Value = GetTeacherCellText(schedule, teacher.Id, day, clockHour);
+                    worksheet.Cells[row, hourIndex + 3].Value = GetTeacherCellText(schedule, teacher, day, clockHour);
                 }
             }
 
@@ -349,19 +378,31 @@ namespace ProiectOrarV2.Algorithm
             }
         }
 
-        private IReadOnlyList<Teacher> BuildTeacherOrder(Schedule schedule)
+        /// <summary>
+        /// Rows of the teacher day sheets: every teacher holding a lesson, plus any teacher whose
+        /// only entry is a blocked hour — without that second group a teacher blocked all week would
+        /// be absent from the sheet, and their X marks would have nowhere to appear.
+        /// </summary>
+        private IReadOnlyList<Teacher> BuildTeacherOrder(Schedule schedule, List<Class> classes)
         {
-            return schedule.TimeSlots
+            var teachers = schedule.TimeSlots
                 .Select(timeSlot => timeSlot.ClassSubject.Teacher)
+                .ToList();
+
+            teachers.AddRange(BlockedHourExport.CollectTeachers(classes)
+                .Where(teacher => teacher.Restrictions.Count > 0));
+
+            return teachers
                 .DistinctBy(teacher => teacher.Id)
                 .OrderBy(teacher => teacher.Id)
                 .ToList();
         }
 
-        private string GetTeacherCellText(Schedule schedule, int teacherId, DayOfWeek day, int clockHour)
+        private string GetTeacherCellText(
+            Schedule schedule, Teacher teacher, DayOfWeek day, int clockHour)
         {
             var classNames = schedule.TimeSlots
-                .Where(timeSlot => timeSlot.ClassSubject.TeacherId == teacherId &&
+                .Where(timeSlot => timeSlot.ClassSubject.TeacherId == teacher.Id &&
                     timeSlot.Day == day &&
                     _settings.GetClockHour(timeSlot.Class, timeSlot.Hour) == clockHour)
                 .Select(timeSlot => timeSlot.Class.Name)
@@ -369,10 +410,35 @@ namespace ProiectOrarV2.Algorithm
                 .OrderBy(name => name)
                 .ToList();
 
-            return string.Join(" ", classNames);
+            if (classNames.Count > 0)
+            {
+                return string.Join(" ", classNames);
+            }
+
+            return teacher.Restrictions.Any(rule => rule.Blocks(day, clockHour))
+                ? _translations.BlockedMark
+                : string.Empty;
         }
 
         // ---- Shared helpers ----------------------------------------------------------
+
+        /// <summary>
+        /// What one class/period cell of the day grid reads. A blocked period gets a short marker
+        /// rather than the reason: these columns are 6.5 characters wide and this sheet is meant to
+        /// be printed, so the reasons go in the Observations block at the bottom instead.
+        /// </summary>
+        private string GetClassCellText(Schedule schedule, Class classEntity, DayOfWeek day, int period)
+        {
+            string lessons = GetLessonCellText(schedule, classEntity.Id, day, period);
+            if (lessons.Length > 0)
+            {
+                return lessons;
+            }
+
+            return classEntity.BlockedSlots.Any(blocked => blocked.Blocks(day, period))
+                ? _translations.BlockedMark
+                : string.Empty;
+        }
 
         private string GetLessonCellText(Schedule schedule, int classId, DayOfWeek day, int period)
         {

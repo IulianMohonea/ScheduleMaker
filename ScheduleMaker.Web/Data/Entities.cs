@@ -43,6 +43,10 @@ namespace ScheduleMaker.Web.Data
         public string Profile { get; set; } = string.Empty;
         public bool IsMorningShift { get; set; }
         public int MaxHoursPerDay { get; set; }
+
+        // List<ClassBlockedSlot> as JSON, for the same reason the teacher's constraint lists are:
+        // small, read as a whole, and not worth a table. The hours this class may not be taught in.
+        public string BlockedSlotsJson { get; set; } = "[]";
     }
 
     public class SubjectEntity

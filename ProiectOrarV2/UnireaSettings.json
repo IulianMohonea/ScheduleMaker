@@ -1,6 +1,8 @@
 {
-  "StartingHourMorning": 8,
-  "StartingHourAfternoon": 13,
+  "StartingHourMorning": 7,
+  "StartingMinuteMorning": 30,
+  "StartingHourAfternoon": 11,
+  "StartingMinuteAfternoon": 30,
   "Language": "ro-RO",
   "ScheduleExportCount": 10,
   "ScheduleCandidatePoolSize": 15,

@@ -1,0 +1,28 @@
+namespace ProiectOrarV2.Algorithm.Models
+{
+    /// <summary>
+    /// One period a class may not be taught in, whatever the subject or teacher — the class-level
+    /// counterpart of <see cref="TeacherRestriction"/>. Set by hand (the schedule editor's "block
+    /// this hour"), carried in the profile, and enforced as a HARD rule by both engines through
+    /// <c>TeacherRestrictionHelper</c>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Period"/> is a <b>class-local, 0-based period index</b> — the same coordinate as
+    /// <c>TimeSlot.Hour</c>, not a clock hour. A class sits on one shift, so the period is
+    /// unambiguous; the clock hour it lands on is <c>SchoolSettings.GetClockHour(class, period)</c>
+    /// and moves with the shift's starting hour. A teacher block, which has to span both shifts, is
+    /// stored the other way round — in clock hours (see <see cref="TeacherRestriction"/>).
+    /// </remarks>
+    public class ClassBlockedSlot
+    {
+        public DayOfWeek Day { get; set; }
+
+        /// <summary>Class-local, 0-based period index.</summary>
+        public int Period { get; set; }
+
+        /// <summary>Why the hour is blocked, as typed by whoever blocked it. Optional.</summary>
+        public string? Reason { get; set; }
+
+        public bool Blocks(DayOfWeek day, int period) => Day == day && Period == period;
+    }
+}

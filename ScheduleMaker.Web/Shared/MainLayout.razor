@@ -5,7 +5,7 @@
 @inject UiPreferences Prefs
 @inject NavigationManager Navigation
 
-<main class="page">
+<main class="page @(IsWidePage ? "wide" : null)">
     @* The viewer's own two choices, pinned to the top-right corner: each is a single toggle showing
        the setting currently in force, with the tooltip saying what a click will do. *@
     <div class="corner-prefs">
@@ -66,6 +66,11 @@
     // Every route the Data Management sub-nav covers, i.e. the pages that count as "in" that section.
     private static readonly string[] DataSectionRoutes = { "data", "teachers", "classes", "subjects", "hours" };
 
+    // Routes that get the full window instead of the 1100px reading column. The timetable is by far
+    // the widest thing in the app — 5 days x ~8 hours of columns — so a comfortable measure for prose
+    // is the wrong shape for it. Everything else keeps the narrow column.
+    private static readonly string[] WideRoutes = { "schedule" };
+
     private double _zoom = 1.0;
 
     private int ZoomPercent => (int)Math.Round(_zoom * 100);
@@ -77,19 +82,25 @@
     private bool IsDark => Prefs.Theme == UiTheme.Dark;
     private bool IsEnglish => Prefs.Language == UiLanguage.English;
 
-    private bool IsDataSection
-    {
-        get
-        {
-            string route = Navigation.ToBaseRelativePath(Navigation.Uri);
-            int query = route.IndexOfAny(new[] { '?', '#' });
-            if (query >= 0)
-            {
-                route = route[..query];
-            }
+    private bool IsDataSection => CurrentRoute() is { } route
+        && DataSectionRoutes.Contains(route, StringComparer.OrdinalIgnoreCase);
 
-            return DataSectionRoutes.Contains(route.Trim('/'), StringComparer.OrdinalIgnoreCase);
+    private bool IsWidePage => CurrentRoute() is { } route
+        && WideRoutes.Contains(route, StringComparer.OrdinalIgnoreCase);
+
+    // The current route with the query/fragment and surrounding slashes stripped. This layout
+    // already re-renders on LocationChanged (for the hand-rolled Data tab), so both flags above
+    // follow navigation without a NavLink watching on their behalf.
+    private string CurrentRoute()
+    {
+        string route = Navigation.ToBaseRelativePath(Navigation.Uri);
+        int query = route.IndexOfAny(new[] { '?', '#' });
+        if (query >= 0)
+        {
+            route = route[..query];
         }
+
+        return route.Trim('/');
     }
 
     protected override void OnInitialized()

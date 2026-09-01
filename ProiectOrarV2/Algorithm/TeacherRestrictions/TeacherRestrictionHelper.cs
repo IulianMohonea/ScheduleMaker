@@ -69,9 +69,36 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
             return GetRestrictionViolation(classSubject.Teacher, classSubject.Class, day, periodIndex);
         }
 
+        /// <summary>
+        /// Why this class may not be taught at all in the given period, or <c>null</c> when it may.
+        /// Independent of who would teach it — a blocked class hour blocks every subject.
+        /// </summary>
+        public string? GetClassBlockViolation(Class classEntity, DayOfWeek day, int periodIndex)
+        {
+            var block = classEntity.BlockedSlots.FirstOrDefault(slot => slot.Blocks(day, periodIndex));
+            if (block == null)
+            {
+                return null;
+            }
+
+            int clockHour = _settings.GetClockHour(classEntity, periodIndex);
+            string where = $"{classEntity.Name} is blocked on {day} at {clockHour}:00";
+
+            return string.IsNullOrWhiteSpace(block.Reason) ? where : $"{where} ({block.Reason})";
+        }
+
         public string? GetRestrictionViolation(Teacher teacher, Class classEntity, DayOfWeek day, int periodIndex)
         {
             int clockHour = _settings.GetClockHour(classEntity, periodIndex);
+
+            // A class-level block is checked here too, so every caller that already asks "can this
+            // lesson go in this slot?" — both engines and Schedule.GetConflicts — honours it without
+            // a second hook.
+            string? classBlock = GetClassBlockViolation(classEntity, day, periodIndex);
+            if (classBlock != null)
+            {
+                return classBlock;
+            }
 
             if (teacher.UnavailableDays.Contains(day))
             {
@@ -97,6 +124,28 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
             {
                 Day = day,
                 Reason = reason ?? $"No teaching on {day}"
+            };
+        }
+
+        /// <summary>
+        /// One blocked clock hour — what the schedule editor's "block this hour" writes. Clock
+        /// hours, not periods: a teacher can hold a morning and an afternoon class, so the same
+        /// period means two different times to them.
+        /// </summary>
+        /// <remarks>
+        /// Unlike the two <c>NoTeachingIn</c> overloads this leaves a blank reason blank instead of
+        /// substituting a generated sentence: the reason is the user's own optional note, and the
+        /// editor has to be able to tell "no reason given" from one it wrote itself. Engine messages
+        /// still read well — <c>BuildRuleDescription</c> supplies the fallback at display time.
+        /// </remarks>
+        public static TeacherRestriction NoTeachingAt(DayOfWeek day, int clockHour, string? reason = null)
+        {
+            return new TeacherRestriction
+            {
+                Day = day,
+                StartClockHour = clockHour,
+                EndClockHourExclusive = clockHour + 1,
+                Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
             };
         }
 

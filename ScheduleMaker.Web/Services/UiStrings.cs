@@ -94,6 +94,8 @@ namespace ScheduleMaker.Web.Services
             ["common.save"] = ("Salvează", "Save"),
             ["common.cancel"] = ("Anulează", "Cancel"),
             ["common.reset"] = ("Resetare", "Reset"),
+            ["common.collapse"] = ("Restrânge", "Collapse"),
+            ["common.expand"] = ("Extinde", "Expand"),
             ["common.zoomIn"] = ("Mărește", "Zoom in"),
             ["common.zoomOut"] = ("Micșorează", "Zoom out"),
             ["common.gridZoom"] = ("Zoom grilă", "Grid zoom"),
@@ -426,15 +428,43 @@ namespace ScheduleMaker.Web.Services
             ["schedule.classSubjects"] = ("{0} — materii de plasat", "{0} — subjects to place"),
             ["schedule.boardWeek"] = ("{0} — săptămâna", "{0} — week"),
             ["schedule.boardHelp"] = (
-                "Dă clic pe un post-it, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă.",
-                "Click a post-it then click an empty cell to place it — or drag it onto a cell."),
+                "Dă clic pe un post-it, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă. " +
+                "Orele deja plasate se trag în altă celulă ca să le muți sau se șterg cu ×.",
+                "Click a post-it then click an empty cell to place it — or drag it onto a cell. " +
+                "Lessons already on the board can be dragged to another cell to move them, or removed with ×."),
             ["schedule.boardHelpClass"] = (
                 "Fiecare post-it este o materie a clasei, cu profesorul care o predă și orele rămase. " +
-                "Dă clic pe unul, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă.",
+                "Dă clic pe unul, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă. " +
+                "Orele deja plasate se trag în altă celulă ca să le muți sau se șterg cu ×.",
                 "Each post-it is one of the class's subjects, with the teacher who takes it and the " +
-                "hours left. Click one, then click an empty cell to place it — or drag it onto a cell."),
+                "hours left. Click one, then click an empty cell to place it — or drag it onto a cell. " +
+                "Lessons already on the board can be dragged to another cell to move them, or removed with ×."),
             ["schedule.hoursLeft"] = ("ore rămase", "hours left"),
             ["schedule.removeSlot"] = ("șterge", "remove"),
+            ["schedule.moveSlot"] = (
+                "Trage ora într-o altă celulă ca să o muți.",
+                "Drag this lesson to another cell to move it."),
+
+            // ---- Blocked hours ----
+            ["block.reason"] = ("Motiv (opțional)", "Reason (optional)"),
+            ["block.reasonPlaceholder"] = ("ex. Consiliu profesoral", "e.g. Staff meeting"),
+            ["block.confirm"] = ("Blochează", "Block"),
+            ["block.cancel"] = ("Renunță", "Cancel"),
+            ["block.badge"] = ("BLOCAT", "BLOCKED"),
+            ["block.noReason"] = ("fără motiv", "no reason given"),
+            ["block.unblock"] = ("Deblochează", "Unblock"),
+            ["block.unblockRange"] = ("Deblochează {0} {1}", "Unblock {0} {1}"),
+            ["block.allDay"] = ("toată ziua", "all day"),
+            ["block.hintTeacher"] = (
+                "Dă clic pe o celulă liberă, fără niciun post-it selectat, ca să blochezi ora " +
+                "pentru acest profesor. Orele blocate sunt respectate de ambii algoritmi.",
+                "Click an empty cell with no post-it selected to block that hour for this teacher. " +
+                "Blocked hours are honoured by both algorithms."),
+            ["block.hintClass"] = (
+                "Dă clic pe o celulă liberă, fără niciun post-it selectat, ca să blochezi ora " +
+                "pentru această clasă. Orele blocate sunt respectate de ambii algoritmi.",
+                "Click an empty cell with no post-it selected to block that hour for this class. " +
+                "Blocked hours are honoured by both algorithms."),
             ["schedule.cantTakePre"] = ("Celulele colorate în roșu nu pot primi", "Cells shaded red can't take"),
             ["schedule.cantTakePost"] = (".", "."),
             ["schedule.noTeachers"] = ("Nu există profesori de afișat.", "No teachers to show."),
@@ -452,6 +482,12 @@ namespace ScheduleMaker.Web.Services
             ["place.err.classBusy"] = ("Clasa are deja o lecție atunci.", "Class already has a lesson then."),
             ["place.err.noSchedule"] = ("Nu există niciun orar de editat.", "No schedule to edit."),
             ["place.err.noHoursLeft"] = ("Nu mai sunt ore pentru {0} / {1}.", "No hours left for {0} / {1}."),
+            ["place.err.teacherBlocked"] = (
+                "Profesorul are ora blocată atunci.",
+                "The teacher has that hour blocked."),
+            ["place.err.classBlocked"] = (
+                "Clasa are ora blocată atunci.",
+                "The class has that hour blocked."),
         };
     }
 }

@@ -103,6 +103,7 @@ namespace ScheduleMaker.Web.Data
                 {
                     ProfileId = target, Id = c.Id, Name = c.Name, Profile = c.Profile,
                     IsMorningShift = c.IsMorningShift, MaxHoursPerDay = c.MaxHoursPerDay,
+                    BlockedSlotsJson = c.BlockedSlotsJson,
                 }).ToList());
 
             db.Subjects.AddRange(db.Subjects.AsNoTracking().Where(s => s.ProfileId == sourceProfileId)
@@ -316,6 +317,7 @@ namespace ScheduleMaker.Web.Data
                     Profile = c.Profile,
                     IsMorningShift = c.IsMorningShift,
                     MaxHoursPerDay = c.MaxHoursPerDay,
+                    BlockedSlots = Deserialize<List<ClassBlockedSlot>>(c.BlockedSlotsJson) ?? new(),
                 });
             }
 
@@ -380,6 +382,50 @@ namespace ScheduleMaker.Web.Data
 
         // --- Save ------------------------------------------------------------------------
 
+        // The two writers below exist because SaveProfileData below is a whole-profile
+        // delete-and-reinsert. That is fine for the edits it was written for — adding a teacher, a
+        // class, a subject — which a person makes one at a time by typing. It is badly wrong for an
+        // edit that only touches one JSON column on one row and that the user repeats quickly:
+        // rewriting several hundred rows per click made blocking an hour take seconds and flood the
+        // console with DELETE/INSERT statements. Blocked hours therefore save through these, one
+        // SELECT and one UPDATE, the same way a schedule edit only rewrites the run-state blob.
+
+        /// <summary>
+        /// Write one teacher's constraint columns (unavailable days/hours, restrictions) and nothing
+        /// else. A teacher no longer in the profile is a no-op, not an error.
+        /// </summary>
+        public void SaveTeacherConstraints(int profileId, Teacher teacher)
+        {
+            using var db = _contextFactory.CreateDbContext();
+            var row = db.Teachers.FirstOrDefault(t => t.ProfileId == profileId && t.Id == teacher.Id);
+            if (row is null)
+            {
+                return;
+            }
+
+            row.UnavailableDaysJson = Serialize(teacher.UnavailableDays);
+            row.UnavailableHoursJson = Serialize(teacher.UnavailableHours);
+            row.RestrictionsJson = Serialize(teacher.Restrictions);
+            db.SaveChanges();
+        }
+
+        /// <summary>
+        /// Write one class's blocked-periods column and nothing else. A class no longer in the
+        /// profile is a no-op, not an error.
+        /// </summary>
+        public void SaveClassBlocks(int profileId, Class classEntity)
+        {
+            using var db = _contextFactory.CreateDbContext();
+            var row = db.Classes.FirstOrDefault(c => c.ProfileId == profileId && c.Id == classEntity.Id);
+            if (row is null)
+            {
+                return;
+            }
+
+            row.BlockedSlotsJson = Serialize(classEntity.BlockedSlots);
+            db.SaveChanges();
+        }
+
         /// <summary>Replace all teacher/class/subject/assignment rows for a profile.</summary>
         public void SaveProfileData(int profileId, GetData data)
         {
@@ -411,6 +457,7 @@ namespace ScheduleMaker.Web.Data
                 Profile = c.Profile,
                 IsMorningShift = c.IsMorningShift,
                 MaxHoursPerDay = c.MaxHoursPerDay,
+                BlockedSlotsJson = Serialize(c.BlockedSlots),
             }));
 
             db.Subjects.AddRange(data.Subjects.Select(s => new SubjectEntity

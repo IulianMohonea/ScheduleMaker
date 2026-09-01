@@ -17,6 +17,10 @@
         // Maximum hours per day for this class
         public int MaxHoursPerDay { get; set; } = 6;
 
+        // Periods this class may not be taught in at all, with the reason. HARD under both engines
+        // (enforced via TeacherRestrictionHelper); Period is a class-local index, not a clock hour.
+        public List<ClassBlockedSlot> BlockedSlots { get; set; } = new List<ClassBlockedSlot>();
+
         // Navigation property - which subjects this class has
         public List<ClassSubject> ClassSubjects { get; set; } = new List<ClassSubject>();
 

@@ -32,6 +32,12 @@
     --invalid-bg: #fdecea;
     --drop-hover: #f0f5ff;
 
+    /* Hours somebody blocked: deliberately colourless, so a block never reads as a lesson. */
+    --blocked-bg: #e4e6e9;
+    --blocked-bg-soft: #eef0f2;
+    --blocked-border: #c2c7cd;
+    --blocked-ink: #47505a;
+
     /* Lesson tiles carry an inline pastel background from the subject palette in ScheduleView, so
        their ink is a token of its own rather than the page text colour. */
     --ink-on-lesson: #1c2127;
@@ -72,6 +78,11 @@
     --invalid-bg: #3a201e;
     --drop-hover: #29323f;
 
+    --blocked-bg: #333b45;
+    --blocked-bg-soft: #2a313a;
+    --blocked-border: #48525e;
+    --blocked-ink: #b3bdc8;
+
     --ink-on-lesson: #f0f3f7;
     --ink-on-lesson-soft: #cfd6de;
     --lesson-edge: rgba(255, 255, 255, 0.14);
@@ -97,6 +108,60 @@ html, body {
     max-width: 1100px;
     margin: 0 auto;
     padding: 1.5rem;
+}
+
+/* ---- Wide pages (the timetable) ----
+   MainLayout adds .wide for the routes in its WideRoutes list. 1100px is a reading measure; the
+   timetable is 40-odd columns and the tallest thing in the app, so on that page the window is the
+   budget. Everything here only trims chrome to hand the grid more room — nothing is removed, so the
+   header, nav, controls and snapshots all still work exactly as they do on a narrow page. */
+.page.wide {
+    max-width: none;
+    padding: 0.75rem 1rem 1rem;
+}
+
+.page.wide .app-title {
+    font-size: 1.25rem;
+    margin-bottom: 0.25rem;
+}
+
+.page.wide .top-nav {
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.35rem;
+}
+
+.page.wide h2 {
+    font-size: 1.15rem;
+    margin: 0 0 0.6rem;
+}
+
+.page.wide .panel {
+    padding: 0.75rem 0.9rem;
+    margin-bottom: 0.75rem;
+}
+
+/* The control cluster doesn't get better for being 1900px wide — only the grid below does. */
+.page.wide .panel-row {
+    max-width: 1100px;
+}
+
+/* The grid takes the window's height instead of a fixed 480px. One rule rather than per-height
+   tiers: tiers put a step in the middle of the range and the short end came out *smaller* than the
+   480px it replaced, which is the opposite of the point. 220px is roughly the chrome above the grid
+   once the trimming above has been applied; where it under-shoots, the page scrolls a little and the
+   grid is still taller than it was — a page scroll beats a nested one. The floor keeps a very short
+   window usable. Worst case (720p) is ~500px, up from 480; 1080p gets ~860px. */
+.page.wide .scroll {
+    max-height: calc(100vh - 220px);
+    min-height: 320px;
+}
+
+/* Short windows are squeezed vertically, not horizontally, so the longest help line goes: by the
+   time the window is this short, the gesture it describes has usually been learned. */
+@media (max-height: 900px) {
+    .page.wide .board-help-compact {
+        display: none;
+    }
 }
 
 .app-title {
@@ -373,6 +438,48 @@ html, body {
     margin-bottom: 1.25rem;
 }
 
+/* A panel heading that doubles as its fold toggle. Styled as a heading, not a button — the caret is
+   what says it is clickable — so folding a panel doesn't add a control to the page's visual weight. */
+.panel-fold {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    width: 100%;
+    border: none;
+    background: none;
+    padding: 0;
+    margin: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.panel-fold .fold-title {
+    font-size: 1.17em;
+    font-weight: 700;
+}
+
+.panel-fold:hover .fold-title {
+    color: var(--accent-ink);
+}
+
+.panel-fold .fold-caret {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+/* How many snapshots are folded away, so the panel still reports its contents while closed. */
+.panel-fold .fold-count {
+    margin-left: auto;
+    padding: 0.05rem 0.4rem;
+    border-radius: 10px;
+    background: var(--head);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
 /* Two panels side by side (wraps to stacked on narrow screens) */
 .panel-row {
     display: flex;
@@ -598,10 +705,37 @@ table.timetable td {
     padding: 0.3rem;
 }
 
+/* Sticky against .scroll, the nearest scrolling ancestor, so the day/hour headers stay put while a
+   tall grid scrolls under them. The background is not optional here — a transparent sticky cell
+   would let the rows show through it. */
 table.timetable thead th {
     background: var(--head);
     text-align: center;
     padding: 0.45rem 0.3rem;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+}
+
+/* The master grid's head is two rows — days over hours — so the second has to be offset by the
+   first's height rather than also sitting at 0. Hence the fixed height on the day row: it is what
+   makes the offset below a known number. */
+.timetable.master thead tr:first-child th {
+    height: 24px;
+    padding-top: 0.2rem;
+    padding-bottom: 0.2rem;
+}
+
+.timetable.master thead tr:nth-child(2) th {
+    top: 24px;
+}
+
+/* The corner cell is sticky in both directions at once, so it has to outrank both. */
+.timetable.master .row-head-col {
+    position: sticky;
+    top: 0;
+    left: 0;
+    z-index: 4;
 }
 
 /* One ringing time on the shared hour axis. Two of these stack in a row where the morning and
@@ -625,9 +759,24 @@ table.timetable thead th {
     height: 56px;
 }
 
-/* Master grid: rows = entities, columns = day x hour */
+/* Master grid: rows = entities, columns = day x hour.
+   Fixed layout, so the grid is sized by the window rather than by its longest teacher name: with
+   auto layout every column grew to fit its widest cell and the table ran thousands of pixels wide,
+   which is a sideways scroll with no end in sight. The page hands in the column count as --cols so
+   the table can still refuse to squeeze past --col-min per hour; below that it scrolls a bounded,
+   predictable amount instead of collapsing the cells into slivers. */
 table.timetable.master {
-    table-layout: auto;
+    --row-head-w: 160px;
+    --col-min: 26px;
+    table-layout: fixed;
+    width: 100%;
+    /* --col-min is a *preference*, not a floor: wrapped in min(100%, ...) it can never push the
+       table past its container, so at 100% zoom the whole week is always on screen — all five days,
+       however many hours the two shifts span between them. Columns get their 26px when the window
+       can afford it and share what there is when it can't. Zooming in is the way to read a cramped
+       grid: zoom scales the box past the viewport and the page scrolls sideways, which is the
+       accepted trade — the guarantee is only about 100%. */
+    min-width: min(100%, calc(var(--row-head-w) + var(--cols, 40) * var(--col-min)));
 }
 
 .timetable.master .day-head {
@@ -636,36 +785,60 @@ table.timetable.master {
 }
 
 .timetable.master .hour-head {
-    width: 46px;
-    min-width: 46px;
     font-size: 0.66rem;
     color: var(--muted);
     text-align: center;
     font-weight: 600;
+    overflow: hidden;
 }
 
 .timetable.master .row-head-col {
     background: var(--head);
     text-align: left;
-    min-width: 180px;
+    /* The one column with a width of its own: under fixed layout the first row sets the columns, so
+       this is what leaves the day blocks an equal share of whatever is left. */
+    width: var(--row-head-w);
 }
 
 .timetable.master .row-head {
     background: var(--panel-alt);
     text-align: left;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     position: sticky;
     left: 0;
     z-index: 1;
     font-weight: 600;
-    min-width: 180px;
 }
 
 .timetable.master .tt-cell {
-    width: 46px;
-    min-width: 46px;
     height: auto;
     font-size: 0.7rem;
+    overflow: hidden;
+}
+
+/* Full-window master grid: the columns are as narrow as the week is long, so the padding inherited
+   from table.timetable (0.3rem a side) is given back to the text — it was taking two thirds of a
+   column at the widths a morning+afternoon week produces. */
+.page.wide .timetable.master .tt-cell,
+.page.wide .timetable.master .hour-head,
+.page.wide .timetable.master .day-head {
+    padding-left: 1px;
+    padding-right: 1px;
+}
+
+.page.wide .timetable.master .cell-lesson {
+    padding-left: 1px;
+    padding-right: 1px;
+}
+
+/* A cell is only as wide as its share of the window, so a long name is cut with an ellipsis and
+   the whole of it rides along in the cell's tooltip. */
+.timetable.master .cell-lesson > div {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Row header as the way into that teacher's / class's edit board */
@@ -679,6 +852,11 @@ table.timetable.master {
     color: var(--accent-ink);
     text-align: left;
     cursor: pointer;
+    /* The row head is a fixed column now, so a long name ends in an ellipsis; the button's tooltip
+       carries it in full. */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .row-head-link:hover {
@@ -743,6 +921,11 @@ table.timetable.master {
     outline-offset: 1px;
 }
 
+/* The tile a drag started from, for as long as the gesture lasts */
+.postit.dragging {
+    opacity: 0.45;
+}
+
 /* pi-main / pi-alt are layout roles, not fields: the teacher board puts the class on top and the
    subject underneath, the class board puts the subject on top and the teacher underneath. */
 .postit .pi-main {
@@ -796,17 +979,24 @@ table.timetable.master {
     max-width: 92px;
 }
 
+/* A placed lesson can be dragged to another cell, so it grabs like a palette post-it. */
 .postit.placed {
     width: 100%;
     height: 46px;
     box-shadow: none;
-    cursor: default;
+    cursor: grab;
+}
+
+.postit.placed:active {
+    cursor: grabbing;
 }
 
 .postit.placed .pi-main {
     top: 6px;
     transform: none;
     font-size: 0.82rem;
+    /* Symmetric so the name stays centred in the tile while clearing the × in the corner. */
+    padding: 0 24px;
 }
 
 .postit.placed .pi-alt {
@@ -817,21 +1007,33 @@ table.timetable.master {
     max-width: 70%;
 }
 
+/* pi-main / pi-alt are absolutely positioned too and come later in the markup, so without an
+   explicit z-index the lesson's own name paints over this button and swallows the click — which is
+   why deleting used to need a pixel-perfect hit. The square is the hit area; the glyph just sits in
+   the middle of it. */
 .pi-remove {
     position: absolute;
     top: 1px;
-    right: 2px;
+    right: 1px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
     border: none;
+    border-radius: 4px;
     background: transparent;
     color: var(--ink-on-lesson-soft);
-    font-size: 0.85rem;
+    font-size: 1.15rem;
     line-height: 1;
     cursor: pointer;
-    padding: 0 2px;
+    padding: 0;
 }
 
 .pi-remove:hover {
     color: var(--bad);
+    background: var(--bad-bg);
 }
 
 table.timetable.board .drop-cell {
@@ -870,6 +1072,93 @@ table.timetable.board .drop-cell.invalid:hover {
     padding: 2px 5px;
     border-radius: 4px;
     box-shadow: 0 1px 3px var(--shadow-strong);
+}
+
+/* ---- Blocked hours ---- */
+/* A block is the absence of a lesson, so its tile borrows the post-it geometry but none of the
+   subject palette: no inline background, no grab cursor, and grey ink from a token of its own. */
+.postit.blocked {
+    width: 100%;
+    height: 46px;
+    background: var(--blocked-bg);
+    border: 1px dashed var(--blocked-border);
+    box-shadow: none;
+    cursor: default;
+}
+
+.postit.blocked .pi-main {
+    top: 4px;
+    transform: none;
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--blocked-ink);
+    text-align: left;
+    padding: 0 24px 0 4px;
+}
+
+.postit.blocked .pi-alt {
+    left: 4px;
+    right: 4px;
+    bottom: 4px;
+    max-width: none;
+    text-align: left;
+    font-size: 0.68rem;
+    font-style: italic;
+    color: var(--blocked-ink);
+}
+
+/* A blocked cell can't take a lesson either, so it is tinted even with nothing selected. */
+table.timetable.board .drop-cell.blocked,
+table.timetable.board .drop-cell.blocked:hover {
+    background: var(--blocked-bg-soft);
+}
+
+/* The reason form, opened in the cell that was clicked. */
+.block-editor {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    top: 2px;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px;
+    border: 1px solid var(--blocked-border);
+    border-radius: 4px;
+    background: var(--panel);
+    box-shadow: 0 2px 6px var(--shadow-strong);
+}
+
+.block-editor input {
+    width: 100%;
+    font-size: 0.7rem;
+    padding: 2px 4px;
+}
+
+.block-editor .block-actions {
+    display: flex;
+    gap: 3px;
+}
+
+.block-editor button {
+    flex: 1;
+    padding: 2px 4px;
+    font-size: 0.68rem;
+}
+
+/* Master grid: same idea at a quarter of the size — a marker, not a sentence. */
+.cell-blocked {
+    background: var(--blocked-bg);
+    border: 1px dashed var(--blocked-border);
+    border-radius: 4px;
+    color: var(--blocked-ink);
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 1.1;
+    text-align: center;
+    padding: 1px 2px;
 }
 
 .lesson {

@@ -39,5 +39,11 @@ namespace ProiectOrarV2.Algorithm.Localization
         public string TeacherNameHeader { get; set; } = "Teacher";
         public string ObservationsLabel { get; set; } = "Notes:";
         public string GermanGroupsNote { get; set; } = "German groups in room";
+
+        // Blocked hours (teacher restrictions / class blocked periods) as they appear in the sheets.
+        public string BlockedLabel { get; set; } = "BLOCKED";
+        public string BlockedMark { get; set; } = "X";
+        public string BlockedAllDay { get; set; } = "all day";
+        public string BlockedNotesLabel { get; set; } = "Blocked:";
     }
 }

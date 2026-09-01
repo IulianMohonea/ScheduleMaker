@@ -1,5 +1,6 @@
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
+using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
 namespace ScheduleMaker.Web.Services
 {
@@ -85,12 +86,17 @@ namespace ScheduleMaker.Web.Services
         /// cells before the user drops/clicks. Works even before a schedule exists (only the
         /// shift rule applies then).
         /// </summary>
+        /// <param name="ignoreTimeSlotId">
+        /// A slot to leave out of the busy checks — the lesson being moved, so the cell it is
+        /// currently sitting in doesn't read as occupied by itself.
+        /// </param>
         /// <returns>
         /// On failure, <c>Error</c> is a <see cref="UiStrings"/> key rather than a sentence — this
         /// service is a singleton shared by every tab, so the language belongs to the page.
         /// </returns>
         public (bool Ok, string? Error) CanPlace(
-            ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings)
+            ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings,
+            int? ignoreTimeSlotId = null)
         {
             int period = clockHour - settings.GetStartingHour(classSubject.Class);
             if (period < 0 || period >= settings.GetScheduleWindowPeriods(classSubject.Class))
@@ -98,10 +104,27 @@ namespace ScheduleMaker.Web.Services
                 return (false, "place.err.outsideShift");
             }
 
+            // Hours somebody blocked. Checked here as well as in the solver, so a blocked cell
+            // refuses the lesson as it is dropped rather than only at the next generation.
+            // GetRestrictionViolation already covers class blocks, so the class check has to come
+            // first to tell the two apart: which of the two keys the cell reports is the whole
+            // difference between "the class is blocked" and "the teacher is".
+            var restrictions = new TeacherRestrictionHelper(settings);
+            if (restrictions.GetClassBlockViolation(classSubject.Class, day, period) != null)
+            {
+                return (false, "place.err.classBlocked");
+            }
+
+            if (restrictions.GetRestrictionViolation(classSubject, day, period) != null)
+            {
+                return (false, "place.err.teacherBlocked");
+            }
+
             var slots = Current?.TimeSlots;
             if (slots is not null)
             {
                 bool teacherBusy = slots.Any(ts =>
+                    ts.Id != ignoreTimeSlotId &&
                     ts.ClassSubject.TeacherId == classSubject.TeacherId &&
                     ts.Day == day &&
                     settings.GetClockHour(ts.Class, ts.Hour) == clockHour);
@@ -111,6 +134,7 @@ namespace ScheduleMaker.Web.Services
                 }
 
                 bool classBusy = slots.Any(ts =>
+                    ts.Id != ignoreTimeSlotId &&
                     ts.ClassId == classSubject.ClassId && ts.Day == day && ts.Hour == period);
                 if (classBusy)
                 {
@@ -149,6 +173,40 @@ namespace ScheduleMaker.Web.Services
                 Classroom = classSubject.PreferredClassroom ?? string.Empty,
             });
 
+            _dataService.PersistSchedule(Current, Settings, Label);
+            return (true, null);
+        }
+
+        /// <summary>
+        /// Move a lesson already on the board to another day/hour. Hours left never changes, so this
+        /// is not <see cref="Place"/> plus <see cref="RemoveSlot"/>: it goes through the same
+        /// <see cref="CanPlace"/> rules but excludes the slot itself, and leaves the schedule
+        /// untouched when the move is refused.
+        /// </summary>
+        public (bool Ok, string? Error) MoveSlot(
+            int timeSlotId, DayOfWeek day, int clockHour, SchoolSettings settings)
+        {
+            var slot = Current?.TimeSlots.FirstOrDefault(ts => ts.Id == timeSlotId);
+            if (slot is null)
+            {
+                return (false, "place.err.noSchedule");
+            }
+
+            int period = clockHour - settings.GetStartingHour(slot.Class);
+            if (slot.Day == day && slot.Hour == period)
+            {
+                // Dropped back where it already was.
+                return (true, null);
+            }
+
+            var check = CanPlace(slot.ClassSubject, day, clockHour, settings, timeSlotId);
+            if (!check.Ok)
+            {
+                return check;
+            }
+
+            slot.Day = day;
+            slot.Hour = period;
             _dataService.PersistSchedule(Current, Settings, Label);
             return (true, null);
         }

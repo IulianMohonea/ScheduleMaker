@@ -38,7 +38,11 @@ namespace ProiectOrarV2.Algorithm.Localization
             TeacherNumberHeader = "No.",
             TeacherNameHeader = "Teacher",
             ObservationsLabel = "Notes:",
-            GermanGroupsNote = "German groups in room"
+            GermanGroupsNote = "German groups in room",
+            BlockedLabel = "BLOCKED",
+            BlockedMark = "X",
+            BlockedAllDay = "all day",
+            BlockedNotesLabel = "Blocked:"
         };
     }
 }

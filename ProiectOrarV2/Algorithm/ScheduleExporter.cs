@@ -19,6 +19,9 @@ namespace ProiectOrarV2.Algorithm
     {
         private const int DaysInWeek = 5; // Monday to Friday
         private const string DefaultOutputFolder = @"C:\Users\IulianMohonea\PersonalStuff\Generated Schedules";
+
+        // Fill for an hour somebody blocked, distinct from every subject colour below.
+        private static readonly Color BlockedCellColor = Color.FromArgb(214, 214, 214);
         private readonly SchoolSettings _settings;
         private readonly Translations _translations;
 
@@ -56,7 +59,7 @@ namespace ProiectOrarV2.Algorithm
                 }
 
                 // Create teacher schedule sheet
-                CreateTeacherScheduleSheet(package, schedule);
+                CreateTeacherScheduleSheet(package, schedule, classes);
 
                 // Save the package
                 FileInfo fileInfo = new FileInfo(filePath);
@@ -226,9 +229,15 @@ namespace ProiectOrarV2.Algorithm
                 .Where(ts => ts.ClassId == classEntity.Id)
                 .ToList();
 
-            // Determine hour range
+            // Determine hour range, widened by any blocked period past the last lesson so a block
+            // on the class's final hour still gets a row to be printed in.
             int periodCount = classTimeSlots.Any() ? classTimeSlots.Max(ts => ts.Hour) + 1 : classEntity.MaxHoursPerDay;
-            
+            if (classEntity.BlockedSlots.Count > 0)
+            {
+                periodCount = Math.Max(periodCount, classEntity.BlockedSlots.Max(blocked => blocked.Period) + 1);
+            }
+
+
             // Fill in the timetable
             for (int periodIndex = 0; periodIndex < periodCount; periodIndex++)
             {
@@ -273,7 +282,27 @@ namespace ProiectOrarV2.Algorithm
                         worksheet.Cells[row, col].Style.Fill.PatternType = ExcelFillStyle.Solid;
                         worksheet.Cells[row, col].Style.Fill.BackgroundColor.SetColor(color);
                     }
-                    
+                    else
+                    {
+                        // An hour blocked for this class reads as blocked rather than as a free
+                        // period, so whoever prints the sheet can see why nothing was put there.
+                        var block = classEntity.BlockedSlots
+                            .FirstOrDefault(blocked => blocked.Blocks(day, periodIndex));
+
+                        if (block != null)
+                        {
+                            worksheet.Cells[row, col].Value = string.IsNullOrWhiteSpace(block.Reason)
+                                ? t.BlockedLabel
+                                : $"{t.BlockedLabel}\n{block.Reason}";
+                            worksheet.Cells[row, col].Style.WrapText = true;
+                            worksheet.Cells[row, col].Style.VerticalAlignment = ExcelVerticalAlignment.Top;
+                            worksheet.Cells[row, col].Style.Font.Italic = true;
+                            worksheet.Cells[row, col].Style.Fill.PatternType = ExcelFillStyle.Solid;
+                            worksheet.Cells[row, col].Style.Fill.BackgroundColor.SetColor(BlockedCellColor);
+                        }
+                    }
+
+
                     // Add border to cell
                     worksheet.Cells[row, col].Style.Border.BorderAround(ExcelBorderStyle.Thin);
                 }
@@ -296,7 +325,7 @@ namespace ProiectOrarV2.Algorithm
         /// <summary>
         /// Creates a sheet showing all teachers' schedules
         /// </summary>
-        private void CreateTeacherScheduleSheet(ExcelPackage package, Schedule schedule)
+        private void CreateTeacherScheduleSheet(ExcelPackage package, Schedule schedule, List<Class> classes)
         {
             var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
             var t = _translations;
@@ -309,18 +338,28 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells["A1"].Style.Font.Bold = true;
             worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
-            // Group by teacher
+            // Group by teacher. Keyed by id rather than by the Teacher object, so two graphs that
+            // describe the same teacher can never open two sections for them.
             var teacherSchedules = schedule.TimeSlots
-                .GroupBy(ts => ts.ClassSubject.Teacher)
-                .OrderBy(g => g.Key.Name)
-                .ToList();
+                .GroupBy(ts => ts.ClassSubject.Teacher.Id)
+                .ToDictionary(g => g.Key, g => (Teacher: g.First().ClassSubject.Teacher, Lessons: g.ToList()));
+
+            // A teacher blocked all week may hold no lessons at all, and would otherwise be missing
+            // from the sheet entirely — so the roster is "has lessons" plus "has a blocked hour".
+            foreach (var teacher in BlockedHourExport.CollectTeachers(classes))
+            {
+                if (teacher.Restrictions.Count > 0 && !teacherSchedules.ContainsKey(teacher.Id))
+                {
+                    teacherSchedules[teacher.Id] = (teacher, new List<TimeSlot>());
+                }
+            }
 
             int currentRow = 3;
 
-            foreach (var teacherGroup in teacherSchedules)
+            foreach (var teacherGroup in teacherSchedules.Values.OrderBy(entry => entry.Teacher.Name))
             {
-                var teacher = teacherGroup.Key;
-                
+                var teacher = teacherGroup.Teacher;
+
                 // Teacher name header
                 worksheet.Cells[currentRow, 1].Value = $"{t.TeacherLabel} {teacher.Name}";
                 worksheet.Cells[currentRow, 1, currentRow, 4].Merge = true;
@@ -345,7 +384,7 @@ namespace ProiectOrarV2.Algorithm
 
                 // Lessons sorted by day, then by actual clock hour (period index alone
                 // misorders teachers who mix morning- and afternoon-shift classes).
-                foreach (var lesson in teacherGroup
+                foreach (var lesson in teacherGroup.Lessons
                     .OrderBy(ts => ts.Day)
                     .ThenBy(ts => _settings.GetClockHour(ts.Class, ts.Hour))
                     .ThenBy(ts => ts.Hour))
@@ -354,6 +393,27 @@ namespace ProiectOrarV2.Algorithm
                     worksheet.Cells[currentRow, 2].Value = _settings.FormatPeriodRange(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
+                    currentRow++;
+                }
+
+                // The hours this teacher is blocked for, after their lessons: the reason for a gap
+                // in the timetable belongs on the same sheet as the timetable.
+                foreach (var restriction in teacher.Restrictions
+                    .OrderBy(rule => rule.Day)
+                    .ThenBy(rule => rule.StartClockHour ?? 0))
+                {
+                    worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(restriction.Day);
+                    worksheet.Cells[currentRow, 2].Value = BlockedHourExport.FormatHours(restriction, t);
+                    worksheet.Cells[currentRow, 3].Value = t.BlockedLabel;
+                    worksheet.Cells[currentRow, 4].Value = restriction.Reason ?? string.Empty;
+
+                    using (var range = worksheet.Cells[currentRow, 1, currentRow, 4])
+                    {
+                        range.Style.Font.Italic = true;
+                        range.Style.Fill.PatternType = ExcelFillStyle.Solid;
+                        range.Style.Fill.BackgroundColor.SetColor(BlockedCellColor);
+                    }
+
                     currentRow++;
                 }
 

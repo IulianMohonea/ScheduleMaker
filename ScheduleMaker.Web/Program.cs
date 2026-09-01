@@ -38,6 +38,11 @@ using (var scope = app.Services.CreateScope())
     var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<SchoolMakerDbContext>>();
     using var db = factory.CreateDbContext();
     db.Database.EnsureCreated();
+
+    // EnsureCreated does nothing to a database that already exists, so a property added to an
+    // entity would break every read of that table until the file was deleted. This adds the
+    // columns that appeared since, keeping saved profiles.
+    SchemaUpgrade.Apply(db);
 }
 
 app.UseStaticFiles();

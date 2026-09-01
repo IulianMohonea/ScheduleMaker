@@ -9,15 +9,17 @@
 `ScheduleMaker.Web` is a **Blazor Server** app (classic `AddServerSideBlazor` model, .NET 8) that wraps the `ProiectOrarV2` scheduling engine in a browser UI. It is deliberately a **local, single-user tool**:
 
 - All services are **singletons** — one active profile, one schedule, one edit board shared by every browser tab. This matches the engine, which keeps its selections in the process-wide static `RuntimeSchoolSettings`.
-- No auth, no HTTPS redirection. **One 20-line JS file** (`wwwroot/js/prefs.js`) and one interop call, used solely to write the UI-preferences cookie and flip `<html data-theme>`; everything else, including the file download, is plain HTML (a `<a>` to a minimal-API endpoint).
+- No auth, no HTTPS redirection. **Two small JS files**, both plain `<script>` tags in `_Host.cshtml`: `wwwroot/js/prefs.js` (the app's only interop call — writes the UI-preferences cookie and flips `<html data-theme>`) and `wwwroot/js/dragdrop.js` (the browser-side half of the schedule board's drag-and-drop, § 8 — no interop, no round trips). Everything else, including the file download, is plain HTML (a `<a>` to a minimal-API endpoint).
 - The only bridge to the engine is a `ProjectReference` to `ProiectOrarV2.csproj`; the web app consumes `ProiectOrarV2.Algorithm.*` types directly (no DTO layer) and even stores them as JSON inside the DB.
 
 ## 2. Hosting & persistence (`Program.cs`)
 
 - **SQLite + EF Core 8**, registered via `AddDbContextFactory<SchoolMakerDbContext>` (a factory, because the consumers are singletons).
 - **DB file: `%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db`** — the path is computed in code; there is **no connection string in `appsettings.json`**. Placed outside the repo/output folder on purpose so it survives rebuilds.
-- Schema comes from **`EnsureCreated()` — there are no EF migrations**. Any entity change requires deleting the `.db` file (or introducing migrations first).
+- Schema comes from **`EnsureCreated()` — there are no EF migrations**. `EnsureCreated` builds the schema only when the file does not exist; against an older database it does **nothing**, so a property added to an entity would turn every read of that table into `SQLite Error 1: no such column`.
+- **`Data/SchemaUpgrade.cs` closes that gap** and runs right after `EnsureCreated()` in `Program.cs`. It holds one row per column added since the first release (`Classes.BlockedSlotsJson` so far) with the definition `EnsureCreated` would have given it plus a default, checks `pragma_table_info`, and issues `ALTER TABLE … ADD COLUMN` for whatever is missing. Idempotent, and a no-op on a fresh database. **Adding an entity property means adding a row there** — existing profiles then keep working untouched. Anything not purely additive (renamed/retyped column, new table, changed key) is out of its scope and still means deleting the `.db` file or introducing real migrations. Covered by `SchemaUpgradeTests`, which drops the column to recreate an old database and reads it back.
 - Middleware is minimal: static files → routing → one minimal-API endpoint (`GET /api/profile/export`) → `MapBlazorHub()` → `MapFallbackToPage("/_Host")`.
+- **`appsettings.json` pins `Microsoft.EntityFrameworkCore.Database.Command` to `Warning`.** At the `Information` default EF prints every statement it runs to the console, which buries the app's own output and is slow in its own right (console I/O per statement). Raise it back only to debug a query.
 - `_Host.cshtml` reads the UI-preferences cookie and passes language/theme into the root component, so the page is rendered in the right language from the first byte (§ 6.4).
 - `Date_Reale.xlsx` and `UnireaSettings.json` are linked into the output directory by the csproj, because the engine resolves them relative to the working directory (see `DataPathResolver`).
 - Launch URLs: `https://localhost:62666` / `http://localhost:62667` (`launchSettings.json`).
@@ -30,7 +32,7 @@ A **profile** is a fully isolated saved dataset: the catalog (teachers, classes,
 |---|---|---|
 | `DataProfileEntity` | `Id` (DB-generated) | `Name`, `Description`, timestamps, and **`RunStateJson`** — the whole run state as one JSON blob |
 | `TeacherEntity` | composite `(ProfileId, Id)` | Unavailability and restrictions stored as JSON columns (`UnavailableDaysJson`, `UnavailableHoursJson`, `RestrictionsJson`) |
-| `ClassEntity` | composite `(ProfileId, Id)` | `Profile` (academic track), `IsMorningShift`, `MaxHoursPerDay` |
+| `ClassEntity` | composite `(ProfileId, Id)` | `Profile` (academic track), `IsMorningShift`, `MaxHoursPerDay`, and **`BlockedSlotsJson`** — the periods this class may not be taught in |
 | `SubjectEntity` | composite `(ProfileId, Id)` | `MaxHoursPerDay`, `MinConsecutiveHours`, `PreferDistributedSchedule` |
 | `ClassSubjectEntity` | composite `(ProfileId, Id)` | The teacher↔class↔subject assignment + `NumberOfHoursPerWeek`; also carries `ParallelGroupId` / `SharedLessonGroupId` / `SynchronizedScheduleGroupId` / `DisplayAlias` / `PreferredClassroom` — **persisted but with no editing UI** (they only arrive via Excel import) |
 
@@ -38,7 +40,7 @@ Load-bearing details:
 
 - **`Id` inside a profile is the app-assigned domain id** (`ValueGeneratedNever`); two profiles legitimately reuse id `1`. Uniqueness is the app's job — `SchoolDataService.NextId()` does `max + 1`.
 - **No EF navigation properties** — `ProfileRepository.LoadProfile` rebuilds the object graph by hand into a `GetData` instance (and must first **clear the lists**, because the parameterless `GetData` ctor loads the hardcoded sample data). Dangling references are skipped, not thrown.
-- **Saves are whole-profile delete-and-reinsert inside a transaction** (`SaveProfileData`) — no change tracking, fine at school scale.
+- **Saves are whole-profile delete-and-reinsert inside a transaction** (`SaveProfileData`) — no change tracking. Fine for the edits it was written for (adding a teacher/class/subject, one at a time by hand), but it is **not** cheap: a real workbook is ~1,100 SQL statements and ~200 ms per call, and every one of them is logged. Any edit a user repeats quickly needs a targeted writer instead — `SaveTeacherConstraints` and `SaveClassBlocks` (1–2 statements) are the ones that exist, for blocked hours.
 - `DuplicateProfile` **preserves domain ids** so schedule slots inside the copied run state still resolve.
 - Seeding: an empty DB gets one profile named **`"Default"`**. On startup the active profile is `ListProfiles()[0]` — **alphabetically first, not last-used**.
 
@@ -74,7 +76,8 @@ A whole profile as one indented JSON file, carryable between machines (format `V
 
 Owns the active profile: the `GetData` catalog + `ProfileRunState`. One `_gate` lock guards every mutation; `event Action? ActiveProfileChanged` notifies the layout and pages (deliberately **not** raised by `PersistSchedule`, to avoid a re-broadcast loop).
 
-- **Every edit writes straight through** — each mutator (`AddTeacher`, `AddClass`, `AddSubject`, `AddAssignment`, `Remove*`…) sorts and persists immediately. There is no Save button.
+- **Every edit writes straight through** — each mutator (`AddTeacher`, `AddClass`, `AddSubject`, `AddAssignment`, `Remove*`…) sorts and persists immediately via `PersistData()` (the whole-profile rewrite, § 3). There is no Save button.
+- **Blocked hours are the exception, deliberately**: `BlockTeacherHour` / `UnblockTeacherHour` / `BlockClassPeriod` / `UnblockClassPeriod` write only the row they changed (`ProfileRepository.SaveTeacherConstraints` / `SaveClassBlocks`) and raise **no** `ActiveProfileChanged`. Blocking is a fast, repeated gesture and it only ever changes one JSON column; going through `PersistData()` cost ~1,100 statements and made a click take seconds. Nothing else needs the event — the page repaints from its own click handler.
 - Removals cascade through assignments and then call `PruneScheduleForData()`, dropping orphaned schedule slots.
 - Data sources: `ImportFromProject()` (resolves `Date_Reale.xlsx`, forces `UnireaSettings`, resets the schedule; falls back to the built-in sample data), `ImportFromExcelAsync` (spools the upload to a temp file because `GetData` only reads paths; 20 MB cap), `Clean()` (empty catalog). Each records the import's warnings on the run state (§ 4) and, apart from the project workbook, leaves the hour settings at their defaults.
 - **`CloneDataForGeneration()` is what generation consumes** — a fresh `LoadProfile` of the active profile, sorted, with the stored import warnings put back on it. It must be a copy: the legacy engine writes `ClassSubject.ScheduledHours` into the graph it is handed, and `Data` is the graph every editor page is bound to. Reloading from SQLite is safe precisely because every edit writes through immediately.
@@ -100,8 +103,9 @@ Owns the active profile: the `GetData` catalog + `ProfileRunState`. One `_gate` 
 Mirrors `SchoolDataService.ActiveSchedule` on profile change; `Set(...)` persists through `PersistSchedule`. For the editor:
 
 - `EnsureEditable(settings, required, newScheduleLabel)` creates an empty `Schedule` when none exists; **the caller supplies the label** (the Schedule page passes the translated `schedule.manualLabel`) because it is stored with the schedule and later shown verbatim.
-- `CanPlace(cs, day, clockHour, settings)` — non-mutating check: shift window, teacher double-booking, class double-booking. **It does not check teacher unavailability/restrictions** — those are only honoured by the solver.
+- `CanPlace(cs, day, clockHour, settings, ignoreTimeSlotId = null)` — non-mutating check: shift window, **blocked hours**, teacher double-booking, class double-booking. `ignoreTimeSlotId` leaves one slot out of the busy checks, so a lesson being moved never collides with itself. The blocked-hour check runs through `TeacherRestrictionHelper`, the same authority both engines use, so the editor refuses exactly what the solver would: the class's `BlockedSlots` (`place.err.classBlocked`) and then the teacher's restrictions and unavailable days/hours (`place.err.teacherBlocked`).
 - `Place` re-checks and persists; `RemoveSlot` removes by id.
+- `MoveSlot(timeSlotId, day, clockHour, settings)` relocates a lesson already on the board. It is **not** `RemoveSlot` + `Place`: hours left is unchanged by a move, so the hours-left gate never applies, and a refused move leaves the schedule untouched. It re-checks through `CanPlace` with itself excluded, and a drop back onto its own cell is a silent no-op.
 - On failure both return **`Error` as a `UiStrings` key**, not a sentence (`place.err.*`) — see § 6.4.
 
 ### 6.4 `UiPreferences` — interface language & light/dark theme
@@ -150,6 +154,12 @@ The **only scoped service** in the app (one per Blazor circuit); everything else
 
 The data pages share a sub-nav (`Shared/DataSubNav.razor`); `Shared/MainLayout.razor` carries the profile switcher, page zoom, and top nav, re-rendering on `ActiveProfileChanged`.
 
+> **`/schedule` runs full-width.** `MainLayout` stamps a `wide` class on `.page` for the routes in its `WideRoutes` list (currently just `schedule`), and `.page.wide` drops the 1100px `max-width` and trims the chrome around the grid — smaller title, tighter nav/panels, and `.scroll` capped at `calc(100vh - 220px)` instead of a flat `480px`, so the timetable grows with the window. 1100px is a *reading* measure and the timetable is ~40 columns wide, which is the whole reason for the split; every other page keeps the narrow column. The control cluster is held back to 1100px (`.page.wide .panel-row`) because only the grid benefits from more width. Timetable `thead` cells are `position: sticky` against `.scroll` — the master grid's head is two rows, so the day row carries a fixed `height: 24px` purely so the hour row below it has a known `top` offset, and the rowspan corner cell is sticky in both directions with a higher `z-index` than either. Adding a route to `WideRoutes` is the whole opt-in.
+
+> **At 100% zoom the whole week always fits — that is a contract, not a happy accident.** The master table is `table-layout: fixed; width: 100%`, and its per-column preference (`--col-min`, 26px) is wrapped in `min-width: min(100%, calc(var(--row-head-w) + var(--cols) * var(--col-min)))`. `--cols` is set inline by `ScheduleView` as `Days.Length * hours.Count`. Making it a bare `calc(...)` floor instead is the trap: real data is `--cols: 60` (five days over the twelve hours the two shifts span between them), which floors the table at 1720px and pushes Thursday and Friday off a 1366px screen. Wrapped in `min()` the preference applies only when the window can afford it, and columns share what there is when it can't — so a two-shift week reads as ~19px columns at 1366px rather than as three and a half days. **Zooming in is how you read a cramped grid**: `zoom` scales the block past the viewport and the page scrolls sideways, so seeing fewer days is expected above 100%. The guarantee is about 100% only. On the wide page the master grid's inherited `0.3rem` cell padding also drops to 1px — at these column widths it was taking two thirds of a column.
+
+> The **Snapshots panel starts folded** (`_snapshotsOpen`, a field so it survives re-render) — it was the biggest block of chrome between the page top and the grid, and it is an occasional action. Its heading is the toggle and the fold badge shows the snapshot count while closed, so nothing is hidden without a trace.
+
 > The **Data Management** tab is a plain `<a>` with a hand-computed `active` class, not a `NavLink`: its section is several *flat* routes (`data`, `teachers`, `classes`, `subjects`, `hours` — listed in `DataSectionRoutes`), and a `NavLink href="data"` matches only the first, so the tab went dark the moment you opened Teachers/Classes/Subjects. Adding a page to the sub-nav means adding its route there too. `MainLayout` subscribes to `LocationChanged` because no `NavLink` is watching the URL on that tab's behalf. Its top-right corner (`.corner-prefs`) holds the two per-viewer toggles — **language (🌐 Română / English) and theme (☀️ Luminos / 🌙 Întunecat)**, each a single pill showing the setting in force with the action in its tooltip (§ 6.4).
 
 ## 8. The schedule editor (`ScheduleView.razor`)
@@ -168,16 +178,21 @@ A board is a **palette of post-its** plus a drop grid:
 - `pi-main` / `pi-alt` are **layout roles, not fields** — which value goes where depends on the board. The `.for-class` modifier widens the tile, since subject and teacher names are longer than a class code.
 - Post-its show remaining hours (`NumberOfHoursPerWeek − PlacedHours`) and are disabled when exhausted; colour comes from an 8-colour palette indexed by `subjectId % 8` (a light and a dark set, § 6.4) so a subject keeps its colour.
 - Two gestures both funnel into one `Place(...)`, which resolves the dragged/selected post-it through `BoardClassSubjects()` — whichever board is open. Placement itself is unchanged: `ScheduleState.CanPlace` / `Place` is still the single authority, so both boards enforce the same three rules.
-- While a post-it is selected, **cells that can't take it shade red**; errors render inline in the exact cell. Placed lessons get a `×` remove button.
+- **Placed lessons are draggable too**, and a drop on another cell is a *move* (`OnSlotDragStart` → `MoveSlot`), not a delete-and-re-place. `_dragSlotId` marks it as a move; `_dragClassSubjectId` marks a new placement from the palette. `OnDragEnd` clears both, so a cancelled drag leaves nothing behind.
+- ⚠️ **The drag only works because of `wwwroot/js/dragdrop.js`.** `@ondragover:preventDefault="true"` on the drop cell is *not* enough on its own and was silently doing nothing: Blazor's `EventDelegator.setPreventDefault` only records a flag on the element, and the `document.addEventListener` that reads that flag is registered **only for event names that have a real `@on…` handler somewhere on the page**. With no `@ondragover` handler, no `dragover` listener exists, the default "not a drop target" action stands, and `drop` never fires — the board looked click-to-place-only. Adding a handler would fix it and send a SignalR round trip on every pointer move of every drag, so the `preventDefault` (plus the `dataTransfer.setData` Firefox demands before it will start a drag at all, which a serialized `DragEventArgs` cannot do) lives in that one script instead. `@ondragstart` / `@ondrop` / `@ondragend` stay on the server; the JS knows nothing about the rules.
+- **Cells that can't take the post-it shade red** — `PendingPlacement()` picks what the shading is answering for: the post-it under the cursor while a drag is in flight, otherwise the selected one. A lesson being moved is checked with itself excluded (`CanPlace`'s `ignoreTimeSlotId`), so the cell it came from doesn't read as occupied by it. Errors render inline in the exact cell that refused the drop, for a move as for a placement.
+- The `×` remove button on a placed lesson **must keep its `z-index`**: `pi-main` / `pi-alt` are absolutely positioned and come later in the markup, so without it the lesson's own name paints over the button and swallows the click.
 - `ClassBoardHours` deliberately uses `MaxHoursPerDay`, **not** `GetScheduleWindowPeriods` — the latter stretches an afternoon class to the end of the shared room timeline and would draw rows nobody teaches in. Placement into those extra periods is still legal; the grid just doesn't offer them.
-- The **Snapshots** panel saves/restores/deletes named checkpoints; **"Fresh schedule"** clears the live schedule but keeps snapshots.
+- **Clicking an empty cell with no post-it selected blocks that hour** (it used to do nothing at all). A small form opens in the cell for an optional reason; *Block* writes it through `SchoolDataService.BlockTeacherHour` / `BlockClassPeriod`. **Which board you are on decides the owner** — teacher board blocks the teacher (a `TeacherRestriction`, in clock hours), class board blocks the class (a `ClassBlockedSlot`, in periods). Blocks are **catalog facts, not schedule annotations**: they survive "Fresh schedule" and regeneration, travel in an exported profile, and are HARD under *both* engines — see [FIXED_HOURS.md § 5](FIXED_HOURS.md#5-blocked-hours--the-inverse-of-a-pin).
+- A blocked cell shows a grey `BLOCKED` tile with the reason and a `×` that lifts it. The `×` removes the **whole** restriction covering that hour (a multi-hour imported one goes as a unit), which its tooltip names first. A cell holding a lesson, or already blocked, does not offer the form. `ClassBoardHours` and `GetHourRange` are **widened by blocked hours**, so shrinking `MaxHoursPerDay` after blocking can't strand a block off-grid with no `×` to reach it. The read-only overview marks blocked cells with the reason as a tooltip; the Classroom perspective marks none, a classroom being derived rather than an entity.
+- The **Snapshots** panel saves/restores/deletes named checkpoints; **"Fresh schedule"** clears the live schedule but keeps snapshots — and keeps blocked hours too, which are not part of the schedule.
 - The read-only master grid shows one row per teacher/class/classroom with sticky row headers; hour range derives from each class's shift start + `MaxHoursPerDay`, widened by the schedule's own hours. Days are hardcoded **Monday–Friday**.
 - **Hour labels are ringing times, never bare hours.** The class board uses `FormatClassClockHour` (one class, one shift, so the minute is unambiguous). The master grid and the teacher board share an axis that carries both shifts, so they go through `AxisHourLabels`: one time when the shifts agree on the minute, otherwise the minute of whichever shift actually reaches that hour (`ShiftCovers` — its classes' `MaxHoursPerDay` day, widened by placed slots), and **both times stacked** on the rows where the two shifts overlap. `SchoolSettings.FormatAxisHour`'s bare-hour fallback is therefore only reachable from the Excel exporter.
 
 ## 9. Known gotchas
 
 1. **Generation runs on the profile catalog** (§ 6.2) — the imported-and-edited data, not a workbook. An empty profile refuses to generate rather than falling back to sample data. The catalog reaches the engine as a **copy**, so a run never writes `ScheduledHours` into the graph the UI is bound to; hand generation `Data` directly and it would.
-2. **Manual placements are HARD only under OR-Tools**; Legacy drops them (with a warning).
+2. **Manual placements are HARD only under OR-Tools**; Legacy drops them (with a warning). **Blocked hours are the exception** — both engines honour those, because they are enforced in `TeacherRestrictionHelper` rather than as pins.
 3. **No migrations** — schema changes require deleting `%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db`.
 4. **Excel export path is hardcoded** in `ProiectOrarV2/Algorithm/ScheduleExportBatch.cs`.
 5. **Process-wide static `RuntimeSchoolSettings`** + singleton services → not safe for concurrent users/tabs.
@@ -186,7 +201,8 @@ A board is a **palette of post-its** plus a drop grid:
 8. `Index.razor`'s data-source line is misleading — `UsingExcel` resets to `false` on every profile load, so it always reports built-in sample data.
 9. The grouping fields on assignments (`ParallelGroupId`, `SharedLessonGroupId`, `SynchronizedScheduleGroupId`, `DisplayAlias`, `PreferredClassroom`) round-trip through the DB and bundle files but are only populated by Excel import.
 10. `DataPathResolver` searches the current directory and `AppContext.BaseDirectory` and walks **upwards through parents** — a stray `Date_Reale.xlsx` higher in the tree can win.
-11. **UI language and theme are per browser, not per profile** (a cookie, § 6.4) — they are not in the DB and not in a profile bundle. Engine-produced text stays English in both languages, and a new CSS rule with a hardcoded colour will not follow the theme switch.
+11. **A Blazor `@on{event}:preventDefault` with no matching `@on{event}` handler is a no-op** — it sets a flag nothing reads, because the document listener is only registered for events that have a real handler. This is why the board's drag-and-drop needs `dragdrop.js` (§ 8); the same trap applies to any new drop zone.
+12. **UI language and theme are per browser, not per profile** (a cookie, § 6.4) — they are not in the DB and not in a profile bundle. Engine-produced text stays English in both languages, and a new CSS rule with a hardcoded colour will not follow the theme switch.
 
 ## 10. Source-file map
 
@@ -195,6 +211,7 @@ A board is a **palette of post-its** plus a drop grid:
 | `Program.cs` | Hosting, SQLite path + `EnsureCreated`, singleton DI, `GET /api/profile/export` |
 | `Data/Entities.cs` | Profile + catalog row types (JSON columns for lists) |
 | `Data/SchoolMakerDbContext.cs` | DbSets, composite `(ProfileId, Id)` keys |
+| `Data/SchemaUpgrade.cs` | Adds columns that appeared after a database was created, so an older `.db` keeps working (§ 2) |
 | `Data/ProfileRepository.cs` | Row ↔ `GetData` mapping, profile CRUD, delete-and-reinsert saves, bundle export/import |
 | `Data/ProfileRunState.cs` | The run-state blob: settings, schedule (`SlotState`), snapshots |
 | `Data/ProfileBundle.cs` | Portable profile file format (v1), validation ladder, filename helper, `Counts()` for the summary line |
@@ -202,15 +219,16 @@ A board is a **palette of post-its** plus a drop grid:
 | `Services/UiPreferences.cs` | Scoped: the viewer's language/theme, `T(...)`, cookie write via interop |
 | `Services/UiStrings.cs` | The whole UI text table, Romanian + English, and `UiLanguage` |
 | `Services/DataSourceInfo.cs` | "Where the data came from", as a key + args instead of a sentence |
-| `wwwroot/js/prefs.js` | The app's only JS: write the preferences cookie, flip `<html data-theme>` |
+| `wwwroot/js/prefs.js` | The one interop call: write the preferences cookie, flip `<html data-theme>` |
+| `wwwroot/js/dragdrop.js` | Browser-side half of the board's drag-and-drop: `dragover` preventDefault + `dataTransfer.setData`. No interop; the rules stay on the server |
 | `Services/SchoolDataService.cs` | Active profile hub: catalog mutations, data sources, snapshots, persistence |
 | `Services/ScheduleGenerationService.cs` | Web bridge to the engine: settings statics, pins, generate, export |
 | `Services/ScheduleGenerationResult.cs` | Generation result DTO + `ScheduleSlotRow` |
-| `Services/ScheduleStateService.cs` | Shared viewed/edited schedule; `CanPlace` / `Place` / `RemoveSlot` |
+| `Services/ScheduleStateService.cs` | Shared viewed/edited schedule; `CanPlace` / `Place` / `MoveSlot` / `RemoveSlot` |
 | `Pages/*.razor` | See § 7 |
 | `Shared/MainLayout.razor` | Profile switcher, page zoom, top nav, the corner language/theme toggles |
 | `Shared/LocalizedComponentBase.cs` | Base for every component with translated text: injects `Prefs`, repaints on `Changed` |
-| `wwwroot/css/site.css` | The app's entire styling (hand-written, no frameworks, no JS) |
+| `wwwroot/css/site.css` | The app's entire styling (hand-written, no frameworks, no JS), including the `.page.wide` full-window layout the timetable uses |
 
 ## See also
 

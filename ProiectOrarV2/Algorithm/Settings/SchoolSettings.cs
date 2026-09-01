@@ -5,15 +5,16 @@ namespace ProiectOrarV2.Algorithm.Settings
     public class SchoolSettings
     {
         public int StartingHourMorning { get; set; } = 7;
-        public int StartingHourAfternoon { get; set; } = 13;
+        public int StartingHourAfternoon { get; set; } = 11;
 
         // Minutes past the hour at which each shift's first lesson begins, so a school that rings at
         // 07:30 can say so. These are **labels only**: the solver's timeline is the integer period
         // axis below, and a shift's minute offset moves every one of that shift's periods by the same
-        // amount, so it cannot change which placements are legal. Default 0, which is also what an
-        // older settings file or a stored profile without these fields deserialises to.
-        public int StartingMinuteMorning { get; set; }
-        public int StartingMinuteAfternoon { get; set; }
+        // amount, so it cannot change which placements are legal. Both shifts default to :30, so the
+        // out-of-the-box day reads 07:30 / 11:30; a settings file or stored profile that omits them
+        // deserialises to 0, i.e. whole hours.
+        public int StartingMinuteMorning { get; set; } = 30;
+        public int StartingMinuteAfternoon { get; set; } = 30;
 
         // Length, in periods, of the shared morning+afternoon room timeline. The afternoon shift
         // is allowed to extend this far past the morning start so an afternoon class can begin

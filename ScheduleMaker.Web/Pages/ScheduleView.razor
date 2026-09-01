@@ -15,6 +15,25 @@
     var hours = Enumerable.Range(firstHour, Math.Max(0, lastHour - firstHour + 1)).ToList();
     var editTeacher = EditTeacher();
     var editClass = EditClass();
+
+    // The "block this hour" form, declared once and rendered into whichever cell asked for it. Both
+    // boards need it and it is only ever open in one cell, so it is a template rather than markup
+    // duplicated per board. Clicks inside must not bubble — the cell's own handler would treat them
+    // as another cell click and close the form again.
+    RenderFragment blockEditor =
+        @<div class="block-editor" @onclick:stopPropagation="true">
+            <input placeholder="@Prefs.T("block.reasonPlaceholder")"
+                   aria-label="@Prefs.T("block.reason")"
+                   @bind="_blockReason" @bind:event="oninput" />
+            <div class="block-actions">
+                <button class="primary" @onclick="ConfirmBlock" @onclick:stopPropagation="true">
+                    @Prefs.T("block.confirm")
+                </button>
+                <button class="secondary" @onclick="CloseBlockEditor" @onclick:stopPropagation="true">
+                    @Prefs.T("block.cancel")
+                </button>
+            </div>
+        </div>;
 }
 
 <div class="panel-row">
@@ -85,7 +104,17 @@
 </div>
 
 <div class="panel">
-    <h3>@Prefs.T("schedule.snapshots")</h3>
+    @* Folded by default: on a short or narrow window this panel was the biggest thing standing
+       between the page top and the timetable, and snapshots are an occasional action. Nothing is
+       removed — the header is the toggle, and the state survives re-renders because it is a field. *@
+    <button type="button" class="panel-fold" @onclick="() => _snapshotsOpen = !_snapshotsOpen"
+            title="@Prefs.T(_snapshotsOpen ? "common.collapse" : "common.expand")">
+        <span class="fold-caret">@(_snapshotsOpen ? "▾" : "▸")</span>
+        <span class="fold-title">@Prefs.T("schedule.snapshots")</span>
+        <span class="fold-count">@DataService.Snapshots.Count</span>
+    </button>
+    @if (_snapshotsOpen)
+    {
     <p class="list-warn">@Prefs.T("schedule.snapshotsHelp")</p>
     <div class="controls">
         <div class="field">
@@ -119,6 +148,7 @@
             </button>
         }
     </div>
+    }
     @if (!string.IsNullOrWhiteSpace(_snapshotMessage))
     {
         <p class="list-warn">@_snapshotMessage</p>
@@ -137,16 +167,18 @@
             <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
         </div>
         <p class="list-warn">@Prefs.T("schedule.boardHelp")</p>
+        <p class="list-warn board-help-compact">@Prefs.T("block.hintTeacher")</p>
         <div class="palette">
             @foreach (var cs in editTeacher.ClassSubjects)
             {
                 var left = HoursLeft(cs);
                 var usable = left > 0;
-                <div class="postit @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "")"
+                <div class="postit @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
                      draggable="@(usable ? "true" : "false")"
                      style="background:@SubjectColor(cs.SubjectId)"
                      @onclick="() => OnPostitClick(cs.Id)"
-                     @ondragstart="() => OnDragStart(cs.Id)">
+                     @ondragstart="() => OnDragStart(cs.Id)"
+                     @ondragend="OnDragEnd">
                     <div class="pi-main">@cs.Class.Name</div>
                     <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
                     <div class="pi-alt" title="@cs.Subject.Name">@cs.Subject.Name</div>
@@ -158,6 +190,7 @@
     var selectedCs = _selectedClassSubjectId is null
         ? null
         : editTeacher.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
+    var pendingTeacher = PendingPlacement();
 
     <div class="panel">
         <h3>@Prefs.T("schedule.boardWeek", editTeacher.Name)</h3>
@@ -195,20 +228,46 @@
                             @foreach (var day in Days)
                             {
                                 var placed = BoardSlots(editTeacher.Id, day, hour);
-                                var invalid = selectedCs is not null
-                                    && !ScheduleState.CanPlace(selectedCs, day, hour, ActiveSettings).Ok;
+                                var block = TeacherBlockAt(editTeacher, day, hour);
+                                var invalid = IsRefused(pendingTeacher, day, hour);
                                 var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
-                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "")"
+                                // `drop` only fires on a cell whose dragover was preventDefault-ed, and
+                                // wwwroot/js/dragdrop.js is what does that. Not @ondragover:preventDefault
+                                // here: it records a flag no listener ever reads unless an @ondragover
+                                // handler exists, and such a handler would round trip to the server on
+                                // every pointer move of every drag.
+                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "") @(block is not null ? "blocked" : "")"
                                     @onclick="() => OnCellClick(day, hour)"
-                                    @ondragover:preventDefault="true"
                                     @ondrop="() => OnDrop(day, hour)">
                                     @foreach (var slot in placed)
                                     {
-                                        <div class="postit placed" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
-                                            <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                        <div class="postit placed @(_dragSlotId == slot.Id ? "dragging" : "")"
+                                             draggable="true"
+                                             style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
+                                             title="@Prefs.T("schedule.moveSlot")"
+                                             @ondragstart="() => OnSlotDragStart(slot.Id)"
+                                             @ondragend="OnDragEnd">
+                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-main">@slot.Class.Name</div>
                                             <div class="pi-alt">@slot.ClassSubject.Subject.Name</div>
                                         </div>
+                                    }
+                                    @if (block is not null)
+                                    {
+                                        @* The × lifts the whole restriction covering this hour, so its
+                                           tooltip names the range that will go, not just this cell. *@
+                                        <div class="postit blocked">
+                                            <button class="pi-remove" draggable="false"
+                                                    @onclick="() => UnblockTeacherHour(editTeacher.Id, day, hour)"
+                                                    @onclick:stopPropagation="true"
+                                                    title="@Prefs.T("block.unblockRange", Prefs.Day(block.Day), RestrictionRangeText(block))">×</button>
+                                            <div class="pi-main">@Prefs.T("block.badge")</div>
+                                            <div class="pi-alt" title="@block.Reason">@BlockReasonText(block.Reason)</div>
+                                        </div>
+                                    }
+                                    @if (IsBlockEditorOpen(day, hour))
+                                    {
+                                        @blockEditor
                                     }
                                     @if (showError)
                                     {
@@ -235,16 +294,18 @@ else if (editClass is not null)
             <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
         </div>
         <p class="list-warn">@Prefs.T("schedule.boardHelpClass")</p>
+        <p class="list-warn board-help-compact">@Prefs.T("block.hintClass")</p>
         <div class="palette">
             @foreach (var cs in editClass.ClassSubjects)
             {
                 var left = HoursLeft(cs);
                 var usable = left > 0;
-                <div class="postit for-class @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "")"
+                <div class="postit for-class @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
                      draggable="@(usable ? "true" : "false")"
                      style="background:@SubjectColor(cs.SubjectId)"
                      @onclick="() => OnPostitClick(cs.Id)"
-                     @ondragstart="() => OnDragStart(cs.Id)">
+                     @ondragstart="() => OnDragStart(cs.Id)"
+                     @ondragend="OnDragEnd">
                     <div class="pi-main" title="@cs.Subject.Name">@cs.Subject.Name</div>
                     <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
                     <div class="pi-alt" title="@cs.Teacher.Name">@cs.Teacher.Name</div>
@@ -256,6 +317,7 @@ else if (editClass is not null)
     var selectedClassCs = _selectedClassSubjectId is null
         ? null
         : editClass.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
+    var pendingClass = PendingPlacement();
 
     <div class="panel">
         <h3>@Prefs.T("schedule.boardWeek", editClass.Name)</h3>
@@ -286,20 +348,44 @@ else if (editClass is not null)
                             @foreach (var day in Days)
                             {
                                 var placed = ClassBoardSlots(editClass.Id, day, hour);
-                                var invalid = selectedClassCs is not null
-                                    && !ScheduleState.CanPlace(selectedClassCs, day, hour, ActiveSettings).Ok;
+                                var block = ClassBlockAt(editClass, day, hour);
+                                var invalid = IsRefused(pendingClass, day, hour);
                                 var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
-                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "")"
+                                // `drop` only fires on a cell whose dragover was preventDefault-ed, and
+                                // wwwroot/js/dragdrop.js is what does that. Not @ondragover:preventDefault
+                                // here: it records a flag no listener ever reads unless an @ondragover
+                                // handler exists, and such a handler would round trip to the server on
+                                // every pointer move of every drag.
+                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "") @(block is not null ? "blocked" : "")"
                                     @onclick="() => OnCellClick(day, hour)"
-                                    @ondragover:preventDefault="true"
                                     @ondrop="() => OnDrop(day, hour)">
                                     @foreach (var slot in placed)
                                     {
-                                        <div class="postit for-class placed" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
-                                            <button class="pi-remove" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                        <div class="postit for-class placed @(_dragSlotId == slot.Id ? "dragging" : "")"
+                                             draggable="true"
+                                             style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
+                                             title="@Prefs.T("schedule.moveSlot")"
+                                             @ondragstart="() => OnSlotDragStart(slot.Id)"
+                                             @ondragend="OnDragEnd">
+                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-main">@slot.ClassSubject.Subject.Name</div>
                                             <div class="pi-alt" title="@slot.ClassSubject.Teacher.Name">@slot.ClassSubject.Teacher.Name</div>
                                         </div>
+                                    }
+                                    @if (block is not null)
+                                    {
+                                        <div class="postit for-class blocked">
+                                            <button class="pi-remove" draggable="false"
+                                                    @onclick="() => UnblockClassPeriod(editClass, day, hour)"
+                                                    @onclick:stopPropagation="true"
+                                                    title="@Prefs.T("block.unblock")">×</button>
+                                            <div class="pi-main">@Prefs.T("block.badge")</div>
+                                            <div class="pi-alt" title="@block.Reason">@BlockReasonText(block.Reason)</div>
+                                        </div>
+                                    }
+                                    @if (IsBlockEditorOpen(day, hour))
+                                    {
+                                        @blockEditor
                                     }
                                     @if (showError)
                                     {
@@ -347,7 +433,9 @@ else
                 <p class="list-warn">@Prefs.T("schedule.overviewHint")</p>
             }
             <div class="scroll">
-                <table class="timetable master">
+                @* --cols is what lets the stylesheet fit the grid to the window: see
+                   table.timetable.master in site.css. *@
+                <table class="timetable master" style="--cols:@(Days.Length * hours.Count)">
                     <thead>
                         <tr>
                             <th rowspan="2" class="row-head-col">@PerspectiveLabel()</th>
@@ -376,6 +464,11 @@ else
                     <tbody>
                         @foreach (var row in rows)
                         {
+                            @* Resolved once per row: the blocked-hour lookup below runs per cell,
+                               and scanning the teacher/class list inside that loop would be a scan
+                               per cell of the grid. *@
+                            var rowTeacher = RowTeacher(row.Key);
+                            var rowClass = RowClass(row.Key);
                             <tr>
                                 <th class="row-head">
                                     @if (_perspective == Perspective.Classroom)
@@ -386,8 +479,9 @@ else
                                     {
                                         @* The overview doubles as the way in: clicking a name opens
                                            that teacher's / class's own board, hours palette and all. *@
+                                        @* The name leads the tooltip because the column clips it. *@
                                         <button class="row-head-link" @onclick="() => OpenBoard(row.Key)"
-                                                title="@Prefs.T(_perspective == Perspective.Teacher ? "schedule.openTeacherBoard" : "schedule.openClassBoard")">
+                                                title="@($"{row.Label} — {Prefs.T(_perspective == Perspective.Teacher ? "schedule.openTeacherBoard" : "schedule.openClassBoard")}")">
                                             @row.Label
                                         </button>
                                     }
@@ -397,15 +491,26 @@ else
                                     @foreach (var hour in hours)
                                     {
                                         var cellSlots = SlotsAt(row.Key, day, hour);
+                                        var rowBlock = RowBlockReason(rowTeacher, rowClass, day, hour);
                                         <td class="tt-cell @(hour == firstHour ? "day-start" : "")">
                                             @foreach (var slot in cellSlots)
                                             {
-                                                <div class="cell-lesson" style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
-                                                    @foreach (var line in CellLines(slot))
+                                                @* Read once: the tooltip spells out what the cell
+                                                   itself may have had to cut short. *@
+                                                var lines = CellLines(slot).ToList();
+                                                <div class="cell-lesson" title="@string.Join(" · ", lines.Select(line => line.Text))"
+                                                     style="background:@SubjectColor(slot.ClassSubject.SubjectId)">
+                                                    @foreach (var line in lines)
                                                     {
                                                         <div class="@line.Css">@line.Text</div>
                                                     }
                                                 </div>
+                                            }
+                                            @if (rowBlock is not null)
+                                            {
+                                                @* The overview is read-only, so a block is a marker here;
+                                                   the reason rides along as the tooltip. *@
+                                                <div class="cell-blocked" title="@rowBlock">@Prefs.T("block.badge")</div>
                                             }
                                         </td>
                                     }
@@ -452,10 +557,21 @@ else
     private string _editTeacherKey = string.Empty;
     private string _editClassKey = string.Empty;
     private int? _dragClassSubjectId;
+    // A lesson already on the board, being dragged to another cell (a move, not a new placement).
+    private int? _dragSlotId;
     private int? _selectedClassSubjectId;
     private string? _message;
     private DayOfWeek? _errorDay;
     private int? _errorHour;
+
+    // The cell whose "block this hour" form is open, and the reason being typed into it. Only one
+    // is ever open; the coordinates are the cell's own (a clock hour on either board).
+    private DayOfWeek? _blockDay;
+    private int? _blockHour;
+    private string _blockReason = string.Empty;
+
+    // Snapshots panel starts folded so the grid begins higher up the page; see the markup.
+    private bool _snapshotsOpen;
 
     private string _snapshotName = string.Empty;
     private string _selectedSnapshotKey = string.Empty;
@@ -469,6 +585,13 @@ else
 
     private sealed record RowOption(string Key, string Label);
     private sealed record CellLine(string Text, string Css);
+
+    /// <summary>
+    /// The post-it the red shading is answering for: the one under the cursor mid-drag, or the
+    /// selected one when nothing is being dragged. <c>IgnoreSlotId</c> is set when a placed lesson
+    /// is being moved, so its own cell doesn't read as occupied by itself.
+    /// </summary>
+    private sealed record Pending(ClassSubject? Subject, int? IgnoreSlotId);
 
     private SchoolSettings ActiveSettings => ScheduleState.Settings ?? DataService.Settings;
 
@@ -566,6 +689,7 @@ else
         _editTeacherKey = string.Empty;
         _editClassKey = string.Empty;
         _selectedClassSubjectId = null;
+        OnDragEnd();
         _message = null;
     }
 
@@ -575,6 +699,7 @@ else
     {
         ClearError();
         _selectedClassSubjectId = null;
+        OnDragEnd();
 
         if (_perspective == Perspective.Teacher)
         {
@@ -590,6 +715,7 @@ else
     {
         ClearError();
         _selectedClassSubjectId = null;
+        OnDragEnd();
         _editTeacherKey = string.Empty;
         _editClassKey = string.Empty;
     }
@@ -719,10 +845,66 @@ else
             }
         }
 
+        // Widened by blocked periods too: lowering MaxHoursPerDay after an hour was blocked would
+        // otherwise leave the block off the board, with no × to lift it by.
+        foreach (var blocked in classEntity.BlockedSlots)
+        {
+            int clockHour = settings.GetClockHour(classEntity, blocked.Period);
+            first = Math.Min(first, clockHour);
+            last = Math.Max(last, clockHour);
+        }
+
         return Enumerable.Range(first, Math.Max(1, last - first + 1)).ToList();
     }
 
-    private void OnDragStart(int classSubjectId) => _dragClassSubjectId = classSubjectId;
+    private void OnDragStart(int classSubjectId)
+    {
+        ClearError();
+        _dragSlotId = null;
+        _dragClassSubjectId = classSubjectId;
+    }
+
+    // Dragging a lesson that is already on the board moves it. The palette isn't involved, so hours
+    // left never changes — which is why this is a move and not a remove plus a fresh placement.
+    private void OnSlotDragStart(int timeSlotId)
+    {
+        ClearError();
+        _dragClassSubjectId = null;
+        _dragSlotId = timeSlotId;
+    }
+
+    // Fires whether the drag was dropped, cancelled, or released outside the grid, so the red
+    // shading never outlives the gesture.
+    private void OnDragEnd()
+    {
+        _dragClassSubjectId = null;
+        _dragSlotId = null;
+    }
+
+    // What the cells are shading against. A drag wins over a selection: while one is in flight it is
+    // the post-it the user is actually aiming.
+    private Pending PendingPlacement()
+    {
+        if (_dragSlotId is not null)
+        {
+            var slot = ScheduleState.Current?.TimeSlots.FirstOrDefault(ts => ts.Id == _dragSlotId);
+            return new Pending(slot?.ClassSubject, _dragSlotId);
+        }
+
+        int? pendingId = _dragClassSubjectId ?? _selectedClassSubjectId;
+        if (pendingId is null)
+        {
+            return new Pending(null, null);
+        }
+
+        return new Pending(BoardClassSubjects().FirstOrDefault(c => c.Id == pendingId), null);
+    }
+
+    // Same authority the drop itself goes through, so a cell is never shaded green and then refused.
+    private bool IsRefused(Pending pending, DayOfWeek day, int clockHour) =>
+        pending.Subject is not null
+        && !ScheduleState.CanPlace(
+            pending.Subject, day, clockHour, ActiveSettings, pending.IgnoreSlotId).Ok;
 
     // Selecting a post-it lets you click an empty cell to place it (alternative to dragging).
     private void OnPostitClick(int classSubjectId)
@@ -736,6 +918,7 @@ else
         _message = null;
         _errorDay = null;
         _errorHour = null;
+        CloseBlockEditor();
     }
 
     private void SetCellError(DayOfWeek day, int hour, string? message)
@@ -747,18 +930,47 @@ else
 
     private void OnDrop(DayOfWeek day, int clockHour)
     {
+        var draggedSlotId = _dragSlotId;
         var draggedId = _dragClassSubjectId;
-        _dragClassSubjectId = null;
+        OnDragEnd();
+
+        if (draggedSlotId is not null)
+        {
+            MoveSlot(draggedSlotId.Value, day, clockHour);
+            return;
+        }
+
         Place(draggedId, day, clockHour);
     }
 
     private void OnCellClick(DayOfWeek day, int clockHour)
     {
-        // Only acts when a post-it is selected; otherwise clicking a cell does nothing.
+        // With a post-it selected the click places it — that gesture comes first, because it is the
+        // one the palette is inviting. With nothing selected the click offers to block the hour
+        // instead, which is why an empty cell is no longer inert.
         if (_selectedClassSubjectId is not null)
         {
             Place(_selectedClassSubjectId, day, clockHour);
+            return;
         }
+
+        if (IsBlockEditorOpen(day, clockHour))
+        {
+            CloseBlockEditor();
+            return;
+        }
+
+        ClearError();
+
+        // A lesson sits there, or it is blocked already (the × lifts that) — nothing to offer.
+        if (CellHasLesson(day, clockHour) || CellIsBlocked(day, clockHour))
+        {
+            return;
+        }
+
+        _blockDay = day;
+        _blockHour = clockHour;
+        _blockReason = string.Empty;
     }
 
     // Shared placement path for both drag-drop and click-to-place, on either board.
@@ -799,7 +1011,153 @@ else
         }
     }
 
-    private void RemoveSlot(int timeSlotId) => ScheduleState.RemoveSlot(timeSlotId);
+    // Dropping a placed lesson on another cell. Refused moves leave the lesson where it was and
+    // report why in the cell that turned it down, exactly like a refused placement.
+    private void MoveSlot(int timeSlotId, DayOfWeek day, int clockHour)
+    {
+        ClearError();
+        var (ok, error) = ScheduleState.MoveSlot(timeSlotId, day, clockHour, ActiveSettings);
+        if (!ok)
+        {
+            SetCellError(day, clockHour, Prefs.TOrSelf(error));
+        }
+    }
+
+    private void RemoveSlot(int timeSlotId)
+    {
+        ClearError();
+        ScheduleState.RemoveSlot(timeSlotId);
+    }
+
+    // ---- Blocked hours ----
+    // An hour nobody may be scheduled into. Unlike a manual placement, which only OR-Tools keeps as
+    // HARD, a block is honoured by both engines — and unlike the schedule, it belongs to the catalog,
+    // so it survives "Fresh schedule", a regeneration and an exported profile.
+    //
+    // Which entity a block lands on is decided by the board it was made from: the teacher board
+    // blocks the teacher (stored as a CLOCK HOUR, since a teacher spans both shifts), the class board
+    // blocks the class (stored as that class's PERIOD index). Both cells are addressed by clock hour,
+    // so the class side converts on the way in and out.
+
+    private bool IsBlockEditorOpen(DayOfWeek day, int clockHour) =>
+        _blockDay == day && _blockHour == clockHour;
+
+    private void CloseBlockEditor()
+    {
+        _blockDay = null;
+        _blockHour = null;
+        _blockReason = string.Empty;
+    }
+
+    private TeacherRestriction? TeacherBlockAt(Teacher teacher, DayOfWeek day, int clockHour) =>
+        teacher.Restrictions.FirstOrDefault(rule => rule.Blocks(day, clockHour));
+
+    private ClassBlockedSlot? ClassBlockAt(Class classEntity, DayOfWeek day, int clockHour)
+    {
+        int period = clockHour - ActiveSettings.GetStartingHour(classEntity);
+        return classEntity.BlockedSlots.FirstOrDefault(slot => slot.Blocks(day, period));
+    }
+
+    // Whichever board is open — the same dispatch BoardClassSubjects does for placement.
+    //
+    // Gates the "block this hour" form, so it is deliberately wider than the removable tile above:
+    // a teacher marked unavailable for the whole day already refuses every lesson, and offering to
+    // block an hour that is unavailable anyway would be a button that changes nothing visible.
+    // (`UnavailableHours` is not included: those are *period* indices, and this axis is clock hours
+    // shared by both shifts, so there is no one period a row here stands for — the same asymmetry
+    // noted in SCHEDULEMAKER_CONTEXT § 2.2.)
+    private bool CellIsBlocked(DayOfWeek day, int clockHour)
+    {
+        var teacher = EditTeacher();
+        if (teacher is not null)
+        {
+            return TeacherBlockAt(teacher, day, clockHour) is not null
+                || teacher.UnavailableDays.Contains(day);
+        }
+
+        var classEntity = EditClass();
+        return classEntity is not null && ClassBlockAt(classEntity, day, clockHour) is not null;
+    }
+
+    private bool CellHasLesson(DayOfWeek day, int clockHour)
+    {
+        var teacher = EditTeacher();
+        if (teacher is not null)
+        {
+            return BoardSlots(teacher.Id, day, clockHour).Count > 0;
+        }
+
+        var classEntity = EditClass();
+        return classEntity is not null && ClassBoardSlots(classEntity.Id, day, clockHour).Count > 0;
+    }
+
+    // Writes the block through the data service, which persists it like any other catalog edit.
+    private void ConfirmBlock()
+    {
+        if (_blockDay is null || _blockHour is null)
+        {
+            return;
+        }
+
+        DayOfWeek day = _blockDay.Value;
+        int clockHour = _blockHour.Value;
+        string? reason = string.IsNullOrWhiteSpace(_blockReason) ? null : _blockReason.Trim();
+
+        var teacher = EditTeacher();
+        var classEntity = EditClass();
+
+        if (teacher is not null)
+        {
+            DataService.BlockTeacherHour(teacher.Id, day, clockHour, reason);
+        }
+        else if (classEntity is not null)
+        {
+            DataService.BlockClassPeriod(
+                classEntity.Id, day, clockHour - ActiveSettings.GetStartingHour(classEntity), reason);
+        }
+
+        CloseBlockEditor();
+    }
+
+    private void UnblockTeacherHour(int teacherId, DayOfWeek day, int clockHour)
+    {
+        ClearError();
+        DataService.UnblockTeacherHour(teacherId, day, clockHour);
+    }
+
+    private void UnblockClassPeriod(Class classEntity, DayOfWeek day, int clockHour)
+    {
+        ClearError();
+        DataService.UnblockClassPeriod(
+            classEntity.Id, day, clockHour - ActiveSettings.GetStartingHour(classEntity));
+    }
+
+    /// <summary>The reason to show on a block tile, or the "none given" note in its place.</summary>
+    private string BlockReasonText(string? reason) =>
+        string.IsNullOrWhiteSpace(reason) ? Prefs.T("block.noReason") : reason;
+
+    /// <summary>
+    /// The window a restriction covers, for the unblock tooltip. The × lifts the whole restriction,
+    /// so a multi-hour one (an imported "no teaching Monday morning", say) has to say so rather than
+    /// look like it only clears the cell it sits in.
+    /// </summary>
+    /// <remarks>
+    /// Twin of <c>BlockedHourExport.FormatHours</c>, which does the same job for the Excel sheets.
+    /// They stay separate because they draw their "all day" wording from different places — this one
+    /// from <c>UiStrings</c> in the viewer's language, that one from the engine's <c>Translations</c>.
+    /// </remarks>
+    private string RestrictionRangeText(TeacherRestriction restriction)
+    {
+        if (restriction.StartClockHour is null && restriction.EndClockHourExclusive is null)
+        {
+            return Prefs.T("block.allDay");
+        }
+
+        int start = restriction.StartClockHour ?? 0;
+        int endExclusive = restriction.EndClockHourExclusive ?? start + 1;
+
+        return endExclusive - start <= 1 ? $"{start}:00" : $"{start}:00-{endExclusive}:00";
+    }
 
     // ---- Read-only master grid ----
 
@@ -866,6 +1224,24 @@ else
             int end = start + Math.Max(1, classEntity.MaxHoursPerDay) - 1;
             first = Math.Min(first, start);
             last = Math.Max(last, end);
+
+            foreach (var blocked in classEntity.BlockedSlots)
+            {
+                int clockHour = settings.GetClockHour(classEntity, blocked.Period);
+                first = Math.Min(first, clockHour);
+                last = Math.Max(last, clockHour);
+            }
+        }
+
+        // The teacher board and the overview share this axis, so a teacher blocked outside every
+        // class's day still gets a row to show it on.
+        foreach (var restriction in DataService.Data.Teachers.SelectMany(t => t.Restrictions))
+        {
+            if (restriction.StartClockHour is int start2)
+            {
+                first = Math.Min(first, start2);
+                last = Math.Max(last, (restriction.EndClockHourExclusive ?? start2 + 1) - 1);
+            }
         }
 
         if (ScheduleState.HasSchedule)
@@ -885,6 +1261,40 @@ else
         }
 
         return (first, last);
+    }
+
+    // The entity an overview row stands for, or null when this perspective has none. Resolved once
+    // per row by the caller — the Classroom perspective resolves to neither, a classroom being
+    // derived (GetClassroom) rather than an entity that could carry a block.
+    private Teacher? RowTeacher(string rowKey) =>
+        _perspective != Perspective.Teacher
+            ? null
+            : DataService.Data.Teachers.FirstOrDefault(t => t.Id.ToString() == rowKey);
+
+    private Class? RowClass(string rowKey) =>
+        _perspective != Perspective.Class
+            ? null
+            : DataService.Data.Classes.FirstOrDefault(c => c.Id.ToString() == rowKey);
+
+    /// <summary>
+    /// The reason an overview row is blocked at this hour, or null. Teacher rows answer from the
+    /// teacher's restrictions, class rows from the class's blocked periods, and a Classroom row from
+    /// neither — both arguments are null there.
+    /// </summary>
+    private string? RowBlockReason(Teacher? rowTeacher, Class? rowClass, DayOfWeek day, int clockHour)
+    {
+        var block = rowTeacher is null
+            ? null
+            : (object?)TeacherBlockAt(rowTeacher, day, clockHour);
+
+        block ??= rowClass is null ? null : ClassBlockAt(rowClass, day, clockHour);
+
+        return block switch
+        {
+            TeacherRestriction restriction => BlockReasonText(restriction.Reason),
+            ClassBlockedSlot blocked => BlockReasonText(blocked.Reason),
+            _ => null,
+        };
     }
 
     private List<TimeSlot> SlotsAt(string rowKey, DayOfWeek day, int clockHour)

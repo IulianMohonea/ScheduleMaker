@@ -49,8 +49,14 @@ Class
 ├── Profile: string (academic track, e.g. "Matematica-Informatica"; Excel import sets "Import Excel")
 ├── IsMorningShift: bool (default true)
 ├── MaxHoursPerDay: int (default 6; hardcoded data uses 7, Excel import uses 8)
+├── BlockedSlots: List<ClassBlockedSlot>  ← expressed in PERIOD indices (note the asymmetry with Teacher)
 └── ClassSubjects: List<ClassSubject>
 ```
+
+`ClassBlockedSlot` = one period this class may not be taught in, whatever the subject: `Day`,
+`Period` (class-local index), `Reason?`. Set by hand from the web schedule editor; **HARD under both
+engines**, enforced through `TeacherRestrictionHelper.GetClassBlockViolation`. See
+[FIXED_HOURS.md § 5](FIXED_HOURS.md#5-blocked-hours--the-inverse-of-a-pin).
 
 #### Subject
 ```
@@ -74,7 +80,7 @@ Teacher
 └── ClassSubjects: List<ClassSubject>
 ```
 
-`TeacherRestriction` = one blocked window: `Day`, `StartClockHour?`, `EndClockHourExclusive?`, `Reason?`; both bounds null = whole day. Authored via `TeacherRestrictionHelper.NoTeachingIn(day)` / `NoTeachingIn(day, 8, 12)`.
+`TeacherRestriction` = one blocked window: `Day`, `StartClockHour?`, `EndClockHourExclusive?`, `Reason?`; both bounds null = whole day. Authored via `TeacherRestrictionHelper.NoTeachingIn(day)` / `NoTeachingIn(day, 8, 12)`, or `NoTeachingAt(day, 12)` for the single hour the web editor's "block this hour" writes — that one alone leaves a blank `Reason` blank instead of substituting a generated sentence, because the reason is the user's own optional note.
 
 #### ClassSubject (the junction, and the search unit)
 ```
@@ -119,6 +125,11 @@ The single most load-bearing convention in the codebase:
 - **Class-level checks compare periods; teacher-level checks must compare clock hours** (a teacher serving both shifts is double-booked on the clock timeline, not the period timeline). `Schedule.GetConflicts`, `SchedulePlacementContext.BuildTeacherSlotKey`, `TeacherRestrictionHelper` and the OR-Tools teacher constraints all do this correctly.
 - Anything comparing raw `Hour` across shifts is subtly wrong for mixed-shift teachers: `TimeSlot.ConflictsWith`, `ScheduleExtensions.WouldCreateConflict`, and `TeacherScheduleHoleScorer` (hole counting).
 - `Teacher.UnavailableHours` are **periods**; `Teacher.Restrictions` are **clock hours**.
+- The two kinds of blocked hour split the same way, and for the same reason: a **teacher** block is a
+  `TeacherRestriction` in **clock hours** (a teacher can hold a morning *and* an afternoon class, so a
+  period would mean two different times to them), a **class** block is a `ClassBlockedSlot` in
+  **periods** (one class sits on one shift, so its period is unambiguous — and the block then follows
+  the shift if its starting hour is later changed, exactly as saved schedule slots do).
 - **There is a third, purely cosmetic timeline: wall-clock labels.** `StartingMinuteMorning` / `StartingMinuteAfternoon` let a shift ring at 07:30, and the `Format*` helpers on `SchoolSettings` turn a period into `07:30-08:30`. They feed **no constraint**: a shift's minute offset moves every one of that shift's periods equally, so it cannot change which placements are legal. Never derive a constraint from them, and never round them into a clock hour — the clock hour above stays the integer axis both engines and every teacher check compare on.
 
 ### 2.3 Grouping labels — three distinct semantics
@@ -133,7 +144,9 @@ These make the language-split ("FR/GER") and combined-lesson ("MUZ/DES") cases w
 
 ### 2.4 Validation — `Schedule.GetConflicts`
 
-The single validation authority (used by both engines and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions. Sets `IsValid` as a side effect.
+The single validation authority (used by both engines and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
+class's `BlockedSlots` first, also covers a lesson sitting on a blocked class period. Sets `IsValid`
+as a side effect.
 
 Two `internal` extras used by the engines: `GetDailyLoadConflicts` (actual vs planned hours per class/day) and `GetClassScheduleHoleConflicts` (lessons must form **one contiguous run** — which need *not* start at period 0, so an afternoon class may begin late while the morning class still holds the shared room).
 
@@ -252,8 +265,8 @@ OrarFix workbooks and web-editor manual placements become `FixedAssignment` HARD
 ### 6.1 `SchoolSettings` (JSON-deserializable POCO)
 
 ```csharp
-StartingHourMorning = 7;  StartingHourAfternoon = 13;
-StartingMinuteMorning = 0;  StartingMinuteAfternoon = 0;   // label-only, see § 2.2
+StartingHourMorning = 7;  StartingHourAfternoon = 11;
+StartingMinuteMorning = 30;  StartingMinuteAfternoon = 30;  // label-only (07:30 / 11:30), see § 2.2
 RoomDayLengthPeriods = 16;      // the room clock timeline: 16 = 07:00..23:00
 Language = "en-US";
 ScheduleExportCount = 10;  ScheduleCandidatePoolSize = 15;
@@ -262,7 +275,7 @@ DataExcelPath = null;      OrarFixExcelPath = null;
 
 Label helpers (**no constraint reads these**): `GetStartingMinute(class)`, `FormatTime(hour, minute)`, `FormatPeriodStart/Range(class, period)`, `FormatClassClockHour(class, clockHour)`, and `FormatAxisHour(clockHour)` — the last falls back to a bare hour unless `ShiftMinutesAligned`, because a row of the *shared* morning+afternoon axis cannot carry one shift's minutes without lying about the other. (The Excel exporter still takes that fallback; the **web** schedule grids do not — `ScheduleView.AxisHourLabels` resolves the row against each shift's own span and stacks both ringing times where the shifts overlap, so the UI never shows a bare hour.) `OrarFixLayout.FormatClockHour` is deliberately **not** routed through these: its labels are parsed back, so they stay on whole hours.
 
-Key methods: `GetStartingHour(class)`, `GetClockHour(class, period)`, and `GetScheduleWindowPeriods(class)` — morning classes get `MaxHoursPerDay` periods, afternoon classes get `max(MaxHoursPerDay, RoomDayLengthPeriods − afternoonOffset)` (11 under Unirea settings), a **wider window purely so they can start late** when the shared room is still busy.
+Key methods: `GetStartingHour(class)`, `GetClockHour(class, period)`, and `GetScheduleWindowPeriods(class)` — morning classes get `MaxHoursPerDay` periods, afternoon classes get `max(MaxHoursPerDay, RoomDayLengthPeriods − afternoonOffset)` (12 under Unirea settings), a **wider window purely so they can start late** when the shared room is still busy.
 
 > ⚠️ The legacy engine's grid and the pre-flight capacity checks bound by `MaxHoursPerDay`, not `GetScheduleWindowPeriods` — the extended afternoon window is only usable by the OR-Tools engine.
 
@@ -271,7 +284,8 @@ Key methods: `GetStartingHour(class)`, `GetClockHour(class, period)`, and `GetSc
 `SettingsProfile` enum: `DefaultSettings = 1` (in-code defaults), `UnireaSettings = 2` → `UnireaSettings.json`:
 
 ```json
-{ "StartingHourMorning": 8, "StartingHourAfternoon": 13, "Language": "ro-RO",
+{ "StartingHourMorning": 7, "StartingMinuteMorning": 30,
+  "StartingHourAfternoon": 11, "StartingMinuteAfternoon": 30, "Language": "ro-RO",
   "ScheduleExportCount": 10, "ScheduleCandidatePoolSize": 15, "DataExcelPath": "Date_Reale.xlsx" }
 ```
 
@@ -327,18 +341,29 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 
 ## 11. Testing
 
-**There are no test projects.** The `--verify-*` CLI modes (§ 7.2) are the de-facto self-tests — `--verify-orarfix-selftest` is a real end-to-end assertion. Adding a proper test project is the standing gap.
+**`ScheduleMaker.Tests` (xUnit) is the check to run:** `dotnet test ScheduleMaker.Tests/ScheduleMaker.Tests.csproj`, about ten seconds.
 
-**But the generation modes are not usable as a check, and must not be run as one:** they take far too long and almost always crash, so their output says nothing about the change being tested. Running one is the operator's decision.
+| File | What it pins down |
+|---|---|
+| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), shift by grade, subject defaults and the largest-teacher-row weekly hours, parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
+| `ExcelReaderTests` | `ExcelScheduleDataReader` against a real .xlsx: non-blank trimmed cells, used range, addresses; `GetData`'s file entry point |
+| `SchoolSettingsTests` | Period index vs clock hour, the afternoon schedule window, and that the ringing-minute labels move no constraint |
+| `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, the two group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
+| `FixedScheduleReaderTests` | OrarFix cells → pins at the class-local period, and every warn-and-skip path |
+| `ProfileRepositoryTests`, `SchoolDataServiceTests`, `ProfileBundleTests` | The web store: round-tripping the catalog (grouping fields included), write-through edits, `CloneDataForGeneration`'s isolation, bundle round trip and its typed refusals |
+| `ScheduleGenerationServiceTests` | Only the empty-catalog guard — the one branch that returns before an engine is touched |
 
-What to verify with instead:
+**No test runs a scheduling engine, and none should be added that does.** The suite exists so a change can be checked without solving; a solve takes minutes and fails for unrelated reasons. The assembly runs sequentially (`DisableTestParallelization`) because `RuntimeSchoolSettings` is process-wide statics.
+
+**The generation CLI modes are still not usable as a check, and must not be run as one:** they take far too long and almost always crash, so their output says nothing about the change being tested. Running one is the operator's decision.
+
+Still useful alongside the suite:
 
 | Check | Command |
 |---|---|
 | It compiles (keep it warning-clean) | `dotnet build ProiectOrarV2/ProiectOrarV2.csproj` |
-| Import still yields the same model | `dotnet run --project ProiectOrarV2 -- --analyze-excel-data Date_Reale.xlsx` |
+| Import still yields the same model on the real workbook | `dotnet run --project ProiectOrarV2 -- --analyze-excel-data Date_Reale.xlsx` |
 | Raw workbook contents | `dotnet run --project ProiectOrarV2 -- --inspect-excel Date_Reale.xlsx` |
-| Exactly what a change altered | throwaway console project **outside the repo** referencing `ProiectOrarV2.csproj` that dumps the imported model, diffed against the same dump built from `git show HEAD:<file>` |
 
 ---
 

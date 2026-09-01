@@ -99,6 +99,7 @@ One boolean per feasible block start: `s_b{block}_d{day}_p{start}`, created only
 ### 3.3 Constraints (in build order)
 
 1. **Exactly once per block**: `Σ starts == 1`. An empty domain is a build error: `"Teacher X has no available slot to place Subject for class C after restrictions."`
+   > The feasibility filter behind that domain (`IsPlacementFeasible` → `TeacherRestrictionHelper.CanTeach`) is also where **blocked hours** bite: a teacher's `Restrictions` and a class's `BlockedSlots` both remove the covering variables outright, so blocks never reach the objective — they shrink the model. Unlike pins, they are HARD under the **Legacy** engine too (`SchedulePlacementContext.CanPlace` calls the same helper). See [FIXED_HOURS.md § 5](FIXED_HOURS.md#5-blocked-hours--the-inverse-of-a-pin).
 2. **HARD pins** (`FixedAssignments`, see [FIXED_HOURS.md](FIXED_HOURS.md)): `Σ vars covering (classSubject, day, period) == 1`; an unplaceable pin is a build error naming the lesson and slot.
 3. **Class occupancy**: per class/day/period, covering variables are grouped into *units* by `ParallelKeyForClass` (parallel-split members share a unit), each unit ORed into an indicator, and `occupancy == Σ units` with `occupancy` a `BoolVar` — that equality *is* the class no-double-booking rule while a co-taught parallel cell counts as one hour.
 4. **Exact daily load**: `Σ occupancy over the day == ClassDailyLoadPlan.GetTargetHours(class, day)`.
@@ -180,5 +181,5 @@ In practice: **use Google for real data**; Legacy remains useful as the fast det
 ## See also
 
 - [SCHEDULEMAKER_CONTEXT.md](SCHEDULEMAKER_CONTEXT.md) — domain model, the period-vs-clock-hour convention, global settings state
-- [FIXED_HOURS.md](FIXED_HOURS.md) — where `FixedAssignment` pins come from
+- [FIXED_HOURS.md](FIXED_HOURS.md) — where `FixedAssignment` pins come from, and the blocked hours both engines honour
 - [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — how the input data and grouping labels are derived
