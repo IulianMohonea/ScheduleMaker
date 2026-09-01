@@ -24,7 +24,7 @@ public class ProfileBundleTests
         host.Data.AddAssignment(teacher.Id, classEntity.Id, subject.Id, 4);
 
         var staged = host.Data.CloneSettings();
-        staged.StartingHourAfternoon = 12;
+        staged.LastStartingHour = 17;
         host.Data.SaveSettings(staged);
 
         var exported = host.Data.ExportActiveProfile(includeSchedule: true);
@@ -35,7 +35,7 @@ public class ProfileBundleTests
         Assert.Equal("9A", Assert.Single(reread.Classes).Name);
         Assert.False(Assert.Single(reread.Classes).IsMorningShift);
         Assert.Equal(4, Assert.Single(reread.ClassSubjects).NumberOfHoursPerWeek);
-        Assert.Equal(12, reread.RunState.Settings.StartingHourAfternoon);
+        Assert.Equal(17, reread.RunState.Settings.LastStartingHour);
     }
 
     [Fact]

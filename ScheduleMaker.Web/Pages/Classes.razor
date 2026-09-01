@@ -27,8 +27,10 @@
             </select>
         </div>
         <div class="field">
-            <label for="newMax">@Prefs.T("label.maxHoursPerDay")</label>
-            <input id="newMax" type="number" min="1" max="12" @bind="_newMaxHoursPerDay" />
+            <label for="newMax">@Prefs.T("label.maxHoursPerDayOptional")</label>
+            @* Bound to an int?, so clearing the box means "no limit" rather than zero. *@
+            <input id="newMax" type="number" min="1" max="24" @bind="_newMaxHoursPerDay"
+                   placeholder="@Prefs.T("label.noLimit")" />
         </div>
         <button class="primary" @onclick="AddClass" disabled="@string.IsNullOrWhiteSpace(_newName)">@Prefs.T("common.add")</button>
     </div>
@@ -50,7 +52,7 @@
                         classEntity.Id,
                         string.IsNullOrWhiteSpace(classEntity.Profile) ? Prefs.T("classes.noTrack") : classEntity.Profile,
                         Prefs.T(classEntity.IsMorningShift ? "shift.morningShort" : "shift.afternoonShort"),
-                        classEntity.MaxHoursPerDay,
+                        DescribeLimit(classEntity.MaxHoursPerDay),
                         totalHours)
                 </span>
                 <button class="danger" @onclick="() => RemoveClass(classEntity.Id)">@Prefs.T("common.remove")</button>
@@ -90,7 +92,9 @@
     private string _newName = string.Empty;
     private string _newProfile = string.Empty;
     private bool _newIsMorning = true;
-    private int _newMaxHoursPerDay = 6;
+
+    // No limit by default: the school day is the only bound unless someone states a shorter one.
+    private int? _newMaxHoursPerDay;
 
     private void AddClass()
     {
@@ -103,8 +107,12 @@
         _newName = string.Empty;
         _newProfile = string.Empty;
         _newIsMorning = true;
-        _newMaxHoursPerDay = 6;
+        _newMaxHoursPerDay = null;
     }
 
     private void RemoveClass(int classId) => DataService.RemoveClass(classId);
+
+    /// <summary>A daily limit as it reads in a list: the number, or that there isn't one.</summary>
+    private string DescribeLimit(int? maxHoursPerDay) =>
+        maxHoursPerDay?.ToString(Prefs.Culture) ?? Prefs.T("label.noLimit");
 }

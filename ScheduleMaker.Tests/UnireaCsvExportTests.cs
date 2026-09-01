@@ -12,26 +12,27 @@ namespace ScheduleMaker.Tests;
 /// (<see cref="UnireaScheduleLayout"/>). Schedules are built by hand — no engine runs — and the
 /// settings are passed in explicitly, so these tests touch none of the process-wide statics.
 /// <para>
-/// The load-bearing difference between the two writers is blocked hours: the workbook marks them
-/// with an <c>X</c> and explains each under the grid, the CSV treats them exactly like free hours.
+/// Blocked hours are the interesting case, and the two writers now agree about them: whether a block
+/// is printed is the <b>block's</b> business (<see cref="BlockedHourDisplay"/>), not the format's.
 /// </para>
 /// </summary>
 public class UnireaCsvExportTests
 {
-    // English so the sheet names and day names in the assertions are readable, and both shifts on
-    // the hour so the row labels are bare clock hours (the default rings at :30).
+    // English so the sheet names and day names in the assertions are readable, and an 08:00-14:00
+    // day so the row labels are whole hours (the real settings ring at :30).
     private static readonly SchoolSettings Settings = new()
     {
-        StartingHourMorning = 8,
-        StartingHourAfternoon = 13,
-        StartingMinuteMorning = 0,
-        StartingMinuteAfternoon = 0,
+        StartingHour = 8,
+        StartingMinute = 0,
+        LastStartingHour = 14,
         Language = "en-US",
     };
 
     /// <summary>
     /// One morning class and one afternoon class sharing room 15 (so they pair into a single
     /// column), one lesson each on Monday, plus a blocked hour on each of the class and the teacher.
+    /// Both classes are on the one 08:00 timeline; the shift flag only decides which half of the
+    /// column they head.
     /// </summary>
     private static (Schedule Schedule, List<Class> Classes) BuildFixture()
     {
@@ -45,7 +46,7 @@ public class UnireaCsvExportTests
         var morningAssignment = Domain.Assignment(1, morning, math, teacher);
         var afternoonAssignment = Domain.Assignment(2, afternoon, romanian, teacher);
 
-        // 5A period 0 = 08:00, 9A period 1 = 14:00 — no teacher clash.
+        // 5A period 0 = 08:00, 9A period 1 = 09:00 — one timeline, so no teacher clash either way.
         var schedule = new Schedule
         {
             TimeSlots = new List<TimeSlot>
@@ -56,7 +57,9 @@ public class UnireaCsvExportTests
             RequiredClassSubjects = new List<ClassSubject> { morningAssignment, afternoonAssignment },
         };
 
-        // 5A period 2 = 10:00, blocked; and the teacher is blocked at 11:00.
+        // 5A period 2 = 10:00, blocked; and the teacher is blocked at 11:00. Both are NoShow (the
+        // default), and both sit past their owner's last lesson on purpose: a hidden block must not
+        // grow the grid a row to be invisible in.
         morning.BlockedSlots.Add(new ClassBlockedSlot
         {
             Day = DayOfWeek.Monday,
@@ -88,10 +91,10 @@ public class UnireaCsvExportTests
         Assert.Equal(
             new[]
             {
-                "Classes MONDAY.csv", "Classes TUESDAY.csv", "Classes WEDNESDAY.csv",
-                "Classes THURSDAY.csv", "Classes FRIDAY.csv",
-                "Teachers MONDAY.csv", "Teachers TUESDAY.csv", "Teachers WEDNESDAY.csv",
-                "Teachers THURSDAY.csv", "Teachers FRIDAY.csv",
+                "1_Elevi_Luni.csv", "2_Elevi_Marti.csv", "3_Elevi_Miercuri.csv",
+                "4_Elevi_Joi.csv", "5_Elevi_Vineri.csv",
+                "1_Profesori_Luni.csv", "2_Profesori_Marti.csv", "3_Profesori_Miercuri.csv",
+                "4_Profesori_Joi.csv", "5_Profesori_Vineri.csv",
             },
             files.Select(file => file.FileName));
     }
@@ -107,7 +110,7 @@ public class UnireaCsvExportTests
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
         Assert.Equal(10, zip.Entries.Count);
 
-        var entry = zip.GetEntry("Classes MONDAY.csv");
+        var entry = zip.GetEntry("1_Elevi_Luni.csv");
         Assert.NotNull(entry);
         using var entryStream = entry!.Open();
         using var buffer = new MemoryStream();
@@ -127,7 +130,7 @@ public class UnireaCsvExportTests
 
         string csv = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, classes)
-            .Single(file => file.FileName == "Classes MONDAY.csv")
+            .Single(file => file.FileName == "1_Elevi_Luni.csv")
             .Content;
 
         var lines = Lines(csv);
@@ -135,15 +138,40 @@ public class UnireaCsvExportTests
         Assert.Equal("MONDAY,", lines[0]);       // title, padded to the sheet width
         Assert.Equal("ROOM,15", lines[1]);       // the shared home room
         Assert.Equal(",5A", lines[2]);           // morning class heads the column
-        Assert.Equal("08:00,MAT", lines[3]);     // first morning period
-        Assert.Equal("09:00,", lines[4]);        // free
+        Assert.Equal("08:00,MAT", lines[3]);     // 5A's only lesson
 
-        // The afternoon block is labelled with its own shift's start, and its class name sits under
-        // the block, with the mirrored ROOM row below that.
-        Assert.Contains("13:00,", lines);
-        Assert.Contains("14:00,ROM", lines);
-        Assert.Contains(",9A", lines);
+        Assert.Equal(",", lines[4]);             // the gap between the two shifts' blocks
+
+        // The afternoon block sits below, over the hours its own classes use — 09:00 here, because
+        // that is where 9A's lesson actually is. Its class name sits under the block, with the
+        // mirrored ROOM row below that.
+        Assert.Equal("09:00,ROM", lines[5]);
+        Assert.Equal(",9A", lines[6]);
+        Assert.Equal("ROOM,15", lines[7]);
         Assert.Equal(2, lines.Count(line => line == "ROOM,15"));
+    }
+
+    [Fact]
+    public void AnAfternoonClassMayBeTaughtInTheMorning()
+    {
+        var (schedule, classes) = BuildFixture();
+        // The case the fixed shift start made impossible: 9A has to begin at 08:00 on a Tuesday.
+        var afternoonAssignment = classes[1].ClassSubjects[0];
+        schedule.TimeSlots.Add(Domain.Slot(9, afternoonAssignment, DayOfWeek.Tuesday, 0, "15"));
+
+        string csv = new UnireaCsvExporter(Settings)
+            .BuildFiles(schedule, classes)
+            .Single(file => file.FileName == "2_Elevi_Marti.csv")
+            .Content;
+
+        var lines = Lines(csv);
+
+        // The afternoon block reaches back to 08:00 and says so, rather than being labelled from a
+        // shift start hour the lesson does not honour. (The block spans the week's afternoon hours,
+        // so Monday's 09:00 lesson leaves an empty row under Tuesday's 08:00 one.)
+        Assert.Equal("08:00,ROM", lines[5]);
+        Assert.Equal("09:00,", lines[6]);
+        Assert.Equal(",9A", lines[7]);
     }
 
     [Fact]
@@ -172,7 +200,7 @@ public class UnireaCsvExportTests
 
         string csv = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, classes)
-            .Single(file => file.FileName == "Classes MONDAY.csv")
+            .Single(file => file.FileName == "1_Elevi_Luni.csv")
             .Content;
 
         Assert.Contains("\"German groups in room 27, 41\"", csv);
@@ -201,7 +229,7 @@ public class UnireaCsvExportTests
 
         string csv = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, new List<Class> { morning, afternoon })
-            .Single(file => file.FileName == "Classes MONDAY.csv")
+            .Single(file => file.FileName == "1_Elevi_Luni.csv")
             .Content;
 
         var lines = Lines(csv);
@@ -225,13 +253,13 @@ public class UnireaCsvExportTests
 
         string csv = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, classes)
-            .Single(file => file.FileName == "Classes MONDAY.csv")
+            .Single(file => file.FileName == "1_Elevi_Luni.csv")
             .Content;
 
         Assert.Equal("ROOM,15", Lines(csv)[1]);
     }
 
-    // --- Blocked hours: empty in the CSV, marked in the workbook ------------------------------
+    // --- Blocked hours: hidden unless the block asks to be shown -------------------------------
 
     [Fact]
     public void ABlockedClassHourExportsAsAnEmptyCellWithNoNote()
@@ -240,11 +268,12 @@ public class UnireaCsvExportTests
 
         string csv = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, classes)
-            .Single(file => file.FileName == "Classes MONDAY.csv")
+            .Single(file => file.FileName == "1_Elevi_Luni.csv")
             .Content;
 
-        // 5A's blocked period 2 is the 10:00 row: empty, exactly like the free 09:00 row above it.
-        Assert.Contains("10:00,", Lines(csv));
+        // 5A's block is past its last lesson, and a blocked hour is not a lesson — so the grid does
+        // not grow a row for it, and nothing anywhere hints that the hour is special.
+        Assert.DoesNotContain("10:00", csv);
         Assert.DoesNotContain("X", csv);
         Assert.DoesNotContain("Consiliu profesoral", csv);
         Assert.DoesNotContain("Blocked:", csv);
@@ -257,58 +286,77 @@ public class UnireaCsvExportTests
 
         string csv = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, classes)
-            .Single(file => file.FileName == "Teachers MONDAY.csv")
+            .Single(file => file.FileName == "1_Profesori_Luni.csv")
             .Content;
 
         var lines = Lines(csv);
-        // Nr. | Teacher | 08:00 … 14:00 — the teacher's 11:00 block is the fifth hour column.
+        // The columns are the whole school day, 08:00 to 14:00, whatever the schedule uses.
         Assert.Equal("No.,Teacher,08:00,09:00,10:00,11:00,12:00,13:00,14:00", lines[1]);
-        Assert.Equal("1,POP ANA,5A,,,,,,9A", lines[2]);
+        // 5A at 08:00, 9A at 09:00, and the 11:00 block left as empty as any free hour.
+        Assert.Equal("1,POP ANA,5A,9A,,,,,", lines[2]);
     }
 
     [Fact]
-    public void TheWorkbookLayoutStillMarksAndExplainsBlockedHours()
+    public void AShownBlockIsPrintedWithItsReasonAsTheName()
     {
         var (schedule, classes) = BuildFixture();
+        // Same block, flipped to Show: the hour is still unschedulable, but now it is printed.
+        classes[0].BlockedSlots.Single().Display = BlockedHourDisplay.Show;
+        classes[0].ClassSubjects[0].Teacher.Restrictions.Single().Display = BlockedHourDisplay.Show;
 
-        // Same layout, the workbook's setting: this is the one behaviour the CSV deliberately drops.
-        var sheets = new UnireaScheduleLayout(Settings, markBlockedHours: true).Build(schedule, classes);
-        var classMonday = sheets.First(sheet => sheet.Name == "Classes MONDAY");
+        var files = new UnireaCsvExporter(Settings).BuildFiles(schedule, classes);
+
+        // The grid grew a 10:00 row for it, and the cell reads the reason rather than a marker.
+        var classLines = Lines(files.Single(file => file.FileName == "1_Elevi_Luni.csv").Content);
+        Assert.Equal("10:00,Consiliu profesoral", classLines[5]);
+
+        // The teacher's own 11:00 block prints in their row too. It carries no reason, so it falls
+        // back to the localized BLOCKED label — an empty cell would read as a free hour.
+        var teacherLines = Lines(files.Single(file => file.FileName == "1_Profesori_Luni.csv").Content);
+        Assert.Equal("1,POP ANA,5A,9A,,BLOCKED,,,", teacherLines[2]);
+    }
+
+    [Fact]
+    public void TheWorkbookAndTheCsvAgreeAboutBlockedHours()
+    {
+        var (schedule, classes) = BuildFixture();
+        classes[0].BlockedSlots.Single().Display = BlockedHourDisplay.Show;
+
+        // One layout, one answer: the format no longer has a say in whether a block is printed.
+        var sheets = new UnireaScheduleLayout(Settings).Build(schedule, classes);
+        var classMonday = sheets.First(sheet => sheet.Name == "1_Elevi_Luni");
 
         var blockedRow = classMonday.Rows.Single(
             row => row.Kind == UnireaRowKind.Lesson && row.Cells[0] == "10:00");
-        Assert.Equal("X", blockedRow.Cells[1]);
+        Assert.Equal("Consiliu profesoral", blockedRow.Cells[1]);
 
-        var note = Assert.Single(classMonday.Rows, row => row.Kind == UnireaRowKind.Note);
-        Assert.Equal("Blocked: 5A 10:00 (Consiliu profesoral)", note.Cells[0]);
-
-        var teacherMonday = sheets.First(sheet => sheet.Name == "Teachers MONDAY");
-        var teacherRow = Assert.Single(
-            teacherMonday.Rows, row => row.Kind == UnireaRowKind.TeacherRow);
-        Assert.Equal("X", teacherRow.Cells[5]); // the 11:00 column
+        // And nothing restates it under the grid any more — the cell says it.
+        Assert.DoesNotContain(classMonday.Rows, row => row.Kind == UnireaRowKind.Note);
     }
 
     [Fact]
-    public void ATeacherWhoseOnlyEntryIsABlockedHourIsLeftOutOfTheCsv()
+    public void ATeacherEarnsARowOnlyWhenTheyHaveSomethingToPrint()
     {
         var (schedule, classes) = BuildFixture();
         var blockedOnly = Domain.Teacher(2, "IONESCU DAN");
         Domain.Assignment(3, classes[0], Domain.Subject(3, "IST"), blockedOnly);
-        blockedOnly.Restrictions.Add(new TeacherRestriction { Day = DayOfWeek.Monday });
+        var restriction = new TeacherRestriction { Day = DayOfWeek.Monday, Reason = "Concediu" };
+        blockedOnly.Restrictions.Add(restriction);
 
-        string csv = new UnireaCsvExporter(Settings)
+        // Hidden block, no lessons: an all-empty row, so the teacher is left off the sheet.
+        string hidden = new UnireaCsvExporter(Settings)
             .BuildFiles(schedule, classes)
-            .Single(file => file.FileName == "Teachers MONDAY.csv")
+            .Single(file => file.FileName == "1_Profesori_Luni.csv")
             .Content;
+        Assert.DoesNotContain("IONESCU DAN", hidden);
 
-        // With blocks printed as empty cells their row would carry nothing at all; the workbook
-        // keeps it, because there its X marks need somewhere to appear.
-        Assert.DoesNotContain("IONESCU DAN", csv);
-
-        var sheets = new UnireaScheduleLayout(Settings, markBlockedHours: true).Build(schedule, classes);
-        var teacherMonday = sheets.First(sheet => sheet.Name == "Teachers MONDAY");
-        Assert.Contains(
-            teacherMonday.Rows,
-            row => row.Kind == UnireaRowKind.TeacherRow && row.Cells[1] == "IONESCU DAN");
+        // Shown block: now there is something to print, so the row appears — all day, since the
+        // restriction names no hours.
+        restriction.Display = BlockedHourDisplay.Show;
+        string shown = new UnireaCsvExporter(Settings)
+            .BuildFiles(schedule, classes)
+            .Single(file => file.FileName == "1_Profesori_Luni.csv")
+            .Content;
+        Assert.Contains("2,IONESCU DAN,Concediu,Concediu", shown);
     }
 }

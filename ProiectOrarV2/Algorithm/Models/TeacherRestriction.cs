@@ -9,7 +9,18 @@ namespace ProiectOrarV2.Algorithm.Models
         public DayOfWeek Day { get; set; }
         public int? StartClockHour { get; set; }
         public int? EndClockHourExclusive { get; set; }
+
+        /// <summary>
+        /// Why the window is blocked. Optional — and what a <see cref="BlockedHourDisplay.Show"/>
+        /// block is printed as.
+        /// </summary>
         public string? Reason { get; set; }
+
+        /// <summary>
+        /// Whether the block is printed in the generated timetable. Blocking is unaffected either way;
+        /// see <see cref="BlockedHourDisplay"/>. Defaults to <see cref="BlockedHourDisplay.NoShow"/>.
+        /// </summary>
+        public BlockedHourDisplay Display { get; set; }
 
         public bool Blocks(DayOfWeek day, int clockHour)
         {

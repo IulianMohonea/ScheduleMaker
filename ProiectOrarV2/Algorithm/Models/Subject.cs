@@ -9,11 +9,10 @@
         public int Id { get; set; }
         public string Name { get; set; }
 
-        // Maximum number of hours of this subject that can be scheduled on the same day
-        // Example: Math with 5 hours/week can have max 2 hours/day to distribute across the week
-        // Example: History with 2 hours/week should have max 1 hour/day (value: 1)
-        // Default: 1 (prefer distribution)
-        public int MaxHoursPerDay { get; set; } = 1;
+        // Most hours of this subject one class may have on the same day, e.g. 2 to spread 5 weekly
+        // hours of Maths over the week. NULL = no limit, which is the default: nothing then stops a
+        // subject's whole weekly load landing on one day. MinConsecutiveHours below is unaffected.
+        public int? MaxHoursPerDay { get; set; }
 
         // Minimum number of hours that must be scheduled consecutively
         // Example: Lab subjects might need 2 consecutive hours

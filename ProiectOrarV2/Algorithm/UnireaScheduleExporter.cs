@@ -87,6 +87,7 @@ namespace ProiectOrarV2.Algorithm
                     case UnireaRowKind.Lesson:
                         WriteCells(worksheet, row, layoutRow, fromColumn: 1);
                         worksheet.Cells[row, 1].Style.Font.Bold = true;
+                        CentreRange(worksheet, row, 1, lastColumn);
                         break;
 
                     case UnireaRowKind.TeacherRow:
@@ -97,6 +98,7 @@ namespace ProiectOrarV2.Algorithm
                         }
 
                         WriteCells(worksheet, row, layoutRow, fromColumn: 2);
+                        CentreRange(worksheet, row, 1, lastColumn);
                         break;
 
                     case UnireaRowKind.NotesLabel:
@@ -146,8 +148,27 @@ namespace ProiectOrarV2.Algorithm
                 return;
             }
 
+            worksheet.Cells[row, fromColumn, row, toColumn].Style.Font.Bold = true;
+            CentreRange(worksheet, row, fromColumn, toColumn);
+        }
+
+        /// <summary>
+        /// Centres a row's cells both ways — the class codes in a class-name row, the room numbers in a
+        /// SALA row, the subject codes in a lesson row.
+        /// </summary>
+        /// <remarks>
+        /// Applied per row rather than relied upon as a side effect of <see cref="ApplyGridBorders"/>,
+        /// which also centres its range: narrowing the bordered box would otherwise silently take the
+        /// alignment with it, and where a value sits in its cell is not the border pass's business.
+        /// </remarks>
+        private static void CentreRange(ExcelWorksheet worksheet, int row, int fromColumn, int toColumn)
+        {
+            if (toColumn < fromColumn)
+            {
+                return;
+            }
+
             using var range = worksheet.Cells[row, fromColumn, row, toColumn];
-            range.Style.Font.Bold = true;
             range.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
             range.Style.VerticalAlignment = ExcelVerticalAlignment.Center;
         }

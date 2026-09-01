@@ -52,8 +52,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
         // Distinct teachers this block keeps busy (one each per covered period).
         public int[] TeacherIds { get; }
 
-        // A placement's covered periods must all be < this value (tightest member class
-        // scheduling window, which for afternoon classes extends past MaxHoursPerDay).
+        // A placement's covered periods must all be < this value: the tightest scheduling window
+        // among the member classes, which is the school day unless a class set its own daily limit.
         public int MaxPeriodExclusive { get; }
 
         /// <summary>

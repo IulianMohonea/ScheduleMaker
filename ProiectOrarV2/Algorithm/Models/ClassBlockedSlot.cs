@@ -20,8 +20,17 @@ namespace ProiectOrarV2.Algorithm.Models
         /// <summary>Class-local, 0-based period index.</summary>
         public int Period { get; set; }
 
-        /// <summary>Why the hour is blocked, as typed by whoever blocked it. Optional.</summary>
+        /// <summary>
+        /// Why the hour is blocked, as typed by whoever blocked it. Optional — but it is also what a
+        /// <see cref="BlockedHourDisplay.Show"/> block is printed as, so it is worth typing.
+        /// </summary>
         public string? Reason { get; set; }
+
+        /// <summary>
+        /// Whether the block is printed in the generated timetable. Blocking is unaffected either way;
+        /// see <see cref="BlockedHourDisplay"/>. Defaults to <see cref="BlockedHourDisplay.NoShow"/>.
+        /// </summary>
+        public BlockedHourDisplay Display { get; set; }
 
         public bool Blocks(DayOfWeek day, int period) => Day == day && Period == period;
     }

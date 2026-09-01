@@ -38,19 +38,6 @@ namespace ProiectOrarV2.Algorithm.Import
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name)
                 .ToList();
-            // The class summary no longer restates weekly hours, so a subject's busiest week comes
-            // from the teacher rows. It feeds nothing but Subject.MaxHoursPerDay, which both engines
-            // enforce per assignment per day, so the aggregation only has to be sane:
-            // GetClassWeeklyHours reproduces the figures the school's own class summary carried.
-            var maxHoursBySubject = teacherRows
-                .GroupBy(row => row.SubjectCode, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(
-                    group => group.Key,
-                    group => group
-                        .GroupBy(row => row.ClassName, StringComparer.OrdinalIgnoreCase)
-                        .Max(GetClassWeeklyHours),
-                    StringComparer.OrdinalIgnoreCase);
-
             result.Classes = classNames
                 .Select((name, index) => new Class
                 {
@@ -58,7 +45,8 @@ namespace ProiectOrarV2.Algorithm.Import
                     Name = name,
                     Profile = "Import Excel",
                     IsMorningShift = IsMorningShiftClass(name),
-                    MaxHoursPerDay = 8
+                    // No per-class daily limit: the school day is the only bound (see SchoolSettings).
+                    MaxHoursPerDay = null
                 })
                 .ToList();
 
@@ -67,7 +55,9 @@ namespace ProiectOrarV2.Algorithm.Import
                 {
                     Id = index + 1,
                     Name = code,
-                    MaxHoursPerDay = GetDefaultMaxHoursPerDay(code, maxHoursBySubject.TryGetValue(code, out int maxHours) ? maxHours : 1),
+                    // No per-subject daily limit either: import states what is taught and how much,
+                    // not how it must be spread. MinConsecutiveHours still asks for EDF's double hour.
+                    MaxHoursPerDay = null,
                     MinConsecutiveHours = GetDefaultMinConsecutiveHours(code),
                     PreferDistributedSchedule = GetDefaultMinConsecutiveHours(code) == 1
                 })
@@ -224,26 +214,6 @@ namespace ProiectOrarV2.Algorithm.Import
             }
         }
 
-        // A class's weekly hours for one subject, read off its teacher rows: one teacher's hours, or
-        // the largest when several share the subject (either groups taught in the same hour, or an
-        // auxiliary teacher covering part of the same allowance). This reproduces the numbers the
-        // class summary used to carry before its Ore_pe_saptamana column was dropped as redundant.
-        private static int GetClassWeeklyHours(IEnumerable<TeacherSummaryRow> rows)
-        {
-            int total = 0;
-            int largest = 0;
-            int count = 0;
-
-            foreach (var row in rows)
-            {
-                total += row.HoursPerWeek;
-                largest = Math.Max(largest, row.HoursPerWeek);
-                count++;
-            }
-
-            return count > 1 ? largest : total;
-        }
-
         private static string GetCellText(IEnumerable<ExcelCellSnapshot> rowCells, int column)
         {
             return rowCells.FirstOrDefault(cell => cell.Column == column)?.Text.Trim() ?? string.Empty;
@@ -356,18 +326,6 @@ namespace ProiectOrarV2.Algorithm.Import
             }
 
             return (grade >= 5 && grade <= 8) || grade >= 11;
-        }
-
-        private static int GetDefaultMaxHoursPerDay(string subjectCode, int maxWeeklyHours)
-        {
-            int minimumPossibleDailyLimit = Math.Max(1, (int)Math.Ceiling(maxWeeklyHours / (double)ClassDailyCapacityDays));
-
-            if (subjectCode.Equals("EDF", StringComparison.OrdinalIgnoreCase))
-            {
-                return Math.Max(2, minimumPossibleDailyLimit);
-            }
-
-            return minimumPossibleDailyLimit;
         }
 
         private static int GetDefaultMinConsecutiveHours(string subjectCode)

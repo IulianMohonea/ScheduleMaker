@@ -54,12 +54,13 @@
         </button>
     </div>
 
-    @* Generation uses the profile's saved settings, so show which hours those actually are. *@
+    @* Generation uses the profile's saved settings, so show which day those actually describe. *@
     <p class="list-warn">
         @Prefs.T(
-            "generate.effectiveHours",
-            SchoolSettings.FormatTime(DataService.Settings.StartingHourMorning, DataService.Settings.StartingMinuteMorning),
-            SchoolSettings.FormatTime(DataService.Settings.StartingHourAfternoon, DataService.Settings.StartingMinuteAfternoon))
+            "generate.effectiveDay",
+            SchoolSettings.FormatTime(DataService.Settings.StartingHour, DataService.Settings.StartingMinute),
+            SchoolSettings.FormatTime(DataService.Settings.LastStartingHour, DataService.Settings.StartingMinute),
+            DataService.Settings.PeriodsPerDay)
         <a class="primary-link" href="hours">@Prefs.T("generate.editHours")</a>
     </p>
 </div>

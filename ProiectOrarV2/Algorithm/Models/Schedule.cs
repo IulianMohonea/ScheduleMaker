@@ -91,9 +91,12 @@ namespace ProiectOrarV2.Algorithm.Models
                 }
             }
 
+            // Both daily limits are optional (null = no limit), so an unset one is skipped rather
+            // than compared against — a `> null` comparison is false in C#, but saying so out loud
+            // keeps the next reader from thinking the check silently stopped working.
             var subjectDailyLimitViolations = TimeSlots
                 .GroupBy(ts => new { ts.ClassSubjectId, ts.Day })
-                .Where(g => g.Count() > g.First().ClassSubject.Subject.MaxHoursPerDay)
+                .Where(g => g.First().ClassSubject.Subject.MaxHoursPerDay is int limit && g.Count() > limit)
                 .ToList();
 
             foreach (var violation in subjectDailyLimitViolations)
@@ -104,7 +107,7 @@ namespace ProiectOrarV2.Algorithm.Models
 
             var classDailyLimitViolations = TimeSlots
                 .GroupBy(ts => new { ts.ClassId, ts.Day })
-                .Where(g => CountTimetableHours(g) > g.First().Class.MaxHoursPerDay)
+                .Where(g => g.First().Class.MaxHoursPerDay is int limit && CountTimetableHours(g) > limit)
                 .ToList();
 
             foreach (var violation in classDailyLimitViolations)

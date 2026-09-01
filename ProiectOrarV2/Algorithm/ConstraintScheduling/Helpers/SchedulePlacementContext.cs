@@ -113,7 +113,8 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                     return false;
                 }
 
-                if (GetSubjectHoursForDay(classSubject.Id, placement.Day) + placement.Block.Length > classSubject.Subject.MaxHoursPerDay)
+                if (classSubject.Subject.MaxHoursPerDay is int subjectDailyLimit &&
+                    GetSubjectHoursForDay(classSubject.Id, placement.Day) + placement.Block.Length > subjectDailyLimit)
                 {
                     return false;
                 }

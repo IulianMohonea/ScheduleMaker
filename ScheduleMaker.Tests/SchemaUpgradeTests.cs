@@ -96,6 +96,92 @@ public class SchemaUpgradeTests
         Assert.Single(host.Repository.LoadProfile(host.Data.ActiveProfileId).Classes);
     }
 
+    // --- Relaxing NOT NULL: the daily hour limits became optional ------------------------------
+
+    /// <summary>Puts a column back into its old NOT NULL shape, values and all.</summary>
+    private static void MakeColumnNotNull(SqliteTestHost host, string table, string column)
+    {
+        using var db = host.CreateDbContext();
+        db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" ADD COLUMN \"{column}__old\" INTEGER NOT NULL DEFAULT 6;");
+        db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" DROP COLUMN \"{column}\";");
+        db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" RENAME COLUMN \"{column}__old\" TO \"{column}\";");
+    }
+
+    private static bool IsNotNull(SqliteTestHost host, string table, string column)
+    {
+        using var db = host.CreateDbContext();
+        var connection = db.Database.GetDbConnection();
+        connection.Open();
+        try
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}' AND \"notnull\" = 1;";
+            return Convert.ToInt64(command.ExecuteScalar() ?? 0L) > 0;
+        }
+        finally
+        {
+            connection.Close();
+        }
+    }
+
+    [Theory]
+    [InlineData("Classes")]
+    [InlineData("Subjects")]
+    public void ANotNullDailyLimitColumnIsRebuiltAsNullable(string table)
+    {
+        using var host = new SqliteTestHost();
+        host.Data.AddClass("9A", "Test", true, 6);
+        host.Data.AddSubject("MAT", 2, 1, true);
+
+        MakeColumnNotNull(host, table, "MaxHoursPerDay");
+        Assert.True(IsNotNull(host, table, "MaxHoursPerDay"));
+
+        using (var db = host.CreateDbContext())
+        {
+            db.Database.EnsureCreated();     // a no-op on an existing file — this is the whole problem
+            SchemaUpgrade.Apply(db);
+        }
+
+        Assert.False(IsNotNull(host, table, "MaxHoursPerDay"));
+    }
+
+    [Fact]
+    public void RebuildingTheLimitColumnsClearsTheLimitsAndLetsNullBeSaved()
+    {
+        using var host = new SqliteTestHost();
+        var teacher = host.Data.AddTeacher("POP ANA");
+        var subject = host.Data.AddSubject("MAT", 2, 1, true);
+        var classEntity = host.Data.AddClass("9A", "Test", true, 6);
+        host.Data.AddAssignment(teacher.Id, classEntity.Id, subject.Id, 4);
+        int profileId = host.Data.ActiveProfileId;
+
+        MakeColumnNotNull(host, "Classes", "MaxHoursPerDay");
+        MakeColumnNotNull(host, "Subjects", "MaxHoursPerDay");
+
+        using (var db = host.CreateDbContext())
+        {
+            SchemaUpgrade.Apply(db);
+        }
+
+        // The limits are deliberately dropped rather than carried over: removing them is the point
+        // of the change that made them optional. Everything else about the profile survives.
+        var loaded = host.Repository.LoadProfile(profileId);
+        Assert.Null(Assert.Single(loaded.Classes).MaxHoursPerDay);
+        Assert.Null(Assert.Single(loaded.Subjects).MaxHoursPerDay);
+        Assert.Equal("9A", Assert.Single(loaded.Classes).Name);
+        Assert.Equal(4, Assert.Single(loaded.ClassSubjects).NumberOfHoursPerWeek);
+
+        // And a null now saves, which is what the old NOT NULL column would have refused.
+        loaded.Classes.Single().MaxHoursPerDay = null;
+        loaded.Subjects.Single().MaxHoursPerDay = 3;
+        host.Repository.SaveProfileData(profileId, loaded);
+
+        var reloaded = host.Repository.LoadProfile(profileId);
+        Assert.Null(Assert.Single(reloaded.Classes).MaxHoursPerDay);
+        Assert.Equal(3, Assert.Single(reloaded.Subjects).MaxHoursPerDay);
+    }
+
     [Fact]
     public void BlockedSlotsStillRoundTripAfterAnUpgrade()
     {

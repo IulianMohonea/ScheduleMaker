@@ -82,7 +82,7 @@ namespace ScheduleMaker.Web.Services
             ["nav.schedule"] = ("Orar", "Schedule"),
             ["nav.profiles"] = ("Profiluri", "Profiles"),
             ["nav.overview"] = ("Import / Sumar", "Import / Overview"),
-            ["nav.hours"] = ("Ore de start", "Shift hours"),
+            ["nav.hours"] = ("Ziua de școală", "School day"),
             ["nav.teachers"] = ("Profesori", "Teachers"),
             ["nav.classes"] = ("Clase", "Classes"),
             ["nav.subjects"] = ("Materii", "Subjects"),
@@ -112,6 +112,8 @@ namespace ScheduleMaker.Web.Services
             ["label.assignments"] = ("Repartizări", "Assignments"),
             ["label.hoursPerWeek"] = ("Ore/săpt.", "Hours/week"),
             ["label.maxHoursPerDay"] = ("Max ore/zi", "Max hours/day"),
+            ["label.maxHoursPerDayOptional"] = ("Max ore/zi (opțional)", "Max hours/day (optional)"),
+            ["label.noLimit"] = ("fără limită", "no limit"),
             ["label.minConsecutive"] = ("Min. consecutive", "Min consecutive"),
             ["label.shift"] = ("Tură", "Shift"),
             ["label.day"] = ("Zi", "Day"),
@@ -269,61 +271,43 @@ namespace ScheduleMaker.Web.Services
                 "'{0}' a fost șters. Profilul activ este acum '{1}'.",
                 "Deleted '{0}'. Active profile is now '{1}'."),
 
-            // ---- Shift hours (settings) ----
+            // ---- School day (settings, read-only) ----
             ["hours.intro"] = (
-                "Ora la care începe prima oră de curs, pentru fiecare tură. Alege mai jos un set " +
-                "sugerat ca punct de plecare, modifică ce vrei, apoi salvează. Setările aparțin " +
-                "profilului activ și pleacă împreună cu el atunci când exporți fișierul de profil.",
-                "The time the first lesson of each shift begins. Pick a suggested set below as a " +
-                "starting point, change what you like, then save. The settings belong to the active " +
-                "profile and travel with it when you export the profile file."),
-            ["hours.presets"] = ("Seturi sugerate", "Suggested sets"),
-            ["hours.applyPreset"] = ("Completează cu {0}", "Fill in with {0}"),
-            ["hours.presetApplied"] = (
-                "Câmpurile au fost completate cu {0}. Modifică-le dacă vrei, apoi apasă Salvează.",
-                "The fields are filled in with {0}. Change them if you like, then press Save."),
-            ["hours.edit"] = ("Ore de start", "Shift start times"),
-            ["hours.morning"] = ("Tura de dimineață începe la", "Morning shift starts at"),
-            ["hours.afternoon"] = ("Tura de după-amiază începe la", "Afternoon shift starts at"),
-            ["hours.basedOn"] = ("Bazat pe: {0}", "Based on: {0}"),
-            ["hours.saved"] = (
-                "Salvat. Tura de dimineață începe la {0}, cea de după-amiază la {1}.",
-                "Saved. The morning shift starts at {0}, the afternoon one at {1}."),
-            ["hours.placeholder"] = ("07:30", "07:30"),
-            ["hours.formatNote"] = (
-                "Scrie ora direct, în format de 24 de ore: 07:30, 8, 13:15. Fără AM/PM.",
-                "Type the time straight in, on a 24-hour clock: 07:30, 8, 13:15. No AM/PM."),
-            ["hours.err.badTime"] = (
-                "Introdu ora în format de 24 de ore, ORĂ:MINUT, între 00:00 și 23:59 — " +
-                "de exemplu 07:30 sau 13:15.",
-                "Enter the time on a 24-hour clock, HOUR:MINUTE, between 00:00 and 23:59 — " +
-                "for example 07:30 or 13:15."),
-            ["hours.err.order"] = (
-                "Tura de după-amiază trebuie să înceapă la o oră mai târzie decât cea de dimineață.",
-                "The afternoon shift has to start at a later hour than the morning one."),
+                "Ziua de școală, așa cum este folosită la generare. Nu se mai împarte în ture cu ore " +
+                "de start diferite: toate clasele pornesc de la aceeași primă oră, iar cine ajunge " +
+                "mai târziu este decis de săli și de profesori, nu de o tură.",
+                "The school day as generation uses it. It is no longer split into shifts with " +
+                "different start times: every class shares the same first hour, and who ends up late " +
+                "is decided by the rooms and the teachers rather than by a shift."),
+            ["hours.schoolDay"] = ("Ziua de școală", "The school day"),
+            ["hours.firstLesson"] = ("Prima oră începe la", "First lesson starts at"),
+            ["hours.lastLesson"] = ("Ultima oră începe cel târziu la", "Last lesson starts no later than"),
+            ["hours.periodsPerDay"] = ("Ore pe zi", "Periods per day"),
+            ["hours.fixedNote"] = (
+                "Aceste două capete sunt fixate în UnireaSettings.json (StartingHour, StartingMinute, " +
+                "LastStartingHour) și nu se editează din aplicație.",
+                "Both ends are fixed in UnireaSettings.json (StartingHour, StartingMinute, " +
+                "LastStartingHour) and are not editable from the app."),
+            ["hours.noLimitsNote"] = (
+                "Nu există limită de ore pe zi nici pe clasă, nici pe materie — singura margine este " +
+                "ziua de mai sus. Poți pune o limită pentru o clasă sau o materie în paginile lor.",
+                "There is no per-class or per-subject daily hour limit — the day above is the only " +
+                "bound. You can still set one for a class or a subject on their own pages."),
             ["hours.preview"] = ("Cum arată orele", "How the lessons fall"),
-            ["hours.previewMorning"] = ("Dimineața: {0}", "Morning: {0}"),
-            ["hours.previewAfternoon"] = ("După-amiaza: {0}", "Afternoon: {0}"),
+            ["hours.previewDay"] = ("Ziua: {0}", "The day: {0}"),
             ["hours.periodNote"] = (
-                "Orele durează 60 de minute și se succed fără pauză — minutul pe care îl alegi mută " +
-                "toată tura, nu schimbă ce poate plasa algoritmul.",
-                "Lessons are 60 minutes and run back to back — the minute you choose shifts the whole " +
-                "shift, it does not change what the algorithm may place."),
-            ["hours.unalignedNote"] = (
-                "Cele două ture pornesc la minute diferite, așa că grilele care le arată împreună " +
-                "afișează ambele ore de start pe rândurile unde turele se suprapun; orarul unei " +
-                "clase arată doar ora ei.",
-                "The two shifts ring on different minutes, so grids that show them together carry " +
-                "both start times on the rows where the shifts overlap; a single class's week " +
-                "shows only its own."),
+                "Orele durează 60 de minute și se succed fără pauză — minutul mută toată ziua, nu " +
+                "schimbă ce poate plasa algoritmul.",
+                "Lessons are 60 minutes and run back to back — the minute shifts the whole day, it " +
+                "does not change what the algorithm may place."),
 
             // ---- Generate ----
             ["generate.title"] = ("Generează orarul", "Generate schedule"),
             ["generate.settingsProfile"] = ("Profil de setări", "Settings profile"),
-            ["generate.effectiveHours"] = (
-                "Se folosesc orele salvate: dimineața {0}, după-amiaza {1}.",
-                "Using the saved shift hours: morning {0}, afternoon {1}."),
-            ["generate.editHours"] = ("Modifică orele →", "Change the hours →"),
+            ["generate.effectiveDay"] = (
+                "Generarea folosește ziua {0}-{1} ({2} ore pe zi).",
+                "Generation uses the {0}-{1} day ({2} periods per day)."),
+            ["generate.editHours"] = ("Vezi ziua de școală →", "See the school day →"),
             ["generate.algorithm"] = ("Algoritm", "Algorithm"),
             ["generate.excelFormat"] = ("Format Excel", "Excel format"),
             ["generate.exportToExcel"] = ("Exportă în Excel", "Export to Excel"),
@@ -450,6 +434,15 @@ namespace ScheduleMaker.Web.Services
             ["block.confirm"] = ("Blochează", "Block"),
             ["block.cancel"] = ("Renunță", "Cancel"),
             ["block.badge"] = ("BLOCAT", "BLOCKED"),
+            ["block.display"] = ("În orar", "In the timetable"),
+            ["block.display.noShow"] = (
+                "Nu apare în orar (ora nu există)",
+                "Not in the timetable (the hour is not there)"),
+            ["block.display.show"] = (
+                "Apare în orar, cu motivul drept denumire",
+                "In the timetable, the reason as its name"),
+            ["block.display.noShowShort"] = ("ascuns", "hidden"),
+            ["block.display.showShort"] = ("în orar", "in timetable"),
             ["block.noReason"] = ("fără motiv", "no reason given"),
             ["block.unblock"] = ("Deblochează", "Unblock"),
             ["block.unblockRange"] = ("Deblochează {0} {1}", "Unblock {0} {1}"),

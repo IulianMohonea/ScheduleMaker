@@ -62,7 +62,7 @@ namespace ProiectOrarV2.Examples
                 Console.WriteLine($"  {classEntity.Name} (ID: {classEntity.Id})");
                 Console.WriteLine($"    Profile: {classEntity.Profile}");
                 Console.WriteLine($"    Shift: {(classEntity.IsMorningShift ? "Morning" : "Afternoon")}");
-                Console.WriteLine($"    Max hours/day: {classEntity.MaxHoursPerDay}");
+                Console.WriteLine($"    Max hours/day: {DescribeLimit(classEntity.MaxHoursPerDay)}");
                 Console.WriteLine($"    Subjects:");
                 
                 foreach (var classSubject in classEntity.ClassSubjects)
@@ -80,7 +80,7 @@ namespace ProiectOrarV2.Examples
             foreach (var subject in data.Subjects)
             {
                 Console.WriteLine($"  {subject.Name} (ID: {subject.Id})");
-                Console.WriteLine($"    Max hours per day: {subject.MaxHoursPerDay}");
+                Console.WriteLine($"    Max hours per day: {DescribeLimit(subject.MaxHoursPerDay)}");
                 Console.WriteLine($"    Min consecutive hours: {subject.MinConsecutiveHours}");
                 Console.WriteLine($"    Prefer distributed: {subject.PreferDistributedSchedule}");
             }
@@ -177,5 +177,8 @@ namespace ProiectOrarV2.Examples
             }
         }
 
+        /// <summary>A daily hour limit for the console: the number, or that there isn't one.</summary>
+        private static string DescribeLimit(int? maxHoursPerDay) =>
+            maxHoursPerDay?.ToString() ?? "no limit";
     }
 }

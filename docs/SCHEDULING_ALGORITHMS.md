@@ -18,7 +18,7 @@ A **block** is the unit of placement: one or more `ClassSubject`s placed togethe
 
 ### 1.2 `ClassDailyLoadPlan`
 
-Spreads each class's weekly total evenly over Monday–Friday: `baseHours = weekly / 5`, the first `weekly % 5` days get +1, each day capped at `Class.MaxHoursPerDay`. The weekly total counts **parallel groups once** (max of the group, not the sum). Both engines treat `GetTargetHours(classId, day)` as an **exact** daily requirement, which is what keeps Friday from being left short.
+Spreads each class's weekly total evenly over Monday–Friday: `baseHours = weekly / 5`, the first `weekly % 5` days get +1, each day capped at `SchoolSettings.GetScheduleWindowPeriods(class)` — the class's own daily limit when it set one, the school day otherwise (a target longer than the day has no legal placement). This is why `ClassDailyLoadPlan` takes `SchoolSettings`. The weekly total counts **parallel groups once** (max of the group, not the sum). Both engines treat `GetTargetHours(classId, day)` as an **exact** daily requirement, which is what keeps Friday from being left short.
 
 ---
 
@@ -29,7 +29,7 @@ An MRV (most-constrained-variable-first) depth-first search with chronological b
 ### 2.1 Pipeline (`GenerateMany` / `GenerateBestMany`)
 
 1. Filter `ClassSubjects` to the selected classes; `ResetScheduledHours` (writes on the shared domain objects — see the reentrancy gotcha in the context doc).
-2. **Pre-flight capacity checks** (fail fast with structured messages): per teacher, required timetable hours (shared-lesson groups counted once) vs `TeacherRestrictionHelper.CountAvailableSchoolSlots`; per assignment, available class slots and `availableDays × Subject.MaxHoursPerDay` must both cover `NumberOfHoursPerWeek`.
+2. **Pre-flight capacity checks** (fail fast with structured messages): per teacher, required timetable hours (shared-lesson groups counted once) vs `TeacherRestrictionHelper.CountAvailableSchoolSlots`; per assignment, available class slots and `availableDays × Subject.MaxHoursPerDay` must both cover `NumberOfHoursPerWeek` — with **no** subject limit that second ceiling does not exist, so the check falls back to the available slots and can only fail on real availability.
 3. Build the `ClassDailyLoadPlan` and blocks.
 4. Search once deterministically (`maximumSchedules == 1`), or run repeated randomized attempts deduped by a schedule fingerprint (`classId:day:hour:classSubjectId:teacherId:classroom | …`). `GenerateBestMany` grades every unique candidate with `ScheduleGrader` and keeps a bounded best-list (evicting the worst by `TotalScore`, then discovery order); attempts are capped at `max(candidatePoolSize × 2, maximumSchedules)`.
 5. `BuildSchedule` — sorts slots, runs `GetConflicts` + `GetDailyLoadConflicts` + `GetClassScheduleHoleConflicts`, sets `IsValid` and `Score = conflicts.Count`.
@@ -39,17 +39,17 @@ An MRV (most-constrained-variable-first) depth-first search with chronological b
 
 ```csharp
 foreach (var day in SchoolDays)                       // Monday..Friday
-    for (int hour = 0; hour <= block.Class.MaxHoursPerDay - block.Length; hour++)
+    for (int hour = 0; hour <= windowPeriods - block.Length; hour++)   // tightest member window
         yield return new SchedulePlacement(block, day, hour);
 
 GetPlacementScore(p) => dayIndex * 100 + p.StartHour; // lower = earlier = preferred
 ```
 
-> ⚠️ The grid bounds by `Class.MaxHoursPerDay`, **not** `SchoolSettings.GetScheduleWindowPeriods` — the legacy engine cannot use the extended afternoon window at all (only OR-Tools can start an afternoon class late for room-sharing).
+> The grid bounds by `SchoolSettings.GetScheduleWindowPeriods` (the **tightest** window across a parallel block's member classes), so both engines see the same day. It used to bound by `Class.MaxHoursPerDay` directly, which meant the legacy engine could not reach the wider afternoon window that only OR-Tools understood; there is one window now. `SchedulingGrid` therefore takes `SchoolSettings`, handed down from the engine rather than read from the statics.
 
 ### 2.3 Hard constraints during search — `SchedulePlacementContext.CanPlace`
 
-Rejects a placement when any of: weekly hours would be exceeded (per member assignment); `Subject.MaxHoursPerDay` exceeded that day; the **daily load plan target** would be exceeded (the plan is a hard cap); the teacher can't teach any covered period (`TeacherRestrictionHelper.CanTeach`); the class cell is occupied (per period); the teacher is occupied **at that clock hour** (`BuildTeacherSlotKey` uses `teacherId:day:clockHour`).
+Rejects a placement when any of: weekly hours would be exceeded (per member assignment); `Subject.MaxHoursPerDay` exceeded that day (**skipped when the subject has no limit** — matched with `is int`, since a direct `>` against the nullable would silently be `false`); the **daily load plan target** would be exceeded (the plan is a hard cap); the teacher can't teach any covered period (`TeacherRestrictionHelper.CanTeach`); the class cell is occupied (per period); the teacher is occupied **at that clock hour** (`BuildTeacherSlotKey` uses `teacherId:day:clockHour`).
 
 > ⚠️ **Two constraints are commented out** ("Temporarily relaxed for real-data schedulability testing"): `KeepsClassDayCompact` (the no-holes-in-a-class-day rule) and `KeepsSplitLessonAtDayBoundary`. Consequence: the search can produce holey class days that post-hoc `GetClassScheduleHoleConflicts` then flags, flipping the schedule to `IsValid == false` — which the console flow reports as "input restrictions cannot be satisfied". The no-holes rule is currently **validated, never enforced**, in this engine.
 
@@ -90,7 +90,7 @@ StringParameters = "max_time_in_seconds:30;num_search_workers:8";
 - `candidatePoolSize` is accepted and **ignored** — the objective already ranks solutions, and cuts only guarantee distinct, monotonically worse-or-equal ones.
 - Worst case runtime: `maximumSchedules × 30 s` (5 minutes with the default export count of 10).
 - This engine never mutates `ClassSubject.ScheduledHours`.
-- Blocks get `MaxPeriodExclusive = min over members of GetScheduleWindowPeriods(class)` — so afternoon classes *can* use the extended window here.
+- Blocks get `MaxPeriodExclusive = min over members of GetScheduleWindowPeriods(class)` — the school day unless a member class set its own daily limit.
 
 ### 3.2 Variables
 
@@ -103,10 +103,10 @@ One boolean per feasible block start: `s_b{block}_d{day}_p{start}`, created only
 2. **HARD pins** (`FixedAssignments`, see [FIXED_HOURS.md](FIXED_HOURS.md)): `Σ vars covering (classSubject, day, period) == 1`; an unplaceable pin is a build error naming the lesson and slot.
 3. **Class occupancy**: per class/day/period, covering variables are grouped into *units* by `ParallelKeyForClass` (parallel-split members share a unit), each unit ORed into an indicator, and `occupancy == Σ units` with `occupancy` a `BoolVar` — that equality *is* the class no-double-booking rule while a co-taught parallel cell counts as one hour.
 4. **Exact daily load**: `Σ occupancy over the day == ClassDailyLoadPlan.GetTargetHours(class, day)`.
-5. **No holes** — two flavours: morning classes get a monotone prefix (`occ[p] − occ[p+1] ≥ 0`, lessons occupy periods `0..target−1`); afternoon classes get a **floating day start** (rising-edge variables, `Σ edges ≤ 1` = one contiguous run that may begin late), with each late-start period penalised by `AfternoonLateStartPenaltyPerPeriod` (10) in the objective.
-6. **Shared classroom**: each class's home room is computed from `PreferredClassroom` weights; `Σ occupancies per (room, day, clock period) ≤ 1` — a morning class and the afternoon class sharing its room cannot overlap on the clock timeline.
-7. **Subject daily maximum**: `Σ (var × Length) ≤ Subject.MaxHoursPerDay` per (classSubject, day).
-8. **Teacher no-double-booking**: `busy` booleans on an **absolute clock timeline** (per-block clock offset from the shift start), bound by `Σ terms − busy == 0`.
+5. **No holes** — one flavour for every class: a **floating day start** (rising-edge variables, `Σ edges ≤ 1` = one contiguous run that may begin late), with each late-start period penalised by `AfternoonLateStartPenaltyPerPeriod` (10) in the objective, so a day starts as early as the rooms allow. Morning-flagged classes used to instead get a monotone prefix pinned to period 0; with one shared first hour that would put every class in the building at 07:30 and no two of them could share a room, so the floating start — previously the afternoon-only rule — is what makes room sharing possible at all.
+6. **Shared classroom**: each class's home room is computed from `PreferredClassroom` weights; `Σ occupancies per (room, day, period) ≤ 1` — two classes sharing a home room cannot overlap. **This is what decides who is taught late**, now that no shift start does. (The per-class clock offset that used to map a shift's local periods onto the shared timeline is gone: one first hour means the period index already *is* the clock period.)
+7. **Subject daily maximum**: `Σ (var × Length) ≤ Subject.MaxHoursPerDay` per (classSubject, day) — **no constraint is added at all** when the subject has no limit, which is the default.
+8. **Teacher no-double-booking**: `busy` booleans on the shared day timeline — the period index, which with one first hour for every class *is* the clock period — bound by `Σ terms − busy == 0`. (It used to carry a per-block offset from the teacher's class's shift start, to reconcile two shifts on one timeline.)
 9. **Teacher gaps**: prefix/suffix max variables detect a free period sandwiched between lessons; each gap costs 1 in the objective.
 
 ### 3.4 Objective
@@ -133,7 +133,7 @@ So OR-Tools *optimizes* what the legacy path can only *grade after the fact*.
 ScheduleGrade.TotalScore = TeacherScheduleHoleCount + HardSubjectLatePenalty   // lower is better
 ```
 
-- **`TeacherScheduleHoleScorer`** counts hole hours per (teacher, day): `Σ max(0, gap−1)` over sorted distinct period indices, with per-day breakdowns (`TeacherDayHoleBreakdown`). ⚠️ It compares **raw period indices**, so a teacher mixing morning and afternoon classes is measured on inconsistent timelines (the CP-SAT model's gap terms use the clock timeline and are correct).
+- **`TeacherScheduleHoleScorer`** counts hole hours per (teacher, day): `Σ max(0, gap−1)` over sorted distinct period indices, with per-day breakdowns (`TeacherDayHoleBreakdown`). It compares **raw period indices**, which used to be wrong for a teacher mixing the two shifts; with one first hour for every class the period axis is the clock axis, so the count is now correct.
 - **`HardSubjectLateScorer`**: a slot of a "hard" subject at period ≥ `HardSubjectLateStartHour` (4) costs `(period − 4 + 1) × 1`. "Hard" = name *contains* any of `HardSubjectNameParts` (`"Matematica"`, `"Romana"`, case-insensitive). ⚠️ Imported data uses codes (`MAT`, `ROM`) → **this term is always 0 for real data**; fixing it means adding the codes to `ScheduleGradingSettings.HardSubjectNameParts`. Note `HardSubjectLateStartHour` is a **period index** despite the name.
 
 ### 4.2 Two different "scores"
@@ -152,7 +152,7 @@ The legacy engine inlines best-N selection (`CollectBestRandomizedScheduledTimeS
 |---|---|---|
 | Fixed pins (OrarFix / manual) | **Ignored** (console/web print a warning) | **HARD constraints** |
 | No-holes rule | Validated post-hoc only (enforcement commented out) | Structural constraint |
-| Afternoon late start (room sharing) | Impossible (grid bound by `MaxHoursPerDay`) | Supported + penalised per period |
+| Late day start (room sharing) | Reachable — the grid offers the whole day, but nothing steers a class earlier | Supported + penalised per period, so days start as early as the rooms allow |
 | Teacher gaps / quality | Graded after the fact | In the objective |
 | Multiple distinct schedules | Effectively no (inert randomization) | Yes (no-good cuts) |
 | Runtime | Fast when feasible; 10 M-state budget | Up to 30 s × requested count |

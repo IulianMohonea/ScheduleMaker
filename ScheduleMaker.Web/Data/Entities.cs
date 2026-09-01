@@ -42,7 +42,10 @@ namespace ScheduleMaker.Web.Data
         public string Name { get; set; } = string.Empty;
         public string Profile { get; set; } = string.Empty;
         public bool IsMorningShift { get; set; }
-        public int MaxHoursPerDay { get; set; }
+
+        // Null = no daily limit, which is the default. On a database created while this column was
+        // NOT NULL, SchemaUpgrade rebuilds it — see SchemaUpgrade.RetypedColumns.
+        public int? MaxHoursPerDay { get; set; }
 
         // List<ClassBlockedSlot> as JSON, for the same reason the teacher's constraint lists are:
         // small, read as a whole, and not worth a table. The hours this class may not be taught in.
@@ -54,7 +57,9 @@ namespace ScheduleMaker.Web.Data
         public int ProfileId { get; set; }
         public int Id { get; set; }
         public string Name { get; set; } = string.Empty;
-        public int MaxHoursPerDay { get; set; }
+
+        // Null = no daily limit; see the note on ClassEntity.
+        public int? MaxHoursPerDay { get; set; }
         public int MinConsecutiveHours { get; set; }
         public bool PreferDistributedSchedule { get; set; }
     }

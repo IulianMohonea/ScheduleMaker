@@ -160,7 +160,7 @@ if (args.Contains("--generate-orarfix-example"))
             string sheetName = OrarFixLayout.Days.First(entry => entry.Day == pin.Day).SheetName;
             var sheet = package.Workbook.Worksheets[sheetName];
             int teacherRow = OrarFixLayout.HeaderRow + 1 + data.Teachers.FindIndex(teacher => teacher.Id == pin.Cs.TeacherId);
-            int hourColumn = OrarFixLayout.FirstHourColumn + (pin.ClockHour - settings.StartingHourMorning);
+            int hourColumn = OrarFixLayout.FirstHourColumn + (pin.ClockHour - settings.StartingHour);
             sheet.Cells[teacherRow, hourColumn].Value = pin.Cs.Class.Name;
         }
 
@@ -198,7 +198,7 @@ if (args.Contains("--verify-orarfix-selftest"))
     {
         var sheet = package.Workbook.Worksheets["Luni"];
         int teacherRow = 2 + data.Teachers.FindIndex(teacher => teacher.Id == pinned.TeacherId);
-        int hourColumn = 2 + (pinClockHour - settings.StartingHourMorning);
+        int hourColumn = 2 + (pinClockHour - settings.StartingHour);
         sheet.Cells[teacherRow, hourColumn].Value = pinned.Class.Name;
         package.Save();
     }

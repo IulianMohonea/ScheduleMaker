@@ -51,5 +51,16 @@ namespace ProiectOrarV2.Algorithm
         {
             return string.IsNullOrWhiteSpace(reason) ? string.Empty : $" ({reason.Trim()})";
         }
+
+        /// <summary>
+        /// What a <see cref="BlockedHourDisplay.Show"/> block is printed as: its reason, which stands
+        /// in for a lesson name, falling back to the localized BLOCKED label when none was typed — an
+        /// empty cell would otherwise be indistinguishable from a free hour, which is the one thing a
+        /// shown block must not look like.
+        /// </summary>
+        public static string FormatBlockName(string? reason, Translations translations)
+        {
+            return string.IsNullOrWhiteSpace(reason) ? translations.BlockedLabel : reason.Trim();
+        }
     }
 }

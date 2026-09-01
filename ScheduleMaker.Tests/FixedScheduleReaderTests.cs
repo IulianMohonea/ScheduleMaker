@@ -14,7 +14,7 @@ namespace ScheduleMaker.Tests;
 public class FixedScheduleReaderTests : IDisposable
 {
     private readonly string _path = TempWorkbook.NewPath();
-    private readonly SchoolSettings _settings = new() { StartingHourMorning = 7, StartingHourAfternoon = 13 };
+    private readonly SchoolSettings _settings = new() { StartingHour = 7, LastStartingHour = 18 };
 
     public void Dispose()
     {
@@ -64,7 +64,7 @@ public class FixedScheduleReaderTests : IDisposable
     }
 
     [Fact]
-    public void TheSameClockHourIsADifferentPeriodForEachShift()
+    public void AClockHourIsTheSamePeriodWhicheverShiftTheClassIsFlaggedAs()
     {
         TempWorkbook.WriteOrarFix(_path, "Marti", new[] { 13 }, ("POP ANA", new[] { "10A" }));
 
@@ -72,7 +72,10 @@ public class FixedScheduleReaderTests : IDisposable
 
         Assert.Equal(DayOfWeek.Tuesday, pin.Day);
         Assert.Equal(13, pin.ClockHour);
-        Assert.Equal(0, pin.Period);          // 13:00 is period 0 of the afternoon shift
+        // 13:00 is period 6 of a 07:00 day, for an afternoon-flagged class as for any other. It used
+        // to be period 0, because the afternoon shift started at 13:00 and each shift counted its
+        // own periods; there is one day now.
+        Assert.Equal(6, pin.Period);
     }
 
     [Fact]

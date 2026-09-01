@@ -186,13 +186,13 @@ public class SchoolDataServiceTests : IDisposable
     public void CloneSettings_HandsOutADetachedCopy()
     {
         var staged = _host.Data.CloneSettings();
-        staged.StartingHourMorning = 9;
+        staged.StartingHour = 9;
 
-        Assert.NotEqual(9, _host.Data.Settings.StartingHourMorning);
+        Assert.NotEqual(9, _host.Data.Settings.StartingHour);
 
         _host.Data.SaveSettings(staged);
 
-        Assert.Equal(9, _host.Data.Settings.StartingHourMorning);
+        Assert.Equal(9, _host.Data.Settings.StartingHour);
     }
 
     [Fact]
@@ -200,14 +200,14 @@ public class SchoolDataServiceTests : IDisposable
     {
         // Values no preset would hand out, so the assertion cannot pass by defaulting.
         var staged = _host.Data.CloneSettings();
-        staged.StartingHourAfternoon = 12;
-        staged.StartingMinuteAfternoon = 15;
+        staged.LastStartingHour = 17;
+        staged.StartingMinute = 15;
         _host.Data.SaveSettings(staged);
 
         _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
 
-        Assert.Equal(12, _host.Data.Settings.StartingHourAfternoon);
-        Assert.Equal(15, _host.Data.Settings.StartingMinuteAfternoon);
+        Assert.Equal(17, _host.Data.Settings.LastStartingHour);
+        Assert.Equal(15, _host.Data.Settings.StartingMinute);
     }
 
     [Fact]

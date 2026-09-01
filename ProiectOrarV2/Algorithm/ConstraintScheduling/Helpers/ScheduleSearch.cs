@@ -1,12 +1,13 @@
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Randomization;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 {
     internal class ScheduleSearch
     {
         private const int MaximumVisitedStates = 10000000;
-        private readonly SchedulingGrid _grid = new SchedulingGrid();
+        private readonly SchedulingGrid _grid;
         private readonly Func<ClassSubject, string> _classroomResolver;
         private readonly ScheduleSearchRandomizer _randomizer;
         private readonly List<string> _failureReasons = new List<string>();
@@ -16,10 +17,14 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private bool _searchBudgetExceeded;
         private bool _addedSearchBudgetDetails;
 
-        public ScheduleSearch(Func<ClassSubject, string> classroomResolver, ScheduleSearchRandomizer randomizer)
+        public ScheduleSearch(
+            Func<ClassSubject, string> classroomResolver,
+            ScheduleSearchRandomizer randomizer,
+            SchoolSettings settings)
         {
             _classroomResolver = classroomResolver;
             _randomizer = randomizer;
+            _grid = new SchedulingGrid(settings);
         }
 
         public IReadOnlyList<string> FailureReasons => _failureReasons;

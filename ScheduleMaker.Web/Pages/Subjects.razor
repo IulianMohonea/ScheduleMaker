@@ -16,8 +16,10 @@
             <input id="newName" @bind="_newName" @bind:event="oninput" placeholder="@Prefs.T("subjects.namePlaceholder")" />
         </div>
         <div class="field">
-            <label for="newMax">@Prefs.T("label.maxHoursPerDay")</label>
-            <input id="newMax" type="number" min="1" max="12" @bind="_newMaxHoursPerDay" />
+            <label for="newMax">@Prefs.T("label.maxHoursPerDayOptional")</label>
+            @* Bound to an int?, so clearing the box means "no limit" rather than zero. *@
+            <input id="newMax" type="number" min="1" max="24" @bind="_newMaxHoursPerDay"
+                   placeholder="@Prefs.T("label.noLimit")" />
         </div>
         <div class="field">
             <label for="newMin">@Prefs.T("label.minConsecutive")</label>
@@ -51,7 +53,7 @@
                 var classCount = DataService.Data.ClassSubjects.Count(cs => cs.SubjectId == subject.Id);
                 <tr>
                     <td>@subject.Name</td>
-                    <td>@subject.MaxHoursPerDay</td>
+                    <td>@DescribeLimit(subject.MaxHoursPerDay)</td>
                     <td>@subject.MinConsecutiveHours</td>
                     <td>@Prefs.T(subject.PreferDistributedSchedule ? "common.yes" : "common.no")</td>
                     <td>@classCount</td>
@@ -64,7 +66,9 @@
 
 @code {
     private string _newName = string.Empty;
-    private int _newMaxHoursPerDay = 1;
+
+    // No limit by default; a subject that must be spread out states its own.
+    private int? _newMaxHoursPerDay;
     private int _newMinConsecutive = 1;
     private bool _newPreferDistributed = true;
 
@@ -77,10 +81,14 @@
 
         DataService.AddSubject(_newName, _newMaxHoursPerDay, _newMinConsecutive, _newPreferDistributed);
         _newName = string.Empty;
-        _newMaxHoursPerDay = 1;
+        _newMaxHoursPerDay = null;
         _newMinConsecutive = 1;
         _newPreferDistributed = true;
     }
 
     private void RemoveSubject(int subjectId) => DataService.RemoveSubject(subjectId);
+
+    /// <summary>A daily limit as it reads in the table: the number, or that there isn't one.</summary>
+    private string DescribeLimit(int? maxHoursPerDay) =>
+        maxHoursPerDay?.ToString(Prefs.Culture) ?? Prefs.T("label.noLimit");
 }

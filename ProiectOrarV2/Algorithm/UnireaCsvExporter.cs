@@ -19,11 +19,11 @@ namespace ProiectOrarV2.Algorithm
     /// <see cref="BuildZip"/> bundles them into a single download.
     /// </summary>
     /// <remarks>
-    /// <b>Blocked hours export as empty cells.</b> The workbook marks them with an <c>X</c> and
-    /// explains each one under the grid; here a blocked hour reads exactly like a free one, and the
-    /// <c>Blocat:</c> notes are left out with it. A blocked hour is a catalog fact about what may not
-    /// be scheduled, and this file is the schedule — a consumer parsing these columns wants "nothing
-    /// is taught then", which is what an empty cell already says.
+    /// <b>A blocked hour is printed only if it asks to be.</b> Whether it appears is the block's own
+    /// business (<see cref="BlockedHourDisplay"/>), not this format's: a <c>NoShow</c> block reads as
+    /// an empty cell here exactly as it does in the workbook, and a <c>Show</c> block prints its
+    /// reason in both. This class used to force every block to read as empty, which was the right
+    /// answer while a block had no say — and is still what the default <c>NoShow</c> gives.
     /// </remarks>
     public class UnireaCsvExporter
     {
@@ -54,7 +54,7 @@ namespace ProiectOrarV2.Algorithm
         /// <summary>One CSV per Unirea sheet, in the workbook's sheet order.</summary>
         public IReadOnlyList<UnireaCsvFile> BuildFiles(Schedule schedule, List<Class> classes)
         {
-            return new UnireaScheduleLayout(_settings, markBlockedHours: false)
+            return new UnireaScheduleLayout(_settings)
                 .Build(schedule, classes)
                 .Select(sheet => new UnireaCsvFile($"{sheet.Name}.csv", ToCsv(sheet)))
                 .ToList();

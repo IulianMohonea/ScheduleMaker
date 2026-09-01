@@ -37,15 +37,15 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             var days = ClassDailyLoadPlan.SchoolDays;
             int dayCount = days.Length;
 
-            // Teacher double-booking is checked against wall-clock time, not the per-class
-            // local period index: a morning class's local period 6 and an afternoon class's
-            // local period 0 can be the same clock hour (e.g. 13:00) when the two shifts start
-            // at different hours. We map each class's local period to an absolute clock period
-            // (offset by its shift's starting hour) so a teacher occupies one shared timeline.
-            int baseStartingHour = classes.Count == 0 ? 0 : classes.Min(classEntity => settings.GetStartingHour(classEntity));
+            // Every class starts at the same hour, so a class's local period index *is* its offset
+            // into the shared clock timeline a teacher and a room are booked on — the two axes only
+            // differ by SchoolSettings.StartingHour. (They did not always: with a morning and an
+            // afternoon shift, one class's period 6 and another's period 0 were both 13:00, and this
+            // is where that was reconciled. Keeping the shared timeline explicit costs nothing and
+            // is what the teacher and room constraints below are indexed by.)
             int clockPeriodCount = classes.Count == 0
                 ? 0
-                : classes.Max(classEntity => settings.GetStartingHour(classEntity) - baseStartingHour + settings.GetScheduleWindowPeriods(classEntity));
+                : classes.Max(settings.GetScheduleWindowPeriods);
 
             // Each class is treated as occupying its home room for its whole day, so two classes
             // that share a home room (typically a morning class and the afternoon class that
@@ -75,16 +75,6 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 var block = blocks[blockIndex];
                 var blockVars = new List<BoolVar>();
 
-                // Within a block every member lesson is taught at the same local period, so a
-                // teacher's shift offset is that of any class they teach here. Mapping local ->
-                // clock period per teacher keeps the same teacher's morning and afternoon lessons
-                // on one comparable timeline.
-                var teacherClockOffset = block.ClassSubjects
-                    .GroupBy(classSubject => classSubject.TeacherId)
-                    .ToDictionary(
-                        group => group.Key,
-                        group => settings.GetStartingHour(group.First().Class) - baseStartingHour);
-
                 for (int dayIndex = 0; dayIndex < dayCount; dayIndex++)
                 {
                     var day = days[dayIndex];
@@ -113,8 +103,9 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 
                             foreach (int teacherId in block.TeacherIds)
                             {
-                                int clockPeriod = teacherClockOffset[teacherId] + period;
-                                Add(teacherCellTerms, (teacherId, dayIndex, clockPeriod), variable);
+                                // The period index *is* the clock period: one day, one first hour for
+                                // every class, so a teacher's lessons are already comparable.
+                                Add(teacherCellTerms, (teacherId, dayIndex, period), variable);
                                 teacherDays.Add((teacherId, dayIndex));
                             }
 
@@ -189,7 +180,6 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             foreach (var classEntity in classes)
             {
                 int periodCount = settings.GetScheduleWindowPeriods(classEntity);
-                int clockOffset = settings.GetStartingHour(classEntity) - baseStartingHour;
                 homeRoomByClass.TryGetValue(classEntity.Id, out string? homeRoom);
 
                 for (int dayIndex = 0; dayIndex < dayCount; dayIndex++)
@@ -207,33 +197,24 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                         // cross-shift clock timeline.
                         if (!string.IsNullOrEmpty(homeRoom))
                         {
-                            Add(roomCellTerms, (homeRoom, dayIndex, clockOffset + period), occupancyVar);
+                            Add(roomCellTerms, (homeRoom, dayIndex, period), occupancyVar);
                         }
                     }
 
                     int targetHours = dailyLoadPlan.GetTargetHours(classEntity.Id, days[dayIndex]);
                     model.Add(LinearExpr.Sum(occupancy) == targetHours);
 
-                    if (classEntity.IsMorningShift)
-                    {
-                        // Morning classes start at the shift's first hour: an occupied period
-                        // implies the previous one is occupied, so cells form the prefix 0..target-1.
-                        for (int period = 0; period < periodCount - 1; period++)
-                        {
-                            model.Add(LinearExpr.WeightedSum(
-                                new LinearExpr[] { occupancy[period], occupancy[period + 1] },
-                                new long[] { 1, -1 }) >= 0);
-                        }
-                    }
-                    else
-                    {
-                        // Afternoon classes may begin later than the shift's first hour when their
-                        // shared room is still busy, but their lessons must stay one contiguous run
-                        // (no internal gaps). "edge[p] = a lesson starts at p" with at most one edge
-                        // forbids a second run; minimizing the start index keeps them as early as
-                        // the room constraint allows.
-                        AddFloatingDayStart(model, occupancy, objectiveVars, objectiveCoeffs, $"c{classEntity.Id}_d{dayIndex}");
-                    }
+                    // Every class may begin later than the day's first hour when its shared room is
+                    // still busy, but its lessons must stay one contiguous run (no internal gaps).
+                    // "edge[p] = a lesson starts at p" with at most one edge forbids a second run;
+                    // minimizing the start index keeps the day as early as the rooms allow.
+                    //
+                    // This used to be the *afternoon* rule, with morning classes pinned to a prefix
+                    // starting at period 0. There is one shift now, so pinning would put every class
+                    // in the building at 07:30 and no two of them could share a room — the floating
+                    // start is what makes a second class in the same room possible at all, and which
+                    // classes end up late is decided by the rooms rather than by a shift flag.
+                    AddFloatingDayStart(model, occupancy, objectiveVars, objectiveCoeffs, $"c{classEntity.Id}_d{dayIndex}");
                 }
             }
 
@@ -251,10 +232,17 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             foreach (var entry in subjectDayTerms)
             {
                 var classSubject = classSubjectsById[entry.Key.ClassSubjectId];
+                if (classSubject.Subject.MaxHoursPerDay is not int subjectDailyLimit)
+                {
+                    // No limit set: the subject may take as many of the day's hours as its weekly
+                    // total allows, so there is no constraint to add at all.
+                    continue;
+                }
+
                 model.Add(LinearExpr.WeightedSum(
                     entry.Value.Select(term => (LinearExpr)term.Variable),
                     entry.Value.Select(term => (long)term.Length))
-                    <= classSubject.Subject.MaxHoursPerDay);
+                    <= subjectDailyLimit);
             }
 
             // --- 4. Teacher occupancy (no double-booking) + gap objective. ---

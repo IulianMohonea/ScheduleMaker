@@ -231,10 +231,17 @@ namespace ProiectOrarV2.Algorithm
 
             // Determine hour range, widened by any blocked period past the last lesson so a block
             // on the class's final hour still gets a row to be printed in.
-            int periodCount = classTimeSlots.Any() ? classTimeSlots.Max(ts => ts.Hour) + 1 : classEntity.MaxHoursPerDay;
-            if (classEntity.BlockedSlots.Count > 0)
+            int periodCount = classTimeSlots.Any()
+                ? classTimeSlots.Max(ts => ts.Hour) + 1
+                : _settings.GetScheduleWindowPeriods(classEntity);
+            // Only a shown block widens the sheet: a no-show one is trying to hide an hour, so
+            // growing the timetable to fit it would defeat the point.
+            var shownBlocks = classEntity.BlockedSlots
+                .Where(blocked => blocked.Display == BlockedHourDisplay.Show)
+                .ToList();
+            if (shownBlocks.Count > 0)
             {
-                periodCount = Math.Max(periodCount, classEntity.BlockedSlots.Max(blocked => blocked.Period) + 1);
+                periodCount = Math.Max(periodCount, shownBlocks.Max(blocked => blocked.Period) + 1);
             }
 
 
@@ -275,7 +282,7 @@ namespace ProiectOrarV2.Algorithm
                         
                         worksheet.Cells[row, col].Value = cellValue;
                         worksheet.Cells[row, col].Style.WrapText = true;
-                        worksheet.Cells[row, col].Style.VerticalAlignment = ExcelVerticalAlignment.Top;
+                        CentreCell(worksheet.Cells[row, col]);
                         
                         // Color code by subject (simple hash-based coloring)
                         var color = GetSubjectColor(lessons[0].ClassSubject.Subject.Name);
@@ -284,10 +291,10 @@ namespace ProiectOrarV2.Algorithm
                     }
                     else
                     {
-                        // An hour blocked for this class reads as blocked rather than as a free
-                        // period, so whoever prints the sheet can see why nothing was put there.
-                        var block = classEntity.BlockedSlots
-                            .FirstOrDefault(blocked => blocked.Blocks(day, periodIndex));
+                        // A shown block reads as what it is, so whoever prints the sheet can see why
+                        // nothing was put there. A no-show block leaves the cell as free as it looks.
+                        var block = classEntity.BlockedSlots.FirstOrDefault(blocked =>
+                            blocked.Display == BlockedHourDisplay.Show && blocked.Blocks(day, periodIndex));
 
                         if (block != null)
                         {
@@ -295,7 +302,7 @@ namespace ProiectOrarV2.Algorithm
                                 ? t.BlockedLabel
                                 : $"{t.BlockedLabel}\n{block.Reason}";
                             worksheet.Cells[row, col].Style.WrapText = true;
-                            worksheet.Cells[row, col].Style.VerticalAlignment = ExcelVerticalAlignment.Top;
+                            CentreCell(worksheet.Cells[row, col]);
                             worksheet.Cells[row, col].Style.Font.Italic = true;
                             worksheet.Cells[row, col].Style.Fill.PatternType = ExcelFillStyle.Solid;
                             worksheet.Cells[row, col].Style.Fill.BackgroundColor.SetColor(BlockedCellColor);
@@ -348,7 +355,8 @@ namespace ProiectOrarV2.Algorithm
             // from the sheet entirely — so the roster is "has lessons" plus "has a blocked hour".
             foreach (var teacher in BlockedHourExport.CollectTeachers(classes))
             {
-                if (teacher.Restrictions.Count > 0 && !teacherSchedules.ContainsKey(teacher.Id))
+                if (teacher.Restrictions.Any(rule => rule.Display == BlockedHourDisplay.Show) &&
+                    !teacherSchedules.ContainsKey(teacher.Id))
                 {
                     teacherSchedules[teacher.Id] = (teacher, new List<TimeSlot>());
                 }
@@ -393,12 +401,15 @@ namespace ProiectOrarV2.Algorithm
                     worksheet.Cells[currentRow, 2].Value = _settings.FormatPeriodRange(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
+                    CentreCell(worksheet.Cells[currentRow, 2, currentRow, 4]);
                     currentRow++;
                 }
 
                 // The hours this teacher is blocked for, after their lessons: the reason for a gap
-                // in the timetable belongs on the same sheet as the timetable.
+                // in the timetable belongs on the same sheet as the timetable. No-show blocks are
+                // left out — they are hours the timetable is meant not to mention.
                 foreach (var restriction in teacher.Restrictions
+                    .Where(rule => rule.Display == BlockedHourDisplay.Show)
                     .OrderBy(rule => rule.Day)
                     .ThenBy(rule => rule.StartClockHour ?? 0))
                 {
@@ -422,6 +433,18 @@ namespace ProiectOrarV2.Algorithm
 
             // Auto-fit columns
             worksheet.Cells[worksheet.Dimension.Address].AutoFitColumns();
+        }
+
+        /// <summary>
+        /// Puts a cell's content in the middle of it, both ways. The timetable cells stack a subject,
+        /// a teacher and a room into a 50pt-tall row, and the class and room columns of the teachers
+        /// sheet are short values in wide columns — left-aligned against a tall cell, all of it reads
+        /// as if it belonged to the row above.
+        /// </summary>
+        private static void CentreCell(ExcelRange range)
+        {
+            range.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+            range.Style.VerticalAlignment = ExcelVerticalAlignment.Center;
         }
 
         /// <summary>

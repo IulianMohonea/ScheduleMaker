@@ -18,8 +18,8 @@ namespace ProiectOrarV2.Algorithm.FixedSchedule
         {
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
 
-            int firstClockHour = settings.StartingHourMorning;
-            int lastClockHourExclusive = settings.StartingHourMorning + settings.RoomDayLengthPeriods;
+            int firstClockHour = settings.StartingHour;
+            int lastClockHourExclusive = settings.StartingHour + settings.PeriodsPerDay;
 
             string fullPath = Path.GetFullPath(filePath);
             string? directory = Path.GetDirectoryName(fullPath);

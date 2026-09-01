@@ -138,7 +138,11 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
         /// editor has to be able to tell "no reason given" from one it wrote itself. Engine messages
         /// still read well — <c>BuildRuleDescription</c> supplies the fallback at display time.
         /// </remarks>
-        public static TeacherRestriction NoTeachingAt(DayOfWeek day, int clockHour, string? reason = null)
+        public static TeacherRestriction NoTeachingAt(
+            DayOfWeek day,
+            int clockHour,
+            string? reason = null,
+            BlockedHourDisplay display = BlockedHourDisplay.NoShow)
         {
             return new TeacherRestriction
             {
@@ -146,6 +150,7 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
                 StartClockHour = clockHour,
                 EndClockHourExclusive = clockHour + 1,
                 Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
+                Display = display,
             };
         }
 
@@ -169,11 +174,18 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
             return string.IsNullOrWhiteSpace(restriction.Reason) ? fallback : restriction.Reason;
         }
 
-        private static IEnumerable<(Class Class, DayOfWeek Day, int PeriodIndex)> ClassDailySlots(Class classEntity)
+        /// <summary>
+        /// Every (day, period) cell a class could be taught in. Instance rather than static because
+        /// the day's length is a settings question now: a class's own daily limit is optional, and
+        /// when it states none the whole school day is available.
+        /// </summary>
+        private IEnumerable<(Class Class, DayOfWeek Day, int PeriodIndex)> ClassDailySlots(Class classEntity)
         {
+            int windowPeriods = _settings.GetScheduleWindowPeriods(classEntity);
+
             foreach (var day in GetSchoolDays())
             {
-                for (int periodIndex = 0; periodIndex < classEntity.MaxHoursPerDay; periodIndex++)
+                for (int periodIndex = 0; periodIndex < windowPeriods; periodIndex++)
                 {
                     yield return (classEntity, day, periodIndex);
                 }

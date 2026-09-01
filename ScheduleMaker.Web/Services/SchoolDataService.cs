@@ -759,7 +759,8 @@ namespace ScheduleMaker.Web.Services
             RaiseChanged();
         }
 
-        public Class AddClass(string name, string profile, bool isMorningShift, int maxHoursPerDay)
+        /// <param name="maxHoursPerDay">Most hours a day, or null for no limit (the default).</param>
+        public Class AddClass(string name, string profile, bool isMorningShift, int? maxHoursPerDay)
         {
             Class classEntity;
             lock (_gate)
@@ -819,7 +820,12 @@ namespace ScheduleMaker.Web.Services
         // nothing else depends on a block: the page repaints from its own click handler.
 
         /// <summary>Block one clock hour for a teacher. A duplicate block is ignored.</summary>
-        public void BlockTeacherHour(int teacherId, DayOfWeek day, int clockHour, string? reason)
+        /// <param name="display">
+        /// Whether the block is printed in the generated timetable. Both kinds block equally — see
+        /// <see cref="BlockedHourDisplay"/>.
+        /// </param>
+        public void BlockTeacherHour(
+            int teacherId, DayOfWeek day, int clockHour, string? reason, BlockedHourDisplay display)
         {
             lock (_gate)
             {
@@ -830,7 +836,8 @@ namespace ScheduleMaker.Web.Services
                     return;
                 }
 
-                teacher.Restrictions.Add(TeacherRestrictionHelper.NoTeachingAt(day, clockHour, reason));
+                teacher.Restrictions.Add(
+                    TeacherRestrictionHelper.NoTeachingAt(day, clockHour, reason, display));
                 _repo.SaveTeacherConstraints(_activeProfileId, teacher);
             }
         }
@@ -856,7 +863,12 @@ namespace ScheduleMaker.Web.Services
         }
 
         /// <summary>Block one period for a class. A duplicate block is ignored.</summary>
-        public void BlockClassPeriod(int classId, DayOfWeek day, int period, string? reason)
+        /// <param name="display">
+        /// Whether the block is printed in the generated timetable. Both kinds block equally — see
+        /// <see cref="BlockedHourDisplay"/>.
+        /// </param>
+        public void BlockClassPeriod(
+            int classId, DayOfWeek day, int period, string? reason, BlockedHourDisplay display)
         {
             lock (_gate)
             {
@@ -872,6 +884,7 @@ namespace ScheduleMaker.Web.Services
                     Day = day,
                     Period = period,
                     Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
+                    Display = display,
                 });
                 _repo.SaveClassBlocks(_activeProfileId, classEntity);
             }
@@ -893,7 +906,9 @@ namespace ScheduleMaker.Web.Services
             }
         }
 
-        public Subject AddSubject(string name, int maxHoursPerDay, int minConsecutiveHours, bool preferDistributed)
+        /// <param name="maxHoursPerDay">Most hours a day, or null for no limit (the default).</param>
+        public Subject AddSubject(
+            string name, int? maxHoursPerDay, int minConsecutiveHours, bool preferDistributed)
         {
             Subject subject;
             lock (_gate)

@@ -116,10 +116,41 @@ namespace ProiectOrarV2.Algorithm
             DayOfWeek.Friday
         };
 
+        /// <summary>
+        /// Day names for the sheet/file names, in Romanian and without diacritics.
+        /// </summary>
+        /// <remarks>
+        /// Deliberately <b>not</b> the export language's day names: these strings are how the school
+        /// files the exported sheets (<c>1_Elevi_Luni</c> … <c>1_Profesori_Vineri</c>), so they are a
+        /// naming convention rather than UI text and must not change when the language does. The day
+        /// heading printed *inside* a sheet still follows the export language. Plain ASCII keeps the
+        /// names safe as file names and inside a zip.
+        /// <para>
+        /// The class and teacher series are numbered independently, both 1–5, so each sorts
+        /// Monday-first; a listing therefore reads <c>1_Elevi_Luni, 1_Profesori_Luni, 2_Elevi_Marti,
+        /// …</c> — by weekday, with the two sheets for a day together.
+        /// </para>
+        /// </remarks>
+        private static readonly Dictionary<DayOfWeek, string> RomanianDayNames = new()
+        {
+            [DayOfWeek.Monday] = "Luni",
+            [DayOfWeek.Tuesday] = "Marti",
+            [DayOfWeek.Wednesday] = "Miercuri",
+            [DayOfWeek.Thursday] = "Joi",
+            [DayOfWeek.Friday] = "Vineri",
+        };
+
+        /// <summary>
+        /// The day's position in the school week, 1–5. It leads the sheet/file name so the sheets sort
+        /// by weekday: <c>Luni</c> and <c>Vineri</c> sort the wrong way round on their names alone, and
+        /// a zip listing or a folder is read in name order. Taken from <see cref="SchoolDays"/> so the
+        /// week is stated once.
+        /// </summary>
+        private static int DayNumber(DayOfWeek day) => Array.IndexOf(SchoolDays, day) + 1;
+
         private readonly SchoolSettings _settings;
         private readonly Translations _translations;
         private readonly CultureInfo _culture;
-        private readonly bool _markBlockedHours;
 
         /// <param name="settings">
         /// The settings the schedule was built with — the period-to-clock-hour mapping and the export
@@ -127,24 +158,18 @@ namespace ProiectOrarV2.Algorithm
         /// that already holds the right settings (the web app's schedule view) needn't mutate a
         /// process-wide static to lay out a sheet.
         /// </param>
-        /// <param name="markBlockedHours">
-        /// <c>true</c> to print the blocked-hour marker in the grid and list the reasons under it;
-        /// <c>false</c> to treat a blocked hour exactly like a free one, which is what the CSV export
-        /// wants (see <see cref="UnireaCsvExporter"/>).
-        /// </param>
-        public UnireaScheduleLayout(SchoolSettings settings, bool markBlockedHours = true)
+        public UnireaScheduleLayout(SchoolSettings settings)
         {
             _settings = settings;
             _translations = LocalizationProvider.Load(settings.Language);
             _culture = CultureInfo.GetCultureInfo(settings.Language ?? "en-US");
-            _markBlockedHours = markBlockedHours;
         }
 
         public IReadOnlyList<UnireaLayoutSheet> Build(Schedule schedule, List<Class> classes)
         {
             var columns = BuildClassColumns(schedule, classes);
             var teachers = BuildTeacherOrder(schedule, classes);
-            var (firstClockHour, lastClockHour) = GetClockHourRange(schedule);
+            var (firstClockHour, lastClockHour) = GetClockHourRange();
 
             var sheets = new List<UnireaLayoutSheet>();
 
@@ -167,8 +192,14 @@ namespace ProiectOrarV2.Algorithm
             Schedule schedule, DayOfWeek day, IReadOnlyList<ClassColumn> columns)
         {
             int columnCount = columns.Count + 1; // + label column
-            int morningPeriods = GetMorningPeriodCount(schedule);
-            int afternoonPeriods = GetAfternoonPeriodCount(schedule);
+
+            // The two shifts still get their own block, stacked as the printed sheet stacks them —
+            // but the hours a block covers are read off the schedule now, not off a configured shift
+            // start, because there is no longer one: every class shares the 07:30 timeline and the
+            // solver decides where its day sits. An afternoon class that has to begin at 09:30 simply
+            // makes the lower block start at 09:30, which a fixed shift boundary could not express.
+            var morningRange = GetShiftPeriodRange(schedule, columns, morningShift: true);
+            var afternoonRange = GetShiftPeriodRange(schedule, columns, morningShift: false);
 
             var builder = new SheetBuilder(columnCount);
             builder.Add(UnireaRowKind.Title, GetDayName(day));
@@ -178,35 +209,36 @@ namespace ProiectOrarV2.Algorithm
             AddRoomRow(builder, columns);
             AddClassNameRow(builder, columns, column => column.MorningClass);
 
-            AddShiftBlock(
-                builder, schedule, day, columns, morningPeriods,
-                _settings.StartingHourMorning, _settings.StartingMinuteMorning,
-                column => column.MorningClass);
+            AddShiftBlock(builder, schedule, day, columns, morningRange, column => column.MorningClass);
 
             // Visual gap between the two shifts.
             builder.Add(UnireaRowKind.Blank);
 
-            AddShiftBlock(
-                builder, schedule, day, columns, afternoonPeriods,
-                _settings.StartingHourAfternoon, _settings.StartingMinuteAfternoon,
-                column => column.AfternoonClass);
+            AddShiftBlock(builder, schedule, day, columns, afternoonRange, column => column.AfternoonClass);
 
             AddClassNameRow(builder, columns, column => column.AfternoonClass);
             AddRoomRow(builder, columns);
             builder.CloseGrid();
 
-            builder.Add(UnireaRowKind.Blank);
-            builder.Add(UnireaRowKind.NotesLabel, _translations.ObservationsLabel);
-            foreach (var note in BuildObservationNotes(schedule, columns, day))
+            // The Obs: heading only earns its row when something is filed under it. It used to be
+            // unconditional, which was harmless while blocked hours were always listed there; now that
+            // a shown block carries its reason in its own cell, most days have nothing to observe.
+            var notes = BuildObservationNotes(schedule, columns, day).ToList();
+            if (notes.Count > 0)
             {
-                builder.Add(UnireaRowKind.Note, note);
+                builder.Add(UnireaRowKind.Blank);
+                builder.Add(UnireaRowKind.NotesLabel, _translations.ObservationsLabel);
+                foreach (var note in notes)
+                {
+                    builder.Add(UnireaRowKind.Note, note);
+                }
             }
 
             // The label column holds a time; the lesson columns are narrow because this is printed.
             var widths = new List<double> { 9 };
             widths.AddRange(Enumerable.Repeat(6.5, columnCount - 1));
 
-            return builder.ToSheet($"{_translations.ClassesGridSheetPrefix} {GetDayName(day)}", widths);
+            return builder.ToSheet($"{DayNumber(day)}_Elevi_{RomanianDayNames[day]}", widths);
         }
 
         private void AddShiftBlock(
@@ -214,16 +246,13 @@ namespace ProiectOrarV2.Algorithm
             Schedule schedule,
             DayOfWeek day,
             IReadOnlyList<ClassColumn> columns,
-            int periods,
-            int startingHour,
-            int startingMinute,
+            (int FirstPeriod, int LastPeriod) range,
             Func<ClassColumn, Class?> classSelector)
         {
-            for (int period = 0; period < periods; period++)
+            for (int period = range.FirstPeriod; period <= range.LastPeriod; period++)
             {
                 var cells = new string[columns.Count + 1];
-                // Each shift's block carries its own shift's ringing minute — a shift can start at 07:30.
-                cells[0] = SchoolSettings.FormatTime(startingHour + period, startingMinute);
+                cells[0] = FormatClockHour(_settings.StartingHour + period);
 
                 for (int index = 0; index < columns.Count; index++)
                 {
@@ -355,39 +384,9 @@ namespace ProiectOrarV2.Algorithm
                 yield return $"{_translations.GermanGroupsNote} {string.Join(", ", germanRooms)}";
             }
 
-            // What every X in this day's grid means. The marker keeps the printed columns narrow;
-            // the reason belongs here, where there is room for a sentence.
-            foreach (var note in BuildBlockedNotes(columns, day))
-            {
-                yield return note;
-            }
-        }
-
-        private IEnumerable<string> BuildBlockedNotes(IReadOnlyList<ClassColumn> columns, DayOfWeek day)
-        {
-            if (!_markBlockedHours)
-            {
-                // No markers in the grid, so there is nothing for these lines to explain.
-                yield break;
-            }
-
-            var classes = columns
-                .SelectMany(column => new[] { column.MorningClass, column.AfternoonClass })
-                .Where(classEntity => classEntity != null)
-                .Select(classEntity => classEntity!)
-                .DistinctBy(classEntity => classEntity.Id);
-
-            foreach (var classEntity in classes)
-            {
-                foreach (var blocked in classEntity.BlockedSlots
-                    .Where(blocked => blocked.Day == day)
-                    .OrderBy(blocked => blocked.Period))
-                {
-                    int clockHour = _settings.GetClockHour(classEntity, blocked.Period);
-                    yield return $"{_translations.BlockedNotesLabel} {classEntity.Name} " +
-                        $"{FormatClockHour(clockHour)}{BlockedHourExport.FormatReasonSuffix(blocked.Reason)}";
-                }
-            }
+            // Blocked hours used to be listed here, because the grid could only afford an X and the
+            // reason needed somewhere to live. A shown block now carries its reason in the cell
+            // itself and a no-show block is deliberately invisible, so neither wants a note.
         }
 
         // ---- Teacher day sheets ------------------------------------------------------
@@ -437,15 +436,15 @@ namespace ProiectOrarV2.Algorithm
             var widths = new List<double> { 4, 26 };
             widths.AddRange(Enumerable.Repeat(7.0, clockHourCount));
 
-            return builder.ToSheet($"{_translations.TeachersGridSheetPrefix} {GetDayName(day)}", widths);
+            return builder.ToSheet($"{DayNumber(day)}_Profesori_{RomanianDayNames[day]}", widths);
         }
 
         /// <summary>
-        /// Rows of the teacher day sheets: every teacher holding a lesson, plus any teacher whose
-        /// only entry is a blocked hour — without that second group a teacher blocked all week would
-        /// be absent from the sheet, and their X marks would have nowhere to appear. With blocked
-        /// hours printed as empty cells there are no such marks, so that second group is left out
-        /// rather than added as an all-empty row.
+        /// Rows of the teacher day sheets: every teacher holding a lesson, plus any teacher whose only
+        /// entry is a <see cref="BlockedHourDisplay.Show"/> block — without that second group a teacher
+        /// whose week is entirely meetings would be absent from the sheet and those meetings would have
+        /// nowhere to be printed. A teacher with only no-show blocks is left out: their row would be
+        /// empty by design.
         /// </summary>
         private IReadOnlyList<Teacher> BuildTeacherOrder(Schedule schedule, List<Class> classes)
         {
@@ -453,11 +452,9 @@ namespace ProiectOrarV2.Algorithm
                 .Select(timeSlot => timeSlot.ClassSubject.Teacher)
                 .ToList();
 
-            if (_markBlockedHours)
-            {
-                teachers.AddRange(BlockedHourExport.CollectTeachers(classes)
-                    .Where(teacher => teacher.Restrictions.Count > 0));
-            }
+            teachers.AddRange(BlockedHourExport.CollectTeachers(classes)
+                .Where(teacher => teacher.Restrictions.Any(
+                    rule => rule.Display == BlockedHourDisplay.Show)));
 
             return teachers
                 .DistinctBy(teacher => teacher.Id)
@@ -482,17 +479,21 @@ namespace ProiectOrarV2.Algorithm
                 return string.Join(" ", classNames);
             }
 
-            return _markBlockedHours && teacher.Restrictions.Any(rule => rule.Blocks(day, clockHour))
-                ? _translations.BlockedMark
-                : string.Empty;
+            var shownBlock = teacher.Restrictions.FirstOrDefault(rule =>
+                rule.Display == BlockedHourDisplay.Show && rule.Blocks(day, clockHour));
+
+            return shownBlock is null
+                ? string.Empty
+                : BlockedHourExport.FormatBlockName(shownBlock.Reason, _translations);
         }
 
         // ---- Shared helpers ----------------------------------------------------------
 
         /// <summary>
-        /// What one class/period cell of the day grid reads. A blocked period gets a short marker
-        /// rather than the reason: these columns are 6.5 characters wide and this sheet is meant to
-        /// be printed, so the reasons go in the Observations block at the bottom instead.
+        /// What one class/period cell of the day grid reads: the lessons placed there, or a blocked
+        /// hour's own name when one is <see cref="BlockedHourDisplay.Show"/>. A
+        /// <see cref="BlockedHourDisplay.NoShow"/> block reads as an empty cell, exactly like a free
+        /// hour — which is the whole of the difference between the two kinds.
         /// </summary>
         private string GetClassCellText(Schedule schedule, Class classEntity, DayOfWeek day, int period)
         {
@@ -502,9 +503,12 @@ namespace ProiectOrarV2.Algorithm
                 return lessons;
             }
 
-            return _markBlockedHours && classEntity.BlockedSlots.Any(blocked => blocked.Blocks(day, period))
-                ? _translations.BlockedMark
-                : string.Empty;
+            var shownBlock = classEntity.BlockedSlots.FirstOrDefault(blocked =>
+                blocked.Display == BlockedHourDisplay.Show && blocked.Blocks(day, period));
+
+            return shownBlock is null
+                ? string.Empty
+                : BlockedHourExport.FormatBlockName(shownBlock.Reason, _translations);
         }
 
         private string GetLessonCellText(Schedule schedule, int classId, DayOfWeek day, int period)
@@ -564,44 +568,47 @@ namespace ProiectOrarV2.Algorithm
             return homeRooms;
         }
 
-        private (int FirstClockHour, int LastClockHour) GetClockHourRange(Schedule schedule)
+        /// <summary>
+        /// The hour columns of the teacher sheets: the whole school day, every day. This used to be
+        /// whatever range the schedule happened to use, which on a half-built timetable printed a grid
+        /// a few hours wide; the day has fixed ends now
+        /// (<see cref="SchoolSettings.StartingHour"/>..<see cref="SchoolSettings.LastStartingHour"/>),
+        /// so those are the honest columns.
+        /// </summary>
+        private (int FirstClockHour, int LastClockHour) GetClockHourRange()
         {
-            if (schedule.TimeSlots.Count == 0)
-            {
-                return (_settings.StartingHourMorning, _settings.StartingHourMorning + 7);
-            }
-
-            int min = int.MaxValue;
-            int max = int.MinValue;
-            foreach (var timeSlot in schedule.TimeSlots)
-            {
-                int clockHour = _settings.GetClockHour(timeSlot.Class, timeSlot.Hour);
-                min = Math.Min(min, clockHour);
-                max = Math.Max(max, clockHour);
-            }
-
-            return (min, max);
+            return (_settings.StartingHour, _settings.LastStartingHour);
         }
 
-        private int GetMorningPeriodCount(Schedule schedule)
-        {
-            return GetPeriodCount(schedule, morningShift: true, fallback: _settings.StartingHourAfternoon - _settings.StartingHourMorning);
-        }
-
-        private int GetAfternoonPeriodCount(Schedule schedule)
-        {
-            return GetPeriodCount(schedule, morningShift: false, fallback: 8);
-        }
-
-        private int GetPeriodCount(Schedule schedule, bool morningShift, int fallback)
+        /// <summary>
+        /// The periods one shift's classes actually occupy, as an inclusive range. A shift with
+        /// nothing to show falls back to the whole school day, so the sheet keeps its shape while a
+        /// timetable is still being built.
+        /// </summary>
+        /// <remarks>
+        /// A <see cref="BlockedHourDisplay.Show"/> block widens the range the same way a lesson does:
+        /// one on an hour past the last lesson has to have a row to be printed in, or it silently
+        /// vanishes from the sheet. A <see cref="BlockedHourDisplay.NoShow"/> block widens nothing —
+        /// it would only add an empty row for an hour it is trying to hide.
+        /// </remarks>
+        private (int FirstPeriod, int LastPeriod) GetShiftPeriodRange(
+            Schedule schedule, IReadOnlyList<ClassColumn> columns, bool morningShift)
         {
             var periods = schedule.TimeSlots
                 .Where(timeSlot => timeSlot.Class.IsMorningShift == morningShift)
                 .Select(timeSlot => timeSlot.Hour)
                 .ToList();
 
-            int derived = periods.Count == 0 ? 0 : periods.Max() + 1;
-            return Math.Max(derived, Math.Max(1, fallback));
+            periods.AddRange(columns
+                .Select(column => morningShift ? column.MorningClass : column.AfternoonClass)
+                .Where(classEntity => classEntity != null)
+                .SelectMany(classEntity => classEntity!.BlockedSlots)
+                .Where(blocked => blocked.Display == BlockedHourDisplay.Show)
+                .Select(blocked => blocked.Period));
+
+            return periods.Count == 0
+                ? (0, _settings.PeriodsPerDay - 1)
+                : (periods.Min(), periods.Max());
         }
 
         private static IEnumerable<string> SplitRooms(string? rooms)
@@ -639,12 +646,9 @@ namespace ProiectOrarV2.Algorithm
             return (grade, section);
         }
 
-        // The per-day sheets label each shift's block separately, so each can carry its own shift's
-        // ringing minute; the cross-shift header row on the teacher sheet has to fall back to the axis
-        // label, which is a bare hour unless both shifts ring on the same minute.
         private string FormatClockHour(int clockHour)
         {
-            return _settings.FormatAxisHour(clockHour);
+            return _settings.FormatClockHour(clockHour);
         }
 
         private string GetDayName(DayOfWeek day)

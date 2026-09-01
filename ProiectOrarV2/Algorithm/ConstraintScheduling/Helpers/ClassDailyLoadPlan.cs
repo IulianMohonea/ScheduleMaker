@@ -1,4 +1,5 @@
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 {
@@ -14,9 +15,17 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         };
 
         private readonly Dictionary<string, int> _targetHoursByClassDay = new Dictionary<string, int>();
+        private readonly SchoolSettings _settings;
 
-        public ClassDailyLoadPlan(IEnumerable<Class> classes, IEnumerable<ClassSubject> classSubjects)
+        /// <param name="settings">
+        /// Needed for the day's length: a class's own daily limit is optional now, so the ceiling on
+        /// a day's target comes from the school day when the class states none.
+        /// </param>
+        public ClassDailyLoadPlan(
+            IEnumerable<Class> classes, IEnumerable<ClassSubject> classSubjects, SchoolSettings settings)
         {
+            _settings = settings;
+
             var classSubjectsByClass = classSubjects
                 .GroupBy(classSubject => classSubject.ClassId)
                 .ToDictionary(group => group.Key, group => group.ToList());
@@ -46,7 +55,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             for (int dayIndex = 0; dayIndex < SchoolDays.Length; dayIndex++)
             {
                 int targetHours = baseHours + (dayIndex < extraHours ? 1 : 0);
-                targetHours = Math.Min(targetHours, classEntity.MaxHoursPerDay);
+                // The class's own limit when it set one; the school day either way, since a target
+                // longer than the day has no legal placement.
+                targetHours = Math.Min(targetHours, _settings.GetScheduleWindowPeriods(classEntity));
                 _targetHoursByClassDay[BuildKey(classEntity.Id, SchoolDays[dayIndex])] = targetHours;
             }
         }

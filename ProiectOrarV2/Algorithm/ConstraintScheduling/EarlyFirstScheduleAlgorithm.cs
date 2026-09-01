@@ -13,6 +13,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
     public class EarlyFirstScheduleAlgorithm : IScheduleAlgorithm
     {
         private readonly ScheduleBlockFactory _blockFactory = new ScheduleBlockFactory();
+        private readonly SchoolSettings _settings = RuntimeSchoolSettings.Current;
         private readonly TeacherRestrictionHelper _teacherRestrictions = new TeacherRestrictionHelper(RuntimeSchoolSettings.Current);
 
         public Schedule Generate(IEnumerable<Class> classes, IEnumerable<ClassSubject> allClassSubjects)
@@ -171,7 +172,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
 
         private ClassDailyLoadPlan BuildDailyLoadPlan(List<Class> classes, List<ClassSubject> classSubjects)
         {
-            return new ClassDailyLoadPlan(classes, classSubjects);
+            return new ClassDailyLoadPlan(classes, classSubjects, _settings);
         }
 
         private List<ScheduleBlock> BuildScheduleBlocks(List<ClassSubject> classSubjects)
@@ -201,7 +202,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
 
         private ScheduleSearch CreateSearch(bool useRandomization)
         {
-            return new ScheduleSearch(GetClassroom, new ScheduleSearchRandomizer(useRandomization));
+            return new ScheduleSearch(GetClassroom, new ScheduleSearchRandomizer(useRandomization), _settings);
         }
 
         private List<List<TimeSlot>> CollectScheduledTimeSlots(
@@ -235,7 +236,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
                     return schedules;
                 }
 
-                var search = new ScheduleSearch(GetClassroom, randomizer);
+                var search = new ScheduleSearch(GetClassroom, randomizer, _settings);
                 var attemptSchedules = CollectScheduledTimeSlots(search, blocks, context, 1);
                 if (attemptSchedules.Count == 0 && search.SearchBudgetExceeded)
                 {
@@ -289,7 +290,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
                         .ToList();
                 }
 
-                var search = new ScheduleSearch(GetClassroom, randomizer);
+                var search = new ScheduleSearch(GetClassroom, randomizer, _settings);
                 var attemptSchedules = CollectScheduledTimeSlots(search, blocks, context, 1);
                 if (attemptSchedules.Count == 0 && search.SearchBudgetExceeded)
                 {
@@ -397,8 +398,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
         {
             foreach (var day in ClassDailyLoadPlan.SchoolDays)
             {
-                int maximumHours = block.ClassSubjects.Max(classSubject => classSubject.Class.MaxHoursPerDay);
-                for (int hour = 0; hour < maximumHours; hour++)
+                int windowPeriods = block.ClassSubjects
+                    .Min(classSubject => _settings.GetScheduleWindowPeriods(classSubject.Class));
+                for (int hour = 0; hour < windowPeriods; hour++)
                 {
                     var placement = new SchedulePlacement(block, day, hour);
                     if (!context.CanPlace(placement))
@@ -504,7 +506,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
                 {
                     int availableSlots = _teacherRestrictions.CountAvailableClassSubjectSlots(classSubject);
                     int availableDays = _teacherRestrictions.CountAvailableClassSubjectDays(classSubject);
-                    int maximumBySubjectDailyLimit = availableDays * classSubject.Subject.MaxHoursPerDay;
+                    // No per-subject daily limit means this ceiling does not exist; use the whole
+                    // week's worth of slots so the check can only fail on real availability.
+                    int maximumBySubjectDailyLimit = classSubject.Subject.MaxHoursPerDay is int subjectLimit
+                        ? availableDays * subjectLimit
+                        : availableSlots;
 
                     return new
                     {

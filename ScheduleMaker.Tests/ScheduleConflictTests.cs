@@ -16,11 +16,11 @@ public class ScheduleConflictTests : IDisposable
 
     public ScheduleConflictTests()
     {
-        // GetConflicts reads the process-wide statics, so each test states the hours it assumes.
+        // GetConflicts reads the process-wide statics, so each test states the day it assumes.
         RuntimeSchoolSettings.Current = new SchoolSettings
         {
-            StartingHourMorning = 7,
-            StartingHourAfternoon = 13,
+            StartingHour = 7,
+            LastStartingHour = 18,
         };
     }
 
@@ -30,9 +30,12 @@ public class ScheduleConflictTests : IDisposable
         new() { TimeSlots = slots.ToList(), RequiredClassSubjects = required.ToList() };
 
     // --- Teacher conflicts are decided on the CLOCK timeline ---------------------------------
+    // Which is now the same axis as the period index, offset by the day's first hour. The shift flag
+    // buys a class nothing here: two classes at the same period are at the same time, whatever they
+    // are flagged as, so a teacher owed to both is double-booked.
 
     [Fact]
-    public void ATeacherBookedInBothShiftsAtTheSameClockHourIsAConflict()
+    public void ATeacherBookedInTwoClassesAtTheSameHourIsAConflict()
     {
         var teacher = Domain.Teacher(1, "POP ANA");
         var subject = Domain.Subject(1, "MAT");
@@ -41,30 +44,30 @@ public class ScheduleConflictTests : IDisposable
         var morningAssignment = Domain.Assignment(1, morning, subject, teacher);
         var afternoonAssignment = Domain.Assignment(2, afternoon, subject, teacher);
 
-        // Period 6 of a 07:00 shift and period 0 of a 13:00 shift are both 13:00.
+        // Period 6 is 13:00 for both classes: the shift flag no longer offsets the afternoon one.
         var schedule = ScheduleOf(
             new[] { morningAssignment, afternoonAssignment },
             Domain.Slot(1, morningAssignment, DayOfWeek.Monday, 6),
-            Domain.Slot(2, afternoonAssignment, DayOfWeek.Monday, 0));
+            Domain.Slot(2, afternoonAssignment, DayOfWeek.Monday, 6));
 
         var conflict = Assert.Single(schedule.GetConflicts());
         Assert.Equal("Teacher POP ANA has multiple classes at Monday 13:00", conflict);
     }
 
     [Fact]
-    public void TheSamePeriodInDifferentShiftsIsNotATeacherConflict()
+    public void ATeacherInTwoClassesAtDifferentPeriodsIsFine()
     {
         var teacher = Domain.Teacher(1, "POP ANA");
         var subject = Domain.Subject(1, "MAT");
         var morningAssignment = Domain.Assignment(1, Domain.Class(1, "5A"), subject, teacher);
         var afternoonAssignment = Domain.Assignment(2, Domain.Class(2, "9A", morningShift: false), subject, teacher);
 
-        // Both are "period 0", but 07:00 and 13:00 respectively — a naive period comparison would
-        // wrongly flag this.
+        // 07:00 and 13:00 — and an "afternoon" class taught at 07:00 would be equally legal, which
+        // is the whole point of dropping the fixed shift start.
         var schedule = ScheduleOf(
             new[] { morningAssignment, afternoonAssignment },
             Domain.Slot(1, morningAssignment, DayOfWeek.Monday, 0),
-            Domain.Slot(2, afternoonAssignment, DayOfWeek.Monday, 0));
+            Domain.Slot(2, afternoonAssignment, DayOfWeek.Monday, 6));
 
         Assert.Empty(schedule.GetConflicts());
     }
@@ -219,16 +222,18 @@ public class ScheduleConflictTests : IDisposable
     public void ARestrictionIsAppliedOnClockHours()
     {
         var teacher = Domain.Teacher(1, "POP ANA");
-        // Blocked 13:00-15:00 on the clock. For an afternoon class that is periods 0 and 1.
+        // Blocked 13:00-15:00 on the clock, which on a 07:00 day is periods 6 and 7. A restriction
+        // is still stated in clock hours — that is what makes it a fact about the teacher rather
+        // than about one class's timetable.
         teacher.Restrictions.Add(TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Monday, 13, 15));
         var afternoon = Domain.Class(1, "9A", morningShift: false);
         var assignment = Domain.Assignment(1, afternoon, Domain.Subject(1, "MAT"), teacher);
 
-        var blocked = ScheduleOf(new[] { assignment }, Domain.Slot(1, assignment, DayOfWeek.Monday, 1));
+        var blocked = ScheduleOf(new[] { assignment }, Domain.Slot(1, assignment, DayOfWeek.Monday, 7));
         Assert.Contains(blocked.GetConflicts(), text => text.StartsWith("Teacher POP ANA is unavailable"));
 
-        // Period 2 is 15:00, past the end of the blocked window.
-        var allowed = ScheduleOf(new[] { assignment }, Domain.Slot(1, assignment, DayOfWeek.Monday, 2));
+        // Period 8 is 15:00, past the end of the blocked window.
+        var allowed = ScheduleOf(new[] { assignment }, Domain.Slot(1, assignment, DayOfWeek.Monday, 8));
         Assert.Empty(allowed.GetConflicts());
     }
 

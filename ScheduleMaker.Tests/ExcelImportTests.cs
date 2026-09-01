@@ -128,7 +128,8 @@ public class ExcelImportTests
         var classEntity = Assert.Single(result.Classes);
         Assert.Equal(expectedMorning, classEntity.IsMorningShift);
         Assert.Equal("Import Excel", classEntity.Profile);
-        Assert.Equal(8, classEntity.MaxHoursPerDay);
+        // No per-class daily limit is invented: the school day is the only bound.
+        Assert.Null(classEntity.MaxHoursPerDay);
     }
 
     [Fact]
@@ -169,29 +170,32 @@ public class ExcelImportTests
     // --- Subject defaults ------------------------------------------------------------------
 
     [Theory]
-    [InlineData(4, 1)]   // ceil(4/5)
-    [InlineData(5, 1)]
-    [InlineData(6, 2)]   // ceil(6/5)
-    [InlineData(11, 3)]
-    public void Import_SubjectMaxHoursPerDay_IsWeeklyHoursSpreadOverFiveDays(int weeklyHours, int expected)
+    [InlineData(4)]
+    [InlineData(11)]
+    public void Import_DerivesNoDailyLimitForASubject(int weeklyHours)
     {
+        // A subject's weekly load used to be spread over five days into a per-day cap
+        // (ceil(hours / 5)). Import states what is taught and how much, not how it must be spread:
+        // the cap is optional now and nothing invents one.
         var result = Import(Workbooks.Of(
             Workbooks.ClassesSheet(("9A", "MAT", "12")),
             Workbooks.TeachersSheet(("POP ANA", "9A", "MAT", weeklyHours))));
 
-        Assert.Equal(expected, Assert.Single(result.Subjects).MaxHoursPerDay);
+        Assert.Null(Assert.Single(result.Subjects).MaxHoursPerDay);
     }
 
     [Fact]
-    public void Import_SportIsTheOnlyBlockSubject_AndIsFlooredAtTwoHoursADay()
+    public void Import_SportIsTheOnlyBlockSubject()
     {
         var result = Import(Workbooks.Of(
             Workbooks.ClassesSheet(("9A", "EDF", "sala sport"), ("9A", "MAT", "12")),
             Workbooks.TeachersSheet(("POP ANA", "9A", "EDF", 2), ("ION DAN", "9A", "MAT", 4))));
 
+        // EDF still asks for its double hour — MinConsecutiveHours is a shape, not a limit, and is
+        // untouched by dropping the daily caps.
         var sport = result.Subjects.Single(subject => subject.Name == "EDF");
         Assert.Equal(2, sport.MinConsecutiveHours);
-        Assert.Equal(2, sport.MaxHoursPerDay);
+        Assert.Null(sport.MaxHoursPerDay);
         Assert.False(sport.PreferDistributedSchedule);
 
         var mathematics = result.Subjects.Single(subject => subject.Name == "MAT");
@@ -200,15 +204,18 @@ public class ExcelImportTests
     }
 
     [Fact]
-    public void Import_WeeklyHoursForASharedClassSubject_IsTheLargestTeacherRow_NotTheSum()
+    public void Import_TwoTeachersOnACombinedCode_IsOneParallelSplit_NotTwoHours()
     {
-        // Two teachers each holding a 3h group is a 3h subject for the class, not a 6h one.
-        // Visible through MaxHoursPerDay: ceil(3/5) = 1, where summing would give ceil(6/5) = 2.
+        // Two teachers each holding a 3h group is a 3h subject for the class, not a 6h one. This
+        // used to be asserted through the derived MaxHoursPerDay (ceil(3/5) = 1 rather than
+        // ceil(6/5) = 2); with no cap to read, the parallel-split labelling is what carries it.
         var result = Import(Workbooks.Of(
             Workbooks.ClassesSheet(("9A", "FR/GER", "14")),
             Workbooks.TeachersSheet(("POP ANA", "9A", "FR/GER", 3), ("ION DAN", "9A", "FR/GER", 3))));
 
-        Assert.Equal(1, Assert.Single(result.Subjects).MaxHoursPerDay);
+        Assert.Equal(2, result.ClassSubjects.Count);
+        Assert.All(result.ClassSubjects, cs => Assert.Equal(3, cs.NumberOfHoursPerWeek));
+        Assert.All(result.ClassSubjects, cs => Assert.False(string.IsNullOrEmpty(cs.ParallelGroupId)));
     }
 
     // --- Parallel splits --------------------------------------------------------------------

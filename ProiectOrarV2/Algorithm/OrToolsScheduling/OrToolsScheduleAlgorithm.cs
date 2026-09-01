@@ -50,7 +50,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 .ToList();
 
             var restrictions = new TeacherRestrictionHelper(RuntimeSchoolSettings.Current);
-            var dailyLoadPlan = new ClassDailyLoadPlan(selectedClasses, selectedClassSubjects);
+            var dailyLoadPlan = new ClassDailyLoadPlan(
+                selectedClasses, selectedClassSubjects, RuntimeSchoolSettings.Current);
 
             var blocks = OrToolsBlockBuilder.Build(selectedClassSubjects, RuntimeSchoolSettings.Current, out var blockErrors);
             if (blockErrors.Count > 0)

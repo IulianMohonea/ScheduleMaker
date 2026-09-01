@@ -126,10 +126,12 @@ internal static class Workbooks
 /// <summary>Small hand-built domain graphs for the validator and pin-reader tests.</summary>
 internal static class Domain
 {
-    public static Class Class(int id, string name, bool morningShift = true, int maxHoursPerDay = 8) =>
+    /// <param name="maxHoursPerDay">Null (the default) means no daily limit, as an import gives.</param>
+    public static Class Class(int id, string name, bool morningShift = true, int? maxHoursPerDay = null) =>
         new() { Id = id, Name = name, Profile = "Test", IsMorningShift = morningShift, MaxHoursPerDay = maxHoursPerDay };
 
-    public static Subject Subject(int id, string name, int maxHoursPerDay = 8, int minConsecutiveHours = 1) =>
+    /// <param name="maxHoursPerDay">Null means no daily limit; a number caps one class's day.</param>
+    public static Subject Subject(int id, string name, int? maxHoursPerDay = null, int minConsecutiveHours = 1) =>
         new()
         {
             Id = id,

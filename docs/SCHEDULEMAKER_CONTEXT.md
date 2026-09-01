@@ -10,7 +10,7 @@
 
 **ScheduleMaker** generates weekly timetables ("orar" in Romanian) for a Romanian high school: given classes, teachers, subjects, weekly-hour requirements and teacher restrictions, it produces a Monday–Friday schedule with no class or teacher double-bookings, exact weekly hours per assignment, balanced daily loads, and no holes in a class's day — then grades candidate schedules and exports the best ones to Excel.
 
-The real dataset is **Colegiul Național Unirea**-shaped: grades 5–12, morning/afternoon shifts sharing classrooms, split second-language groups (French/German), and pinned "fixed hours" (OrarFix).
+The real dataset is **Colegiul Național Unirea**-shaped: grades 5–12, two waves of classes sharing the same classrooms across one 07:30–18:30 day, split second-language groups (French/German), and pinned "fixed hours" (OrarFix).
 
 ### 1.2 The two applications
 
@@ -48,7 +48,7 @@ Class
 ├── Name: string ("10A")
 ├── Profile: string (academic track, e.g. "Matematica-Informatica"; Excel import sets "Import Excel")
 ├── IsMorningShift: bool (default true)
-├── MaxHoursPerDay: int (default 6; hardcoded data uses 7, Excel import uses 8)
+├── MaxHoursPerDay: int? (NULL = no limit, the default and what Excel import sets; § 2.2.1)
 ├── BlockedSlots: List<ClassBlockedSlot>  ← expressed in PERIOD indices (note the asymmetry with Teacher)
 └── ClassSubjects: List<ClassSubject>
 ```
@@ -63,7 +63,7 @@ engines**, enforced through `TeacherRestrictionHelper.GetClassBlockViolation`. S
 Subject
 ├── Id: int
 ├── Name: string (full Romanian name in sample data; a CODE like "MAT" from Excel import)
-├── MaxHoursPerDay: int (default 1 — "prefer distribution")
+├── MaxHoursPerDay: int? (NULL = no limit, the default and what Excel import sets; § 2.2.1)
 ├── MinConsecutiveHours: int (default 1; drives block length, e.g. 2 for EDF/sport)
 └── PreferDistributedSchedule: bool (informational only — read nowhere but console printing)
 ```
@@ -116,21 +116,23 @@ Schedule
 └── Score: int (default int.MaxValue; the engines set it to the CONFLICT COUNT — not the grader score)
 ```
 
-### 2.2 The two timelines — period index vs clock hour (critical)
+### 2.2 The school day — one timeline with fixed ends
 
-The single most load-bearing convention in the codebase:
+- **`TimeSlot.Hour` is a 0-based period index.** Period 0 is the day's first lesson.
+- **Clock hour** = `SchoolSettings.GetClockHour(class, period)` = `StartingHour + period`. **Every class shares the same first hour**, so the two axes differ by a constant and comparing either is equivalent.
+- **The day's ends are hardcoded in `UnireaSettings.json`**: `StartingHour` 7 + `StartingMinute` 30 (07:30) and `LastStartingHour` 18 — nothing may start after 18:30. `PeriodsPerDay` = `LastStartingHour − StartingHour + 1` = **12**, and it is the hard bound on every class's day.
+- `Teacher.UnavailableHours` are **periods**; `Teacher.Restrictions` are **clock hours**; `Class.BlockedSlots` are **periods**. Each still says what it means — a restriction belongs to no class, so a clock hour is the only thing it can be stated in — and `GetClockHour` remains the only conversion.
+- **Wall-clock labels are a separate, purely cosmetic timeline.** `StartingMinute` lets the day ring at :30, and the `Format*` helpers turn a period into `07:30-08:30`. They feed **no constraint**: the minute offset moves every period equally, so it cannot change which placements are legal.
 
-- **`TimeSlot.Hour` is a class-local, 0-based period index.** Period 0 is that class's first lesson of the day.
-- **Clock hour** = `SchoolSettings.GetClockHour(class, period)` = the class's shift starting hour + period. Morning and afternoon shifts start at different hours, so **the same period maps to different clock hours** for different classes.
-- **Class-level checks compare periods; teacher-level checks must compare clock hours** (a teacher serving both shifts is double-booked on the clock timeline, not the period timeline). `Schedule.GetConflicts`, `SchedulePlacementContext.BuildTeacherSlotKey`, `TeacherRestrictionHelper` and the OR-Tools teacher constraints all do this correctly.
-- Anything comparing raw `Hour` across shifts is subtly wrong for mixed-shift teachers: `TimeSlot.ConflictsWith`, `ScheduleExtensions.WouldCreateConflict`, and `TeacherScheduleHoleScorer` (hole counting).
-- `Teacher.UnavailableHours` are **periods**; `Teacher.Restrictions` are **clock hours**.
-- The two kinds of blocked hour split the same way, and for the same reason: a **teacher** block is a
-  `TeacherRestriction` in **clock hours** (a teacher can hold a morning *and* an afternoon class, so a
-  period would mean two different times to them), a **class** block is a `ClassBlockedSlot` in
-  **periods** (one class sits on one shift, so its period is unambiguous — and the block then follows
-  the shift if its starting hour is later changed, exactly as saved schedule slots do).
-- **There is a third, purely cosmetic timeline: wall-clock labels.** `StartingMinuteMorning` / `StartingMinuteAfternoon` let a shift ring at 07:30, and the `Format*` helpers on `SchoolSettings` turn a period into `07:30-08:30`. They feed **no constraint**: a shift's minute offset moves every one of that shift's periods equally, so it cannot change which placements are legal. Never derive a constraint from them, and never round them into a clock hour — the clock hour above stays the integer axis both engines and every teacher check compare on.
+> **This used to be two timelines, and that was the codebase's most load-bearing convention.** A morning shift started at 07:00 and an afternoon one at 11:00, so the same period index was a different time for different classes: class-level checks compared periods while **teacher-level checks had to compare clock hours**, and code that compared raw `Hour` across shifts was subtly wrong for any teacher working both. That split is gone — one first hour for everyone — which is why `TimeSlot.ConflictsWith`, `ScheduleExtensions.WouldCreateConflict` and `TeacherScheduleHoleScorer` (§ 12) are no longer wrong to compare periods directly.
+>
+> **Why it went:** the school has classes that must start at 09:30 despite being afternoon classes, and a configured shift start hour cannot express that. `Class.IsMorningShift` survives as a **label** — it groups the printed Unirea sheets and comes off the grade rule at import — but it decides nothing about when a class is taught. Under OR-Tools every class now gets the floating day start that used to be the afternoon-only rule, and which classes end up late is decided by the shared classrooms.
+
+### 2.2.1 Daily hour limits are optional
+
+`Class.MaxHoursPerDay` and `Subject.MaxHoursPerDay` are **`int?`, null by default = no limit**. Null means the school day above is the only bound; a number narrows both the cap and the scheduling window. The Excel importer sets **neither** — it states what is taught and how much, not how it must be spread. `Subject.MinConsecutiveHours` is unaffected (it is a shape, not a limit), so EDF still asks for its double hour.
+
+> ⚠️ **A nullable limit compiles into a silent no-op if compared directly.** `count > subject.MaxHoursPerDay` is a *lifted* comparison: it is `false` whenever the limit is null, so a check written that way stops enforcing and stops complaining. Every enforcement site matches with `is int limit` instead — and `TeacherRestrictionHelper.ClassDailySlots` was the near-miss worth remembering, where `period < classEntity.MaxHoursPerDay` would have yielded **zero** available slots per class rather than a full day.
 
 ### 2.3 Grouping labels — three distinct semantics
 
@@ -148,7 +150,7 @@ The single validation authority (used by both engines and the web app). Checks: 
 class's `BlockedSlots` first, also covers a lesson sitting on a blocked class period. Sets `IsValid`
 as a side effect.
 
-Two `internal` extras used by the engines: `GetDailyLoadConflicts` (actual vs planned hours per class/day) and `GetClassScheduleHoleConflicts` (lessons must form **one contiguous run** — which need *not* start at period 0, so an afternoon class may begin late while the morning class still holds the shared room).
+Two `internal` extras used by the engines: `GetDailyLoadConflicts` (actual vs planned hours per class/day) and `GetClassScheduleHoleConflicts` (lessons must form **one contiguous run** — which need *not* start at period 0, so a class may begin late while another still holds the shared room).
 
 > ⚠️ The parameterless `GetConflicts()` reads the global `RuntimeSchoolSettings.Current` — validation results depend on ambient state.
 
@@ -221,7 +223,7 @@ Read by `Schedule.GetConflicts`, both exporters' constructors, `EarlyFirstSchedu
 
 - `.xlsx`/`.xlsm`/`.xls` → the `Date_Reale.xlsx` importer (see [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) for the full schema and derivation rules).
 - Any other non-empty path → `ReadFromCSV`, which **throws `NotSupportedException`** — CSV import was never implemented.
-- `null`/empty → **hardcoded sample data**: 24 Romanian subjects, 60 teachers (a couple with restrictions, more kept commented out as knobs), 24 classes (grades 9–12 × sections A–F, `MaxHoursPerDay = 7`, morning shift = grade 9 or 12 or section ≤ C), and a per-track curriculum builder where sections D/F take German and the rest French.
+- `null`/empty → **hardcoded sample data**: 24 Romanian subjects, 60 teachers (a couple with restrictions, more kept commented out as knobs), 24 classes (grades 9–12 × sections A–F, `MaxHoursPerDay = 7`, morning **label** = grade 9 or 12 or section ≤ C), and a per-track curriculum builder where sections D/F take German and the rest French. It is the one dataset that still sets daily hour limits — hand-authored, and so a live exercise of the optional path (§ 2.2.1).
 
 Exposes `Classes`, `Teachers`, `Subjects`, `ClassSubjects`, `SourceWorkbook`, `ImportWarnings`.
 
@@ -244,7 +246,7 @@ Restrictions exist only as hardcoded C# in `GetData.LoadTeachers()` or via the w
 Documented in depth in [SCHEDULING_ALGORITHMS.md](SCHEDULING_ALGORITHMS.md). In one line each:
 
 - **Legacy (early-first search)** — MRV depth-first search with chronological backtracking over `ScheduleBlock`s on an earliest-slot-first grid; hard constraints live in `SchedulePlacementContext.CanPlace`; budget 10 M visited states. The "no holes" rule is **validated post-hoc, not enforced during search** (the enforcement is commented out), and its randomization is effectively inert.
-- **Google (OR-Tools CP-SAT)** — block-start boolean variables, structural constraints for everything (exactly-once, occupancy units, exact daily load, no-holes prefix / floating afternoon start, shared-classroom clock timeline, teacher clock timeline), an objective (teacher gaps + hard-subject-late + afternoon-late-start), 30 s × 8 workers per solve, no-good cuts between solves. The only engine that honours **HARD fixed pins**.
+- **Google (OR-Tools CP-SAT)** — block-start boolean variables, structural constraints for everything (exactly-once, occupancy units, exact daily load, a floating contiguous day start **for every class**, shared-classroom timeline, teacher timeline), an objective (teacher gaps + hard-subject-late + late day start), 30 s × 8 workers per solve, no-good cuts between solves. The only engine that honours **HARD fixed pins**.
 
 ### 5.3 Grading and selection
 
@@ -265,29 +267,30 @@ OrarFix workbooks and web-editor manual placements become `FixedAssignment` HARD
 ### 6.1 `SchoolSettings` (JSON-deserializable POCO)
 
 ```csharp
-StartingHourMorning = 7;  StartingHourAfternoon = 11;
-StartingMinuteMorning = 30;  StartingMinuteAfternoon = 30;  // label-only (07:30 / 11:30), see § 2.2
-RoomDayLengthPeriods = 16;      // the room clock timeline: 16 = 07:00..23:00
+StartingHour = 7;  StartingMinute = 30;   // 07:30; the minute is label-only, see § 2.2
+LastStartingHour = 18;                    // nothing starts after 18:30
+// PeriodsPerDay => LastStartingHour - StartingHour + 1  (12) — derived, not stored
 Language = "en-US";
 ScheduleExportCount = 10;  ScheduleCandidatePoolSize = 15;
 DataExcelPath = null;      OrarFixExcelPath = null;
 ```
 
-Label helpers (**no constraint reads these**): `GetStartingMinute(class)`, `FormatTime(hour, minute)`, `FormatPeriodStart/Range(class, period)`, `FormatClassClockHour(class, clockHour)`, and `FormatAxisHour(clockHour)` — the last falls back to a bare hour unless `ShiftMinutesAligned`, because a row of the *shared* morning+afternoon axis cannot carry one shift's minutes without lying about the other. (The Excel exporter still takes that fallback; the **web** schedule grids do not — `ScheduleView.AxisHourLabels` resolves the row against each shift's own span and stacks both ringing times where the shifts overlap, so the UI never shows a bare hour.) `OrarFixLayout.FormatClockHour` is deliberately **not** routed through these: its labels are parsed back, so they stay on whole hours.
+Label helpers (**no constraint reads these**): `FormatTime(hour, minute)`, `FormatClockHour(clockHour)` and `FormatPeriodStart/Range(class, period)`. One first hour for everyone means one honest label per row of the shared axis, so there is no bare-hour fallback any more (`ShiftMinutesAligned` / `FormatAxisHour` / `FormatClassClockHour` are gone, as is `ScheduleView.ShiftCovers`, which existed only to work out which shift a row belonged to). `OrarFixLayout.FormatClockHour` is deliberately **not** routed through these: its labels are parsed back, so they stay on whole hours.
 
-Key methods: `GetStartingHour(class)`, `GetClockHour(class, period)`, and `GetScheduleWindowPeriods(class)` — morning classes get `MaxHoursPerDay` periods, afternoon classes get `max(MaxHoursPerDay, RoomDayLengthPeriods − afternoonOffset)` (12 under Unirea settings), a **wider window purely so they can start late** when the shared room is still busy.
+Key methods: `GetStartingHour(class)` (the same hour for every class — it keeps the parameter because a class is still what is being asked about), `GetClockHour(class, period)`, and `GetScheduleWindowPeriods(class)` = `MaxHoursPerDay ?? PeriodsPerDay`, **clamped to `PeriodsPerDay`** so no per-class limit can reach past 18:30.
 
-> ⚠️ The legacy engine's grid and the pre-flight capacity checks bound by `MaxHoursPerDay`, not `GetScheduleWindowPeriods` — the extended afternoon window is only usable by the OR-Tools engine.
+> Both engines bound by `GetScheduleWindowPeriods` now — the legacy grid and the pre-flight capacity checks included, which used to bound by `MaxHoursPerDay` directly and so could not see the wider afternoon window. `SchedulingGrid` and `ClassDailyLoadPlan` take `SchoolSettings` for exactly this reason.
 
 ### 6.2 Profiles and selectors
 
 `SettingsProfile` enum: `DefaultSettings = 1` (in-code defaults), `UnireaSettings = 2` → `UnireaSettings.json`:
 
 ```json
-{ "StartingHourMorning": 7, "StartingMinuteMorning": 30,
-  "StartingHourAfternoon": 11, "StartingMinuteAfternoon": 30, "Language": "ro-RO",
+{ "StartingHour": 7, "StartingMinute": 30, "LastStartingHour": 18, "Language": "ro-RO",
   "ScheduleExportCount": 10, "ScheduleCandidatePoolSize": 15, "DataExcelPath": "Date_Reale.xlsx" }
 ```
+
+**This file is where the school day is stated** — 07:30 to 18:30 — and it is not editable from the web app. The in-code defaults match it, so `DefaultSettings` describes the same day and the two presets differ only in language, workbook path and candidate counts. A stored profile written by an older build carries the dropped `StartingHour*Morning`/`*Afternoon` keys; they deserialise to nothing and the defaults above apply.
 
 `SettingsSelector` / `AlgorithmSelector` / `ExcelFormatSelector` / `OrarFixSelector` are copy-paste console-prompt siblings, each defaulting to option 1 on empty/redirected stdin.
 
@@ -345,9 +348,9 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 
 | File | What it pins down |
 |---|---|
-| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), shift by grade, subject defaults and the largest-teacher-row weekly hours, parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
+| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), shift **label** by grade, subject defaults (and that **no** daily limit is derived), parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
 | `ExcelReaderTests` | `ExcelScheduleDataReader` against a real .xlsx: non-blank trimmed cells, used range, addresses; `GetData`'s file entry point |
-| `SchoolSettingsTests` | Period index vs clock hour, the afternoon schedule window, and that the ringing-minute labels move no constraint |
+| `SchoolSettingsTests` | The one-timeline day and its fixed ends, the scheduling window with and without a per-class limit (never past the last hour), and that the ringing-minute label moves no constraint |
 | `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, the two group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
 | `FixedScheduleReaderTests` | OrarFix cells → pins at the class-local period, and every warn-and-skip path |
 | `ProfileRepositoryTests`, `SchoolDataServiceTests`, `ProfileBundleTests` | The web store: round-tripping the catalog (grouping fields included), write-through edits, `CloneDataForGeneration`'s isolation, bundle round trip and its typed refusals |
@@ -399,7 +402,7 @@ The alternative "class-by-class, cell-by-cell" legacy search strategy is never e
 | Clasa / Materie / Profesor | Class / subject / teacher |
 | Ore_pe_saptamana | Hours per week |
 | Sala / Sali | Room / rooms |
-| Tura | Shift (morning `Dimineata` / afternoon `Dupa-amiaza`) |
+| Tura | Shift (morning `Dimineata` / afternoon `Dupa-amiaza`) — a grouping label now, not a start time (§ 2.2) |
 | Fereastra ("window") | A hole in a teacher's day — a free period between two lessons |
 | Luni / Marti / Miercuri / Joi / Vineri | Monday–Friday (OrarFix sheet names) |
 | Limba moderna 2 | Second modern language (the FR/GER split) |

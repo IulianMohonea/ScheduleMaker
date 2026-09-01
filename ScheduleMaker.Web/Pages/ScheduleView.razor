@@ -25,6 +25,12 @@
             <input placeholder="@Prefs.T("block.reasonPlaceholder")"
                    aria-label="@Prefs.T("block.reason")"
                    @bind="_blockReason" @bind:event="oninput" />
+            @* Both kinds block the hour; this only decides whether the generated timetable prints
+               it, with the reason above standing in for a lesson name. *@
+            <select aria-label="@Prefs.T("block.display")" @bind="_blockDisplay">
+                <option value="@BlockedHourDisplay.NoShow">@Prefs.T("block.display.noShow")</option>
+                <option value="@BlockedHourDisplay.Show">@Prefs.T("block.display.show")</option>
+            </select>
             <div class="block-actions">
                 <button class="primary" @onclick="ConfirmBlock" @onclick:stopPropagation="true">
                     @Prefs.T("block.confirm")
@@ -280,7 +286,7 @@
                                                     @onclick:stopPropagation="true"
                                                     title="@Prefs.T("block.unblockRange", Prefs.Day(block.Day), RestrictionRangeText(block))">×</button>
                                             <div class="pi-main">@Prefs.T("block.badge")</div>
-                                            <div class="pi-alt" title="@block.Reason">@BlockReasonText(block.Reason)</div>
+                                            <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
                                         </div>
                                     }
                                     @if (IsBlockEditorOpen(day, hour))
@@ -361,8 +367,7 @@ else if (editClass is not null)
                     @foreach (var hour in classHours)
                     {
                         <tr>
-                            @* One class means one shift, so the exact ringing time is unambiguous. *@
-                            <th class="time-col">@ActiveSettings.FormatClassClockHour(editClass, hour)</th>
+                            <th class="time-col">@ActiveSettings.FormatClockHour(hour)</th>
                             @foreach (var day in Days)
                             {
                                 var placed = ClassBoardSlots(editClass.Id, day, hour);
@@ -398,7 +403,7 @@ else if (editClass is not null)
                                                     @onclick:stopPropagation="true"
                                                     title="@Prefs.T("block.unblock")">×</button>
                                             <div class="pi-main">@Prefs.T("block.badge")</div>
-                                            <div class="pi-alt" title="@block.Reason">@BlockReasonText(block.Reason)</div>
+                                            <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
                                         </div>
                                     }
                                     @if (IsBlockEditorOpen(day, hour))
@@ -588,6 +593,10 @@ else
     private int? _blockHour;
     private string _blockReason = string.Empty;
 
+    // Which of the two kinds the form will write. Sticky across cells on purpose: someone marking a
+    // morning of meetings should not have to pick "show" again for each hour.
+    private BlockedHourDisplay _blockDisplay = BlockedHourDisplay.NoShow;
+
     // Snapshots panel starts folded so the grid begins higher up the page; see the markup.
     private bool _snapshotsOpen;
 
@@ -615,72 +624,12 @@ else
 
     private int ClockHour(TimeSlot slot) => ActiveSettings.GetClockHour(slot.Class, slot.Hour);
 
-    // The overview grid and the teacher board share one hour axis that carries both shifts, so what
-    // a row rings at depends on which shift is standing on it. With both shifts on the same minute
-    // that is a single time; when they differ, the label names the minute of whichever shift reaches
-    // this hour — and both, stacked, on the rows where the two shifts overlap. (A class's own board
-    // never needs this: one class is on one shift, so it uses FormatClassClockHour.)
-    private IReadOnlyList<string> AxisHourLabels(int clockHour)
-    {
-        var settings = ActiveSettings;
-
-        if (settings.ShiftMinutesAligned)
-        {
-            return new[] { settings.FormatAxisHour(clockHour) };
-        }
-
-        bool morning = ShiftCovers(morningShift: true, clockHour);
-        bool afternoon = ShiftCovers(morningShift: false, clockHour);
-
-        if (morning && afternoon)
-        {
-            return new[]
-            {
-                SchoolSettings.FormatTime(clockHour, settings.StartingMinuteMorning),
-                SchoolSettings.FormatTime(clockHour, settings.StartingMinuteAfternoon),
-            };
-        }
-
-        // An hour no shift claims can only be an empty edge row; label it like the morning, which is
-        // the shift the axis starts from.
-        int minute = afternoon ? settings.StartingMinuteAfternoon : settings.StartingMinuteMorning;
-        return new[] { SchoolSettings.FormatTime(clockHour, minute) };
-    }
-
-    // Does the given shift teach at this hour of the shared axis? Its classes' own day (start plus
-    // MaxHoursPerDay), widened by anything already placed outside it — the same rule the boards use
-    // to decide which rows to draw at all.
-    private bool ShiftCovers(bool morningShift, int clockHour)
-    {
-        var settings = ActiveSettings;
-
-        foreach (var classEntity in DataService.Data.Classes)
-        {
-            if (classEntity.IsMorningShift != morningShift)
-            {
-                continue;
-            }
-
-            int start = settings.GetStartingHour(classEntity);
-            if (clockHour >= start && clockHour <= start + Math.Max(1, classEntity.MaxHoursPerDay) - 1)
-            {
-                return true;
-            }
-        }
-
-        if (ScheduleState.HasSchedule)
-        {
-            foreach (var slot in ScheduleState.Current!.TimeSlots)
-            {
-                if (slot.Class.IsMorningShift == morningShift && ClockHour(slot) == clockHour)
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
+    // Every class rings at the same minute past the hour, so a row of the shared axis has exactly
+    // one honest label. This used to return two stacked times on the hours where a 07:30 morning
+    // shift and an, say, 11:00 afternoon one overlapped; with a single first hour there is nothing
+    // left to disambiguate, and the probe that worked out which shift reached a row went with it.
+    private IReadOnlyList<string> AxisHourLabels(int clockHour) =>
+        new[] { ActiveSettings.FormatClockHour(clockHour) };
 
     private string SubjectColor(int subjectId)
     {
@@ -843,15 +792,15 @@ else
             .ToList();
     }
 
-    // A class board shows that class's own teaching day — its shift start plus MaxHoursPerDay, the
-    // same range the overview grid draws — widened by anything already placed outside it (a schedule
-    // saved under different shift hours). Not GetScheduleWindowPeriods: for an afternoon class that
-    // stretches to the end of the shared room timeline and would add rows nobody teaches in.
+    // A class board shows the whole day the class may be taught in — the school day, or the shorter
+    // one it gets from its own daily limit if it set one (GetScheduleWindowPeriods) — widened by
+    // anything already placed or blocked outside it. It offers every cell a drop is allowed into,
+    // which is now the honest range: with no fixed shift start, a class's day can begin anywhere.
     private List<int> ClassBoardHours(Class classEntity)
     {
         var settings = ActiveSettings;
-        int first = settings.GetStartingHour(classEntity);
-        int last = first + Math.Max(1, classEntity.MaxHoursPerDay) - 1;
+        int first = settings.StartingHour;
+        int last = first + settings.GetScheduleWindowPeriods(classEntity) - 1;
 
         if (ScheduleState.HasSchedule)
         {
@@ -863,7 +812,7 @@ else
             }
         }
 
-        // Widened by blocked periods too: lowering MaxHoursPerDay after an hour was blocked would
+        // Widened by blocked periods too: shortening the day after an hour was blocked would
         // otherwise leave the block off the board, with no × to lift it by.
         foreach (var blocked in classEntity.BlockedSlots)
         {
@@ -1126,12 +1075,12 @@ else
 
         if (teacher is not null)
         {
-            DataService.BlockTeacherHour(teacher.Id, day, clockHour, reason);
+            DataService.BlockTeacherHour(teacher.Id, day, clockHour, reason, _blockDisplay);
         }
         else if (classEntity is not null)
         {
             DataService.BlockClassPeriod(
-                classEntity.Id, day, clockHour - ActiveSettings.GetStartingHour(classEntity), reason);
+                classEntity.Id, day, clockHour - ActiveSettings.StartingHour, reason, _blockDisplay);
         }
 
         CloseBlockEditor();
@@ -1153,6 +1102,13 @@ else
     /// <summary>The reason to show on a block tile, or the "none given" note in its place.</summary>
     private string BlockReasonText(string? reason) =>
         string.IsNullOrWhiteSpace(reason) ? Prefs.T("block.noReason") : reason;
+
+    /// <summary>
+    /// A block tile's reason plus which kind it is — the kind decides whether the hour is printed in
+    /// an exported timetable, so it belongs on the tile rather than only in the form that made it.
+    /// </summary>
+    private string BlockTileText(string? reason, BlockedHourDisplay display) =>
+        $"{BlockReasonText(reason)} · {Prefs.T(display == BlockedHourDisplay.Show ? "block.display.showShort" : "block.display.noShowShort")}";
 
     /// <summary>
     /// The window a restriction covers, for the unblock tooltip. The × lifts the whole restriction,
@@ -1238,8 +1194,8 @@ else
 
         foreach (var classEntity in DataService.Data.Classes)
         {
-            int start = settings.GetStartingHour(classEntity);
-            int end = start + Math.Max(1, classEntity.MaxHoursPerDay) - 1;
+            int start = settings.StartingHour;
+            int end = start + settings.GetScheduleWindowPeriods(classEntity) - 1;
             first = Math.Min(first, start);
             last = Math.Max(last, end);
 
@@ -1274,8 +1230,8 @@ else
 
         if (first == int.MaxValue)
         {
-            first = settings.StartingHourMorning;
-            last = settings.StartingHourMorning + 7;
+            first = settings.StartingHour;
+            last = settings.LastStartingHour;
         }
 
         return (first, last);
@@ -1309,8 +1265,8 @@ else
 
         return block switch
         {
-            TeacherRestriction restriction => BlockReasonText(restriction.Reason),
-            ClassBlockedSlot blocked => BlockReasonText(blocked.Reason),
+            TeacherRestriction restriction => BlockTileText(restriction.Reason, restriction.Display),
+            ClassBlockedSlot blocked => BlockTileText(blocked.Reason, blocked.Display),
             _ => null,
         };
     }
