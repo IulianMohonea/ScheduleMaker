@@ -141,7 +141,7 @@ namespace ScheduleMaker.Web.Data
             var profile = db.Profiles.AsNoTracking().FirstOrDefault(p => p.Id == profileId)
                 ?? throw new InvalidOperationException("That profile no longer exists.");
 
-            var runState = Deserialize<ProfileRunState>(profile.RunStateJson) ?? new ProfileRunState();
+            var runState = (Deserialize<ProfileRunState>(profile.RunStateJson) ?? new ProfileRunState()).Repaired();
             if (!includeSchedule)
             {
                 runState.ScheduleLabel = null;
@@ -185,7 +185,7 @@ namespace ScheduleMaker.Web.Data
                 Description = bundle.Description,
                 CreatedAt = now,
                 UpdatedAt = now,
-                RunStateJson = Serialize(bundle.RunState),
+                RunStateJson = Serialize(bundle.RunState.Repaired()),
             };
             db.Profiles.Add(profile);
             db.SaveChanges(); // assigns profile.Id
@@ -210,7 +210,7 @@ namespace ScheduleMaker.Web.Data
 
             DeleteRows(db, profileId);
             InsertRows(db, profileId, bundle);
-            profile.RunStateJson = Serialize(bundle.RunState);
+            profile.RunStateJson = Serialize(bundle.RunState.Repaired());
             profile.UpdatedAt = DateTime.Now;
             db.SaveChanges();
             tx.Commit();
@@ -377,7 +377,7 @@ namespace ScheduleMaker.Web.Data
         {
             using var db = _contextFactory.CreateDbContext();
             var profile = db.Profiles.AsNoTracking().FirstOrDefault(p => p.Id == profileId);
-            return Deserialize<ProfileRunState>(profile?.RunStateJson) ?? new ProfileRunState();
+            return (Deserialize<ProfileRunState>(profile?.RunStateJson) ?? new ProfileRunState()).Repaired();
         }
 
         // --- Save ------------------------------------------------------------------------

@@ -102,11 +102,14 @@
            navigates away mid-call, the circuit is disposed, and the page dies with a
            TaskCanceledException. With it, the browser just downloads the file and the circuit is
            never involved. The name still comes from Content-Disposition, so the timestamp survives. *@
+        @* One export button: the workbook, which is the styled one (every value centred, merges,
+           grid borders). The CSV bundle is still served at api/schedule/export/unirea-csv and still
+           has its strings — it is only unlisted here, so bringing the button back is one <a>. *@
         <a class="button-primary @(ScheduleState.HasSchedule ? "" : "is-disabled")"
-           href="api/schedule/export/unirea-csv"
+           href="api/schedule/export/unirea-xlsx"
            download
-           title="@Prefs.T("schedule.exportUnireaHelp")">
-            @Prefs.T("schedule.exportUnirea")
+           title="@Prefs.T("schedule.exportExcelHelp")">
+            @Prefs.T("schedule.exportExcel")
         </a>
     </div>
 

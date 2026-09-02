@@ -82,6 +82,30 @@ app.MapGet("/api/schedule/export/unirea-csv", (
     return Results.File(archive, "application/zip", UnireaCsvExporter.SuggestedZipFileName());
 });
 
+// The same schedule as a real workbook: ten styled worksheets in one .xlsx. CSV cannot carry
+// styling — every value centred, the merges, the grid borders — so the two downloads sit side by
+// side rather than one replacing the other.
+app.MapGet("/api/schedule/export/unirea-xlsx", (
+    HttpContext http, ScheduleStateService scheduleState, SchoolDataService data) =>
+{
+    var schedule = scheduleState.Current;
+    if (schedule is null || schedule.TimeSlots.Count == 0)
+    {
+        // The button is inert without a schedule, so this is only reachable by typing the URL.
+        return Results.NotFound();
+    }
+
+    var exporter = new UnireaScheduleExporter(scheduleState.Settings ?? data.Settings);
+    byte[] workbook = exporter.BuildWorkbook(schedule, data.Data.Classes.ToList());
+
+    // The schedule keeps changing as the user edits, so never let the browser reuse an old download.
+    http.Response.Headers.CacheControl = "no-store";
+    return Results.File(
+        workbook,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        UnireaScheduleExporter.SuggestedFileName());
+});
+
 app.MapBlazorHub();
 app.MapFallbackToPage("/_Host");
 

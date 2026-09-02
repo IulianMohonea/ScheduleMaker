@@ -36,7 +36,15 @@ namespace ProiectOrarV2.Algorithm.Settings
         /// </summary>
         public int PeriodsPerDay => Math.Max(1, LastStartingHour - StartingHour + 1);
 
-        public string Language { get; set; } = "en-US";
+        /// <summary>
+        /// Language of everything an <b>export</b> is labelled with — sheet names, day names, the
+        /// <c>Sala:</c>/<c>Ora</c> headers. Romanian by default because the school these timetables
+        /// are printed for is Romanian; the exporters resolve it through
+        /// <see cref="Localization.LocalizationProvider"/>, and an explicit <c>en-*</c> tag is the
+        /// only thing that switches them to English. It is <b>not</b> the UI language — that is the
+        /// web app's own per-viewer preference and never travels with a profile.
+        /// </summary>
+        public string Language { get; set; } = "ro-RO";
         public int ScheduleExportCount { get; set; } = 10;
         public int ScheduleCandidatePoolSize { get; set; } = 15;
         public string? DataExcelPath { get; set; }

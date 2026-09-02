@@ -25,29 +25,50 @@ namespace ProiectOrarV2.Algorithm
         private readonly SchoolSettings _settings;
 
         public UnireaScheduleExporter()
+            : this(RuntimeSchoolSettings.Current)
         {
             // Read at construction time, like the legacy exporter: callers set the statics first.
-            _settings = RuntimeSchoolSettings.Current;
         }
+
+        /// <param name="settings">
+        /// The settings the schedule was built with (period-to-clock-hour mapping, export language),
+        /// for a caller that already holds them and should not have to go through the statics — the
+        /// web app's download endpoint does exactly that, as it does for the CSV twin.
+        /// </param>
+        public UnireaScheduleExporter(SchoolSettings settings)
+        {
+            _settings = settings;
+        }
+
+        /// <summary>A timestamped name for the workbook, matching the CSV bundle's <c>Orar_Unirea_*</c>.</summary>
+        public static string SuggestedFileName() =>
+            $"Orar_Unirea_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
 
         public string ExportToExcel(Schedule schedule, List<Class> classes, string? filePath = null)
         {
-            ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
             filePath = ResolveOutputFilePath(filePath);
+            File.WriteAllBytes(filePath, BuildWorkbook(schedule, classes));
+            return filePath;
+        }
+
+        /// <summary>
+        /// The whole styled workbook as bytes — what <see cref="ExportToExcel"/> writes to disk, and
+        /// what the web app streams straight to the browser. Twin of
+        /// <see cref="UnireaCsvExporter.BuildZip"/>, so a download needs no temporary file.
+        /// </summary>
+        public byte[] BuildWorkbook(Schedule schedule, List<Class> classes)
+        {
+            ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
 
             var sheets = new UnireaScheduleLayout(_settings).Build(schedule, classes);
 
-            using (var package = new ExcelPackage())
+            using var package = new ExcelPackage();
+            foreach (var sheet in sheets)
             {
-                foreach (var sheet in sheets)
-                {
-                    WriteSheet(package, sheet);
-                }
-
-                package.SaveAs(new FileInfo(filePath));
+                WriteSheet(package, sheet);
             }
 
-            return filePath;
+            return package.GetAsByteArray();
         }
 
         // ---- Workbook writer ---------------------------------------------------------
@@ -69,7 +90,6 @@ namespace ProiectOrarV2.Algorithm
                         worksheet.Cells[row, 1].Value = layoutRow.Cells[0];
                         worksheet.Cells[row, 1].Style.Font.Size = 14;
                         worksheet.Cells[row, 1].Style.Font.Bold = true;
-                        worksheet.Cells[row, 1].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
                         break;
 
                     case UnireaRowKind.RoomHeader:
@@ -87,7 +107,6 @@ namespace ProiectOrarV2.Algorithm
                     case UnireaRowKind.Lesson:
                         WriteCells(worksheet, row, layoutRow, fromColumn: 1);
                         worksheet.Cells[row, 1].Style.Font.Bold = true;
-                        CentreRange(worksheet, row, 1, lastColumn);
                         break;
 
                     case UnireaRowKind.TeacherRow:
@@ -98,7 +117,6 @@ namespace ProiectOrarV2.Algorithm
                         }
 
                         WriteCells(worksheet, row, layoutRow, fromColumn: 2);
-                        CentreRange(worksheet, row, 1, lastColumn);
                         break;
 
                     case UnireaRowKind.NotesLabel:
@@ -122,6 +140,8 @@ namespace ProiectOrarV2.Algorithm
             {
                 worksheet.Column(column).Width = sheet.ColumnWidths[column - 1];
             }
+
+            CentreSheet(worksheet);
         }
 
         /// <summary>
@@ -149,26 +169,28 @@ namespace ProiectOrarV2.Algorithm
             }
 
             worksheet.Cells[row, fromColumn, row, toColumn].Style.Font.Bold = true;
-            CentreRange(worksheet, row, fromColumn, toColumn);
         }
 
         /// <summary>
-        /// Centres a row's cells both ways — the class codes in a class-name row, the room numbers in a
-        /// SALA row, the subject codes in a lesson row.
+        /// Puts <b>every</b> value of a finished sheet in the middle of its cell, both ways — the
+        /// title, the SALA room numbers, the class codes, the subject cells, the teacher row numbers
+        /// and the <c>Obs:</c> notes under the grid alike.
         /// </summary>
         /// <remarks>
-        /// Applied per row rather than relied upon as a side effect of <see cref="ApplyGridBorders"/>,
-        /// which also centres its range: narrowing the bordered box would otherwise silently take the
+        /// One pass over the sheet, run after everything is written, rather than a centring call per
+        /// row: a row kind that forgot one used to print top-left (the notes did), and numbers would
+        /// otherwise be right-aligned by Excel. It is also deliberately not a side effect of
+        /// <see cref="ApplyGridBorders"/> — narrowing the bordered box would silently take the
         /// alignment with it, and where a value sits in its cell is not the border pass's business.
         /// </remarks>
-        private static void CentreRange(ExcelWorksheet worksheet, int row, int fromColumn, int toColumn)
+        private static void CentreSheet(ExcelWorksheet worksheet)
         {
-            if (toColumn < fromColumn)
+            if (worksheet.Dimension is null)
             {
                 return;
             }
 
-            using var range = worksheet.Cells[row, fromColumn, row, toColumn];
+            using var range = worksheet.Cells[worksheet.Dimension.Address];
             range.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
             range.Style.VerticalAlignment = ExcelVerticalAlignment.Center;
         }
@@ -185,8 +207,6 @@ namespace ProiectOrarV2.Algorithm
             range.Style.Border.Bottom.Style = ExcelBorderStyle.Thin;
             range.Style.Border.Left.Style = ExcelBorderStyle.Thin;
             range.Style.Border.Right.Style = ExcelBorderStyle.Thin;
-            range.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
-            range.Style.VerticalAlignment = ExcelVerticalAlignment.Center;
         }
 
         private string ResolveOutputFilePath(string? filePath)

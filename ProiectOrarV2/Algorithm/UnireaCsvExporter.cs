@@ -51,12 +51,19 @@ namespace ProiectOrarV2.Algorithm
         public static string SuggestedZipFileName() =>
             $"Orar_Unirea_{DateTime.Now:yyyyMMdd_HHmmss}.zip";
 
-        /// <summary>One CSV per Unirea sheet, in the workbook's sheet order.</summary>
+        /// <summary>
+        /// One CSV per Unirea sheet, in the workbook's sheet order. <b>File names lead with the day
+        /// number</b> (<c>1_Elevi_Luni.csv</c>) even though the worksheet names no longer do: a
+        /// workbook keeps its tabs in the order they were added, but a folder or a zip listing is read
+        /// in name order, and <c>Luni</c>-to-<c>Vineri</c> do not sort chronologically. The two series
+        /// are numbered independently, so a listing reads <c>1_Elevi_Luni, 1_Profesori_Luni,
+        /// 2_Elevi_Marti</c> and so on, by weekday, with a day's two files together.
+        /// </summary>
         public IReadOnlyList<UnireaCsvFile> BuildFiles(Schedule schedule, List<Class> classes)
         {
             return new UnireaScheduleLayout(_settings)
                 .Build(schedule, classes)
-                .Select(sheet => new UnireaCsvFile($"{sheet.Name}.csv", ToCsv(sheet)))
+                .Select(sheet => new UnireaCsvFile($"{sheet.DayNumber}_{sheet.Name}.csv", ToCsv(sheet)))
                 .ToList();
         }
 

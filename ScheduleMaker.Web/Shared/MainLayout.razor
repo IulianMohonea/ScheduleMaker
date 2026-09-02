@@ -52,9 +52,11 @@
                NavLink here went dark as soon as you opened Teachers/Classes/Subjects — so this one
                tab works out its own active state. Blazor still intercepts the plain <a> click. *@
             <a href="data" class="@(IsDataSection ? "active" : null)">@Prefs.T("nav.data")</a>
-            <NavLink href="generate">@Prefs.T("nav.generate")</NavLink>
+            @* Tab order follows the order the work is done in: bring data in, edit the timetable,
+               pick the dataset it belongs to, then generate. *@
             <NavLink href="schedule">@Prefs.T("nav.schedule")</NavLink>
             <NavLink href="profiles">@Prefs.T("nav.profiles")</NavLink>
+            <NavLink href="generate">@Prefs.T("nav.generate")</NavLink>
         </nav>
     </header>
     <article class="content" style="zoom:@ZoomCss">

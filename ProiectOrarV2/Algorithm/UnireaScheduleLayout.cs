@@ -59,6 +59,7 @@ namespace ProiectOrarV2.Algorithm
     {
         public UnireaLayoutSheet(
             string name,
+            int dayNumber,
             IReadOnlyList<UnireaLayoutRow> rows,
             int columnCount,
             IReadOnlyList<double> columnWidths,
@@ -66,6 +67,7 @@ namespace ProiectOrarV2.Algorithm
             int gridLastRow)
         {
             Name = name;
+            DayNumber = dayNumber;
             Rows = rows;
             ColumnCount = columnCount;
             ColumnWidths = columnWidths;
@@ -73,8 +75,17 @@ namespace ProiectOrarV2.Algorithm
             GridLastRow = gridLastRow;
         }
 
-        /// <summary>Worksheet name, e.g. <c>Clase LUNI</c>. Doubles as the CSV file's base name.</summary>
+        /// <summary>Worksheet name, e.g. <c>Elevi_Luni</c>. Doubles as the CSV file's base name.</summary>
         public string Name { get; }
+
+        /// <summary>
+        /// The day's position in the school week, 1-5. A workbook keeps its sheets in the order
+        /// they were added, so nothing in the .xlsx needs this — it is here for the one
+        /// output whose only order is its names: the CSV files prefix it (<c>1_Elevi_Luni.csv</c>),
+        /// because <c>Luni</c>…<c>Vineri</c> do not sort chronologically and a folder or
+        /// a zip listing is read in name order.
+        /// </summary>
+        public int DayNumber { get; }
 
         public IReadOnlyList<UnireaLayoutRow> Rows { get; }
 
@@ -93,8 +104,8 @@ namespace ProiectOrarV2.Algorithm
     /// <summary>
     /// The "Orar Unirea" layout itself, computed once and handed to whichever writer wants it:
     /// <see cref="UnireaScheduleExporter"/> styles it into a workbook, <see cref="UnireaCsvExporter"/>
-    /// serialises it as one CSV per sheet. Ten sheets — <c>Clase LUNI…VINERI</c> then
-    /// <c>Profesori LUNI…VINERI</c> — mirroring the printed Unirea schedules.
+    /// serialises it as one CSV per sheet. Ten sheets — <c>Elevi_Luni…Vineri</c> then
+    /// <c>Profesori_Luni…Vineri</c> — mirroring the printed Unirea schedules.
     ///
     /// Class sheets are room-centric: every column is a room used by a morning class (shown in the
     /// top header) and the afternoon class that shares that room (shown in the bottom header), with
@@ -122,14 +133,16 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         /// <remarks>
         /// Deliberately <b>not</b> the export language's day names: these strings are how the school
-        /// files the exported sheets (<c>1_Elevi_Luni</c> … <c>1_Profesori_Vineri</c>), so they are a
+        /// files the exported sheets (<c>Elevi_Luni</c> … <c>Profesori_Vineri</c>), so they are a
         /// naming convention rather than UI text and must not change when the language does. The day
         /// heading printed *inside* a sheet still follows the export language. Plain ASCII keeps the
         /// names safe as file names and inside a zip.
         /// <para>
-        /// The class and teacher series are numbered independently, both 1–5, so each sorts
-        /// Monday-first; a listing therefore reads <c>1_Elevi_Luni, 1_Profesori_Luni, 2_Elevi_Marti,
-        /// …</c> — by weekday, with the two sheets for a day together.
+        /// The names carry <b>no leading day number</b>. They used to (<c>1_Elevi_Luni</c>), so
+        /// that anything reading them in name order got the week in order — but a workbook
+        /// keeps its tabs in the order the writer adds them, so on a tab the number was only clutter.
+        /// Where name order really is the only order, the CSV files, the writer adds it back from
+        /// <see cref="UnireaLayoutSheet.DayNumber"/>.
         /// </para>
         /// </remarks>
         private static readonly Dictionary<DayOfWeek, string> RomanianDayNames = new()
@@ -142,10 +155,9 @@ namespace ProiectOrarV2.Algorithm
         };
 
         /// <summary>
-        /// The day's position in the school week, 1–5. It leads the sheet/file name so the sheets sort
-        /// by weekday: <c>Luni</c> and <c>Vineri</c> sort the wrong way round on their names alone, and
-        /// a zip listing or a folder is read in name order. Taken from <see cref="SchoolDays"/> so the
-        /// week is stated once.
+        /// The day's position in the school week, 1-5, stamped on every sheet as
+        /// <see cref="UnireaLayoutSheet.DayNumber"/> for a writer whose output is ordered by name.
+        /// Taken from <see cref="SchoolDays"/> so the week is stated once.
         /// </summary>
         private static int DayNumber(DayOfWeek day) => Array.IndexOf(SchoolDays, day) + 1;
 
@@ -163,7 +175,7 @@ namespace ProiectOrarV2.Algorithm
         {
             _settings = settings;
             _translations = LocalizationProvider.Load(settings.Language);
-            _culture = CultureInfo.GetCultureInfo(settings.Language ?? "en-US");
+            _culture = LocalizationProvider.CultureFor(settings.Language);
         }
 
         public IReadOnlyList<UnireaLayoutSheet> Build(Schedule schedule, List<Class> classes)
@@ -239,7 +251,7 @@ namespace ProiectOrarV2.Algorithm
             var widths = new List<double> { 9 };
             widths.AddRange(Enumerable.Repeat(6.5, columnCount - 1));
 
-            return builder.ToSheet($"{DayNumber(day)}_Elevi_{RomanianDayNames[day]}", widths);
+            return builder.ToSheet($"Elevi_{RomanianDayNames[day]}", DayNumber(day), widths);
         }
 
         private void AddShiftBlock(
@@ -437,7 +449,7 @@ namespace ProiectOrarV2.Algorithm
             var widths = new List<double> { 4, 26 };
             widths.AddRange(Enumerable.Repeat(7.0, clockHourCount));
 
-            return builder.ToSheet($"{DayNumber(day)}_Profesori_{RomanianDayNames[day]}", widths);
+            return builder.ToSheet($"Profesori_{RomanianDayNames[day]}", DayNumber(day), widths);
         }
 
         /// <summary>
@@ -676,8 +688,8 @@ namespace ProiectOrarV2.Algorithm
             /// <summary>The last row added ends the bordered box.</summary>
             public void CloseGrid() => _gridLastRow = _rows.Count;
 
-            public UnireaLayoutSheet ToSheet(string name, IReadOnlyList<double> columnWidths) =>
-                new(name, _rows, _columnCount, columnWidths, _gridFirstRow, _gridLastRow);
+            public UnireaLayoutSheet ToSheet(string name, int dayNumber, IReadOnlyList<double> columnWidths) =>
+                new(name, dayNumber, _rows, _columnCount, columnWidths, _gridFirstRow, _gridLastRow);
         }
     }
 }

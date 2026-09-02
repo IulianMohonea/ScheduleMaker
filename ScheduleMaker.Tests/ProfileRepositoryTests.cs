@@ -1,6 +1,8 @@
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
+using ScheduleMaker.Web.Data;
 using Xunit;
 
 namespace ScheduleMaker.Tests;
@@ -183,6 +185,31 @@ public class ProfileRepositoryTests
         host.Repository.SaveProfileData(profile.Id, second);
 
         Assert.Equal(2, host.Repository.LoadProfile(profile.Id).Classes.Count);
+    }
+
+    [Fact]
+    public void AStoredEnglishExportLanguageIsRepairedOnLoad()
+    {
+        // A profile saved before Romanian became the export default carries "en-US" in its settings
+        // blob, which is what made its Excel exports say "Monday" and "Room:". Nothing in the app
+        // can pick that value, so loading repairs it (ProfileRunState.Repaired).
+        using var host = new SqliteTestHost();
+        var profile = host.Repository.CreateProfile("Legacy language");
+
+        var state = host.Repository.LoadRunState(profile.Id);
+        state.Settings.Language = "en-US";
+        state.Snapshots.Add(new ScheduleSnapshot
+        {
+            Id = 1,
+            Name = "before",
+            CreatedAt = DateTime.Now,
+            Settings = new SchoolSettings { Language = "en-GB" },
+        });
+        host.Repository.SaveRunState(profile.Id, state);
+
+        var loaded = host.Repository.LoadRunState(profile.Id);
+        Assert.Equal("ro-RO", loaded.Settings.Language);
+        Assert.Equal("ro-RO", Assert.Single(loaded.Snapshots).Settings.Language);
     }
 
     [Fact]

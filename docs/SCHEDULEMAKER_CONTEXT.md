@@ -295,7 +295,7 @@ OrarFix workbooks and web-editor manual placements become `FixedAssignment` HARD
 StartingHour = 7;  StartingMinute = 30;   // 07:30; the minute is label-only, see § 2.2
 LastStartingHour = 18;                    // nothing starts after 18:30
 // PeriodsPerDay => LastStartingHour - StartingHour + 1  (12) — derived, not stored
-Language = "en-US";
+Language = "ro-RO";                       // EXPORT labels, not the UI — see § 10
 ScheduleExportCount = 10;  ScheduleCandidatePoolSize = 15;
 DataExcelPath = null;      OrarFixExcelPath = null;
 ```
@@ -315,7 +315,7 @@ Key methods: `GetStartingHour(class)` (the same hour for every class — it keep
   "ScheduleExportCount": 10, "ScheduleCandidatePoolSize": 15, "DataExcelPath": "Date_Reale.xlsx" }
 ```
 
-**This file is where the school day is stated** — 07:30 to 18:30 — and it is not editable from the web app. The in-code defaults match it, so `DefaultSettings` describes the same day and the two presets differ only in language, workbook path and candidate counts. A stored profile written by an older build carries the dropped `StartingHour*Morning`/`*Afternoon` keys; they deserialise to nothing and the defaults above apply.
+**This file is where the school day is stated** — 07:30 to 18:30 — and it is not editable from the web app. The in-code defaults match it, so `DefaultSettings` describes the same day and the two presets now differ only in workbook path and candidate counts (both are Romanian: the in-code default changed from `en-US`, since nothing in the app offers a choice and the sheets are printed for a Romanian school). A stored profile written by an older build carries the dropped `StartingHour*Morning`/`*Afternoon` keys; they deserialise to nothing and the defaults above apply.
 
 `SettingsSelector` / `AlgorithmSelector` / `ExcelFormatSelector` / `OrarFixSelector` are copy-paste console-prompt siblings, each defaulting to option 1 on empty/redirected stdin.
 
@@ -365,7 +365,13 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 
 ## 10. Localization
 
-`Algorithm/Localization/`: `Translations` (a settable property bag of ~33 export labels, English defaults), `LocalizationProvider.Load(language)` → `RoTranslations`/`EnTranslations` (each `Instance` **constructs a new object per access** — not singletons). Romanian labels are deliberately diacritic-free (`Prezentare`, `Dupa-amiaza`). Day names come from `CultureInfo.GetCultureInfo(settings.Language)`, not these tables — so day names are accented while labels are not.
+`Algorithm/Localization/`: `Translations` (a settable property bag of ~33 export labels, English defaults in the POCO), `LocalizationProvider.Load(language)` → `RoTranslations`/`EnTranslations` (each `Instance` **constructs a new object per access** — not singletons). Romanian labels are deliberately diacritic-free (`Prezentare`, `Dupa-amiaza`). Day names come from a `CultureInfo`, not these tables — so day names are accented while labels are not.
+
+**Romanian is the export language unless English is asked for.** `SchoolSettings.Language` defaults to `ro-RO`, and `LocalizationProvider` falls back to Romanian for an empty or unrecognised tag — only an explicit `en-*` selects `EnTranslations`. The provider owns both halves of that decision, so the labels and the day names cannot disagree:
+
+- `LocalizationProvider.CultureFor(language)` — the culture the exporters read day names from (`ro-RO` when unset). Both exporters and `UnireaScheduleLayout` call it; the old `CultureInfo.GetCultureInfo(settings.Language ?? "en-US")` inline is what printed `Monday` for a profile that never chose a language.
+- `LocalizationProvider.DayName(culture, day)` — the day name **capitalised**, because Romanian culture spells it `luni` and a sheet header reading `luni` looks like a typo. The Unirea format upper-cases its own day title (`LUNI`) and its sheet names were always fixed Romanian ASCII.
+- A profile saved by an older build still carries `"en-US"` in its run-state blob; `ProfileRunState.Repaired()` drops it on load, so those exports come out Romanian too (see [WEB_APP.md § 4](WEB_APP.md#4-run-state--snapshots)).
 
 ## 11. Testing
 
@@ -378,7 +384,8 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 | `SchoolSettingsTests` | The one-timeline day and its fixed ends, the scheduling window with and without a per-class limit (never past the last hour), and that the ringing-minute label moves no constraint |
 | `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, **classroom clashes** (room lists, combined lessons, a lesson with no room), the group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
 | `FixedScheduleReaderTests` | OrarFix cells → pins at the class-local period, and every warn-and-skip path |
-| `ProfileRepositoryTests`, `SchoolDataServiceTests`, `ProfileBundleTests` | The web store: round-tripping the catalog (grouping fields included), write-through edits, `CloneDataForGeneration`'s isolation, bundle round trip and its typed refusals |
+| `ProfileRepositoryTests`, `SchoolDataServiceTests`, `ProfileBundleTests` | The web store: round-tripping the catalog (grouping fields included), write-through edits, `CloneDataForGeneration`'s isolation, bundle round trip and its typed refusals, and the **stale `en-US` export language repaired on load** (run state *and* snapshots) |
+| `ExcelExportTests` | The legacy format's class-sheet cell — the room **leads** it (`Sala: 12⏎MAT⏎POP ANA`), a lesson with no room starts at its subject — that the sheets are **labelled in Romanian with no language asked** (`Clasa 9A`, `Ora`, `Luni`… and `LUNI` in the Unirea title) while an explicit `en-US` still exports English, and that **every written value of every sheet is centred both ways** in both workbook formats, numbers included — including the bytes the web app's workbook download streams |
 | `ScheduleStateServiceTests` | The manual editor's **classroom rule** — a room held by another class refuses the drop (naming the room and that class), the same room an hour later does not, a move is refused without disturbing the lesson, a lesson never blocks itself out of its own room, and a hand-placed lesson is stamped with the room the engines would give it |
 | `ScheduleGenerationServiceTests` | Only the empty-catalog guard — the one branch that returns before an engine is touched |
 

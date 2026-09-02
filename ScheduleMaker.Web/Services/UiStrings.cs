@@ -368,6 +368,15 @@ namespace ScheduleMaker.Web.Services
             ["schedule.msg.restored"] = ("'{0}' a fost restaurat.", "Restored '{0}'."),
             ["schedule.msg.deleted"] = ("Instantaneul '{0}' a fost șters.", "Deleted snapshot '{0}'."),
             ["schedule.manualLabel"] = ("Orar manual", "Manual schedule"),
+            ["schedule.exportExcel"] = ("Exportă Excel", "Export Excel"),
+            ["schedule.exportExcelHelp"] = (
+                "Un fișier .xlsx cu cele zece foi: cele cinci zile ale elevilor, apoi cele cinci " +
+                "ale profesorilor. Tot textul este centrat în celulă; orele blocate se exportă ca " +
+                "celule goale.",
+                "One .xlsx with all ten sheets: the five student days, then the five teacher days. " +
+                "Every value sits centred in its cell; blocked hours export as empty cells."),
+            // The CSV download's strings, kept while its button is unlisted on the Schedule page —
+            // the endpoint still answers, so the button can come back without re-translating it.
             ["schedule.exportUnirea"] = ("Exportă CSV (model Unirea)", "Export CSV (Unirea model)"),
             ["schedule.exportUnireaHelp"] = (
                 "Descarcă o arhivă .zip cu un fișier CSV pentru fiecare foaie din modelul Unirea: " +

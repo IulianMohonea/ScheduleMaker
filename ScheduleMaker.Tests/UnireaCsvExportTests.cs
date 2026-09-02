@@ -324,7 +324,7 @@ public class UnireaCsvExportTests
 
         // One layout, one answer: the format no longer has a say in whether a block is printed.
         var sheets = new UnireaScheduleLayout(Settings).Build(schedule, classes);
-        var classMonday = sheets.First(sheet => sheet.Name == "1_Elevi_Luni");
+        var classMonday = sheets.First(sheet => sheet.Name == "Elevi_Luni");
 
         var blockedRow = classMonday.Rows.Single(
             row => row.Kind == UnireaRowKind.Lesson && row.Cells[0] == "10:00");

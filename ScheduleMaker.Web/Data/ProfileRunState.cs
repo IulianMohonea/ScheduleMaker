@@ -35,6 +35,38 @@ namespace ScheduleMaker.Web.Data
 
         // Named, restorable checkpoints of the schedule saved by the user.
         public List<ScheduleSnapshot> Snapshots { get; set; } = new();
+
+        /// <summary>
+        /// Repairs what a run state saved by an older build carries, and returns itself so a load can
+        /// read <c>Deserialize(...).Repaired()</c>. Right now that is the <b>export language</b>:
+        /// profiles written before Romanian became the default hold <c>"en-US"</c> in their settings
+        /// blob, which is why their Excel exports came out saying "Monday" and "Room:". Nothing in the
+        /// app can choose that value — the Generate page's two presets are the only writers and both
+        /// are Romanian — so an English tag in a stored blob is a stale default rather than a choice,
+        /// and this is where it stops following the profile around. Snapshots carry their own settings
+        /// copy, so they are repaired too.
+        /// </summary>
+        public ProfileRunState Repaired()
+        {
+            Settings = RepairSettings(Settings);
+            foreach (var snapshot in Snapshots)
+            {
+                snapshot.Settings = RepairSettings(snapshot.Settings);
+            }
+
+            return this;
+        }
+
+        private static SchoolSettings RepairSettings(SchoolSettings settings)
+        {
+            if (settings.Language is { } language &&
+                language.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.Language = new SchoolSettings().Language;
+            }
+
+            return settings;
+        }
     }
 
     /// <summary>A named saved copy of a schedule at a point in time, restorable on demand.</summary>

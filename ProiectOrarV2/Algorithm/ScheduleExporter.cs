@@ -99,7 +99,7 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         private void CreateOverviewSheet(ExcelPackage package, Schedule schedule, List<Class> classes)
         {
-            var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
+            var culture = LocalizationProvider.CultureFor(_settings.Language);
             var t = _translations;
             var worksheet = package.Workbook.Worksheets.Add(t.OverviewSheetName);
 
@@ -108,7 +108,6 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells["A1:E1"].Merge = true;
             worksheet.Cells["A1"].Style.Font.Size = 16;
             worksheet.Cells["A1"].Style.Font.Bold = true;
-            worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Created date
             worksheet.Cells["A2"].Value = t.GeneratedOn;
@@ -181,6 +180,7 @@ namespace ProiectOrarV2.Algorithm
 
             // Auto-fit columns
             worksheet.Cells[worksheet.Dimension.Address].AutoFitColumns();
+            CentreSheet(worksheet);
         }
 
         /// <summary>
@@ -188,7 +188,7 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         private void CreateClassScheduleSheet(ExcelPackage package, Schedule schedule, Class classEntity)
         {
-            var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
+            var culture = LocalizationProvider.CultureFor(_settings.Language);
             var t = _translations;
             var worksheet = package.Workbook.Worksheets.Add($"{t.ClassSheetPrefix} {classEntity.Name}");
 
@@ -197,22 +197,21 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells["A1:F1"].Merge = true;
             worksheet.Cells["A1"].Style.Font.Size = 14;
             worksheet.Cells["A1"].Style.Font.Bold = true;
-            worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Shift info
             worksheet.Cells["A2"].Value = $"{t.ProfileLabel}: {classEntity.Profile} | {t.ShiftLabel}: {(classEntity.IsMorningShift ? t.Morning : t.Afternoon)}";
             worksheet.Cells["A2:F2"].Merge = true;
-            worksheet.Cells["A2"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Create timetable headers
             int headerRow = 4;
             worksheet.Cells[headerRow, 1].Value = t.HourLabel;
             // Localized day names
-            worksheet.Cells[headerRow, 2].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Monday);
-            worksheet.Cells[headerRow, 3].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Tuesday);
-            worksheet.Cells[headerRow, 4].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Wednesday);
-            worksheet.Cells[headerRow, 5].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Thursday);
-            worksheet.Cells[headerRow, 6].Value = culture.DateTimeFormat.GetDayName(DayOfWeek.Friday);
+            // Capitalised through the provider: Romanian culture spells them "luni", "marti", …
+            worksheet.Cells[headerRow, 2].Value = LocalizationProvider.DayName(culture, DayOfWeek.Monday);
+            worksheet.Cells[headerRow, 3].Value = LocalizationProvider.DayName(culture, DayOfWeek.Tuesday);
+            worksheet.Cells[headerRow, 4].Value = LocalizationProvider.DayName(culture, DayOfWeek.Wednesday);
+            worksheet.Cells[headerRow, 5].Value = LocalizationProvider.DayName(culture, DayOfWeek.Thursday);
+            worksheet.Cells[headerRow, 6].Value = LocalizationProvider.DayName(culture, DayOfWeek.Friday);
 
             // Style header row
             using (var range = worksheet.Cells[headerRow, 1, headerRow, 6])
@@ -221,7 +220,6 @@ namespace ProiectOrarV2.Algorithm
                 range.Style.Fill.PatternType = ExcelFillStyle.Solid;
                 range.Style.Fill.BackgroundColor.SetColor(Color.LightBlue);
                 range.Style.Border.BorderAround(ExcelBorderStyle.Thin);
-                range.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
             }
 
             // Get class timeslots
@@ -271,10 +269,14 @@ namespace ProiectOrarV2.Algorithm
                             "\n\n",
                             lessons.Select(lesson =>
                             {
+                                // The room leads the cell, ahead of the subject: it used to trail
+                                // after the teacher name, which buried it — on a printed sheet the
+                                // room is what somebody looks for first. A lesson the catalog gives
+                                // no room to simply starts at its subject.
                                 string value = $"{lesson.ClassSubject.Subject.Name}\n{lesson.ClassSubject.Teacher.Name}";
                                 if (!string.IsNullOrEmpty(lesson.Classroom))
                                 {
-                                    value += $"\n{t.RoomLabel} {lesson.Classroom}";
+                                    value = $"{t.RoomLabel} {lesson.Classroom}\n{value}";
                                 }
 
                                 return value;
@@ -282,7 +284,6 @@ namespace ProiectOrarV2.Algorithm
                         
                         worksheet.Cells[row, col].Value = cellValue;
                         worksheet.Cells[row, col].Style.WrapText = true;
-                        CentreCell(worksheet.Cells[row, col]);
                         
                         // Color code by subject (simple hash-based coloring)
                         var color = GetSubjectColor(lessons[0].ClassSubject.Subject.Name);
@@ -302,7 +303,6 @@ namespace ProiectOrarV2.Algorithm
                                 ? t.BlockedLabel
                                 : $"{t.BlockedLabel}\n{block.Reason}";
                             worksheet.Cells[row, col].Style.WrapText = true;
-                            CentreCell(worksheet.Cells[row, col]);
                             worksheet.Cells[row, col].Style.Font.Italic = true;
                             worksheet.Cells[row, col].Style.Fill.PatternType = ExcelFillStyle.Solid;
                             worksheet.Cells[row, col].Style.Fill.BackgroundColor.SetColor(BlockedCellColor);
@@ -327,6 +327,8 @@ namespace ProiectOrarV2.Algorithm
             {
                 worksheet.Row(row).Height = 50;
             }
+
+            CentreSheet(worksheet);
         }
 
         /// <summary>
@@ -334,7 +336,7 @@ namespace ProiectOrarV2.Algorithm
         /// </summary>
         private void CreateTeacherScheduleSheet(ExcelPackage package, Schedule schedule, List<Class> classes)
         {
-            var culture = CultureInfo.GetCultureInfo(_settings.Language ?? "en-US");
+            var culture = LocalizationProvider.CultureFor(_settings.Language);
             var t = _translations;
             var worksheet = package.Workbook.Worksheets.Add(t.TeachersSheetName);
 
@@ -343,7 +345,6 @@ namespace ProiectOrarV2.Algorithm
             worksheet.Cells["A1:D1"].Merge = true;
             worksheet.Cells["A1"].Style.Font.Size = 14;
             worksheet.Cells["A1"].Style.Font.Bold = true;
-            worksheet.Cells["A1"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
 
             // Group by teacher. Keyed by id rather than by the Teacher object, so two graphs that
             // describe the same teacher can never open two sections for them.
@@ -397,11 +398,10 @@ namespace ProiectOrarV2.Algorithm
                     .ThenBy(ts => _settings.GetClockHour(ts.Class, ts.Hour))
                     .ThenBy(ts => ts.Hour))
                 {
-                    worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(lesson.Day);
+                    worksheet.Cells[currentRow, 1].Value = LocalizationProvider.DayName(culture, lesson.Day);
                     worksheet.Cells[currentRow, 2].Value = _settings.FormatPeriodRange(lesson.Class, lesson.Hour);
                     worksheet.Cells[currentRow, 3].Value = lesson.Class.Name;
                     worksheet.Cells[currentRow, 4].Value = lesson.ClassSubject.Subject.Name;
-                    CentreCell(worksheet.Cells[currentRow, 2, currentRow, 4]);
                     currentRow++;
                 }
 
@@ -413,7 +413,7 @@ namespace ProiectOrarV2.Algorithm
                     .OrderBy(rule => rule.Day)
                     .ThenBy(rule => rule.StartClockHour ?? 0))
                 {
-                    worksheet.Cells[currentRow, 1].Value = culture.DateTimeFormat.GetDayName(restriction.Day);
+                    worksheet.Cells[currentRow, 1].Value = LocalizationProvider.DayName(culture, restriction.Day);
                     worksheet.Cells[currentRow, 2].Value = BlockedHourExport.FormatHours(restriction, t);
                     worksheet.Cells[currentRow, 3].Value = t.BlockedLabel;
                     worksheet.Cells[currentRow, 4].Value = restriction.Reason ?? string.Empty;
@@ -433,16 +433,24 @@ namespace ProiectOrarV2.Algorithm
 
             // Auto-fit columns
             worksheet.Cells[worksheet.Dimension.Address].AutoFitColumns();
+            CentreSheet(worksheet);
         }
 
         /// <summary>
-        /// Puts a cell's content in the middle of it, both ways. The timetable cells stack a subject,
-        /// a teacher and a room into a 50pt-tall row, and the class and room columns of the teachers
-        /// sheet are short values in wide columns — left-aligned against a tall cell, all of it reads
-        /// as if it belonged to the row above.
+        /// Puts <b>every</b> value of a finished sheet in the middle of its cell, both ways — titles,
+        /// hour labels, timetable cells, statistics numbers, the lot. One pass per sheet rather than a
+        /// centring call next to each write: cells were left-aligned wherever a write forgot one, and
+        /// against a 50pt-tall timetable row a top-left value reads as if it belonged to the row
+        /// above. Numbers get it too, which Excel would otherwise right-align.
         /// </summary>
-        private static void CentreCell(ExcelRange range)
+        private static void CentreSheet(ExcelWorksheet worksheet)
         {
+            if (worksheet.Dimension is null)
+            {
+                return;
+            }
+
+            using var range = worksheet.Cells[worksheet.Dimension.Address];
             range.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
             range.Style.VerticalAlignment = ExcelVerticalAlignment.Center;
         }

@@ -60,21 +60,27 @@ Both sheets are required (`InvalidOperationException` otherwise). Header labels 
 
 ### 2.1 The contract
 
-> **Every value sits in the middle of its cell, both ways.** The Unirea sheets centre each row as they
-> write it (`CentreRange`) rather than leaning on the border pass, which also centres its range —
-> narrowing the bordered box would otherwise silently take the alignment with it. The legacy format
-> centres its timetable cells and the class/room columns of its teachers sheet (`CentreCell`); they
-> used to sit top-left, which in a 50pt-tall row read as if the content belonged to the row above.
-> CSV carries no formatting at all, so this is a workbook-only concern.
+> **Every value sits in the middle of its cell, both ways — text, numbers, titles, notes, the lot.**
+> Both writers do it the same way: one `CentreSheet(worksheet)` pass over the used range once the
+> sheet is fully written (`ScheduleExporter` per sheet, `UnireaScheduleExporter` at the end of
+> `WriteSheet`). It replaced per-row/per-cell centring calls, which covered whatever a writer
+> remembered and left the rest top-left — the legacy overview's statistics and the Unirea `Obs:`
+> notes among them — and it is what puts **numbers** in the middle too, where Excel would otherwise
+> right-align them. Deliberately not a side effect of the border pass (`ApplyGridBorders` no longer
+> touches alignment): narrowing the bordered box would silently take the alignment with it, and
+> where a value sits in its cell is not the border pass's business. CSV carries no formatting at
+> all, so this is a workbook-only concern.
 
 `IScheduleExporter.ExportToExcel(Schedule, List<Class>, string? filePath = null)`; `ScheduleExporterFactory.Create(ExcelFormat)` → `OrarUnirea → UnireaScheduleExporter`, else `ScheduleExporter`. Both exporters read `RuntimeSchoolSettings.Current` at construction (clock hours, language) and share `ResolveOutputFilePath`:
+
+> **Everything a sheet is labelled with is Romanian unless English is explicitly asked for** — sheet names (`Prezentare`, `Clasa 9A`, `Profesori`), the `Ora` / `Sala:` / `BLOCAT` labels, and the day names (`Luni`…`Vineri`, capitalised: the culture spells them `luni`). `SchoolSettings.Language` defaults to `ro-RO` and `LocalizationProvider` falls back to Romanian, so only an `en-*` tag switches a sheet to `Monday` / `Room:`. See [SCHEDULEMAKER_CONTEXT.md § 10](SCHEDULEMAKER_CONTEXT.md#10-localization).
 
 > ⚠️ **The default output folder is hardcoded**: `C:\Users\IulianMohonea\PersonalStuff\Generated Schedules` (in `ScheduleExporter`, `UnireaScheduleExporter` *and* `ScheduleExportBatch`). Pass an explicit path, or fix this before running on another machine. (The console's closing message claiming the file is "on your Desktop" is wrong for the same reason.)
 
 ### 2.2 Legacy format — `ScheduleExporter`
 
 1. **Overview sheet** (`Prezentare`/`Overview`) — title, timestamp, green/red validity status, statistics (total classes, scheduled lessons, **`TotalScore` and `HardSubjectLatePenalty` from the grader**, active teachers), then the full `GetConflicts()` list in red or "No conflicts found!".
-2. **One sheet per class** (`Clasa 9A`) — track/shift line, localized day-name headers, rows labelled via `settings.FormatPeriodRange(class, period)` so they follow the day's start time to the minute (`07:30-08:30`), cells = `Subject⏎Teacher⏎Sala Room` (parallel lessons stacked), pastel background per subject. With nothing placed for a class the sheet falls back to `GetScheduleWindowPeriods` rows.
+2. **One sheet per class** (`Clasa 9A`) — track/shift line, localized day-name headers, rows labelled via `settings.FormatPeriodRange(class, period)` so they follow the day's start time to the minute (`07:30-08:30`), cells = `Sala: Room⏎Subject⏎Teacher` (parallel lessons stacked, separated by a blank line) — **the room leads the cell**; it used to trail after the teacher name, where a printed sheet buried the one thing a reader looks for first. A lesson the catalog gives no room starts at its subject instead, pastel background per subject. With nothing placed for a class the sheet falls back to `GetScheduleWindowPeriods` rows.
 3. **Teachers sheet** — per teacher a name banner and `Zi | Ora | Clasa | Materie` rows ordered by day then **clock hour** (which is now the same order as by period, one day being shared by every class), followed by that teacher's **blocked hours** as italic grey rows (`Luni | 8:00-12:00 | BLOCAT | reason`). The roster is "holds a lesson" **∪** "has a blocked hour", so a teacher blocked all week is still on the sheet; blocked-hour rows print bare `H:00` clock hours, since a restriction belongs to no class.
 
 **Blocked hours** appear in the class sheets too — but only the `Show` ones ([FIXED_HOURS.md § 5.4](FIXED_HOURS.md#54-two-kinds-of-block-shown-and-hidden)): such a period reads `BLOCAT`/`BLOCKED` plus the reason on a grey fill instead of as an empty cell, and the sheet's period count is widened so a block on the last hour still gets a row. A `NoShow` block leaves the cell as free as it looks and widens nothing.
@@ -83,9 +89,11 @@ Cosmetic notes: subject colors are indexed by `name.GetHashCode() % 8` — **not
 
 ### 2.3 "Orar Unirea" format — `UnireaScheduleLayout` + `UnireaScheduleExporter`
 
-Ten sheets, named `1_Elevi_Luni` … `5_Elevi_Vineri` then `1_Profesori_Luni` … `5_Profesori_Vineri`.
+Ten worksheets, named `Elevi_Luni` … `Elevi_Vineri` then `Profesori_Luni` … `Profesori_Vineri`, in that order.
 
-> **The sheet names are a fixed Romanian scheme, deliberately independent of the export language** — they are how the school files these sheets, not UI text, so an English export names them the same. Plain ASCII (`Marti`, not `Marți`) keeps them safe as file names and inside a zip. **The leading number is the day's position in the week, 1–5**, because a listing is read in name order and `Luni`…`Vineri` do not sort that way on their names alone; the two series are numbered independently, so a folder reads `1_Elevi_Luni, 1_Profesori_Luni, 2_Elevi_Marti, …` — by weekday, with a day's two sheets together. The day heading printed *inside* a sheet still follows the export language. `Translations.ClassesGridSheetPrefix` / `TeachersGridSheetPrefix` are therefore no longer read by this format.
+> **The sheet names are a fixed Romanian scheme, deliberately independent of the export language** — they are how the school files these sheets, not UI text, so an English export names them the same. Plain ASCII (`Marti`, not `Marți`) keeps them safe as file names and inside a zip. **The worksheet names carry no day number.** They used to lead with one (`1_Elevi_Luni`) so that anything reading them in name order got the week in order, but a workbook keeps its tabs in the order the writer adds them — which is already Monday-first — so on a tab the number was pure clutter. `UnireaLayoutSheet.DayNumber` (1–5) carries it instead, for the one output whose only order is its names: see § 2.4. The day heading printed *inside* a sheet still follows the export language. `Translations.ClassesGridSheetPrefix` / `TeachersGridSheetPrefix` are therefore no longer read by this format.
+
+Two entry points write it: `ExportToExcel` (a file, for the console and the Generate page's batch) and `BuildWorkbook` (the same bytes, for the web download). Both take their `SchoolSettings` from the constructor — the parameterless one still reads `RuntimeSchoolSettings.Current`, so console callers are unchanged.
 
 > **The layout is not the writer.** `UnireaScheduleLayout` computes the whole model — sheet order and names, which room owns which column, what each cell reads, the row kinds, the column widths and where the bordered box starts and ends — as plain text plus presentation hints (`UnireaLayoutSheet` / `UnireaLayoutRow` / `UnireaRowKind`, every row padded to the sheet width). `UnireaScheduleExporter` only styles that into a workbook, and `UnireaCsvExporter` (§ 2.4) only serialises it. **Change the layout in one place and both follow**; a fix applied to a writer instead will make them disagree. It takes its `SchoolSettings` as a constructor argument, so a caller that already holds the right settings needn't touch `RuntimeSchoolSettings` — the exporter still reads that static at construction time, as before.
 
@@ -105,8 +113,10 @@ The same ten sheets from the same `UnireaScheduleLayout`, with the styling dropp
 - **Blocked hours follow the block's own `Show`/`NoShow` kind, exactly as the workbook does** — this format has no say in it any more. With the default `NoShow` a blocked hour reads exactly like a free one, which is what this export always did; a `Show` block prints its reason here too.
 - Lines are CRLF, fields are RFC 4180-quoted only where they need it, and **every line carries the same field count** (title and note rows are padded), so the file stays a rectangle a CSV reader can take.
 - Files are **UTF-8 with a BOM** — without it Excel opens them in the system codepage and mangles the diacritics in Romanian teacher names. The BOM comes from a `StreamWriter`; `Encoding.GetBytes` never emits a preamble on its own.
-- File names come straight from the sheet names, so the zip holds `1_Elevi_Luni.csv` … `5_Profesori_Vineri.csv`.
+- **File names keep the day number the worksheets dropped** — `$"{sheet.DayNumber}_{sheet.Name}.csv"`, so the zip holds `1_Elevi_Luni.csv` … `5_Profesori_Vineri.csv`. A zip or folder listing is read in name order and `Luni`…`Vineri` do not sort chronologically; the two series are numbered independently, so a listing reads `1_Elevi_Luni, 1_Profesori_Luni, 2_Elevi_Marti, …` — by weekday, with a day's two files together.
 - Reached from the web app's Schedule page (`GET /api/schedule/export/unirea-csv`, see [WEB_APP.md § 8](WEB_APP.md#8-the-schedule-editor-scheduleviewrazor)). The console does not offer it.
+
+> **The Schedule page downloads the real workbook** (`GET /api/schedule/export/unirea-xlsx` → `UnireaScheduleExporter.BuildWorkbook`, the twin of `BuildZip`: the styled sheets as bytes, no temporary file) — and **only** that one now: the CSV button is unlisted while its endpoint stays live. Reach for the workbook unless something downstream wants plain text — **the centring, the merges and the grid borders cannot survive CSV**, which has no styling at all, and Excel opening a CSV left-aligns text while right-aligning numbers.
 
 ### 2.5 Batch export — `ScheduleExportBatch`
 
