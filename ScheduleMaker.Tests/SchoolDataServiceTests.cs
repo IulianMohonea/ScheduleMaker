@@ -1,3 +1,4 @@
+using ScheduleMaker.Web.Services;
 using Xunit;
 
 namespace ScheduleMaker.Tests;
@@ -31,10 +32,13 @@ public class SchoolDataServiceTests : IDisposable
         return path;
     }
 
-    private async Task ImportAsync(string path)
+    private Task<ExcelImportOutcome> ImportAsync(string path) =>
+        ImportAsync(path, Path.GetFileName(path));
+
+    private async Task<ExcelImportOutcome> ImportAsync(string path, string fileName)
     {
         await using var stream = File.OpenRead(path);
-        await _host.Data.ImportFromExcelAsync(stream, Path.GetFileName(path));
+        return await _host.Data.ImportFromExcelAsync(stream, fileName);
     }
 
     private string SimpleWorkbook() => Workbook(
@@ -78,15 +82,69 @@ public class SchoolDataServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ImportFromExcel_ReplacesWhateverTheProfileHeldBefore()
+    public async Task ImportFromExcel_IntoAnEmptyProfile_FillsItInPlace()
+    {
+        // Nothing to preserve, so no second profile is made — a fresh start plus one import must
+        // not leave a stray empty profile behind.
+        var outcome = await ImportAsync(SimpleWorkbook());
+
+        Assert.False(outcome.CreatedProfile);
+        Assert.Equal("Default", Assert.Single(_host.Data.Profiles).Name);
+        Assert.Equal("Default", outcome.ProfileName);
+    }
+
+    [Fact]
+    public async Task ImportFromExcel_OverANonEmptyProfile_LandsInANewOne()
     {
         await ImportAsync(SimpleWorkbook());
-        await ImportAsync(Workbook(
+        int firstProfileId = _host.Data.ActiveProfileId;
+
+        var outcome = await ImportAsync(Workbook(
             new[] { ("5A", "BIO", "25") },
             new[] { ("MARIN ELENA", "5A", "BIO", 1) }));
 
+        // The workbook is active in a profile of its own …
+        Assert.True(outcome.CreatedProfile);
+        Assert.NotEqual(firstProfileId, _host.Data.ActiveProfileId);
         Assert.Equal("5A", Assert.Single(_host.Data.Data.Classes).Name);
         Assert.Equal("MARIN ELENA", Assert.Single(_host.Data.Data.Teachers).Name);
+
+        // … and the profile it was imported over still holds every row it had.
+        var kept = _host.Repository.LoadProfile(firstProfileId);
+        Assert.Equal("9A", Assert.Single(kept.Classes).Name);
+        Assert.Equal(2, kept.Teachers.Count);
+        Assert.Equal(2, kept.ClassSubjects.Count);
+    }
+
+    [Fact]
+    public async Task ImportFromExcel_OverANonEmptyProfile_KeepsThatProfileSwitchable()
+    {
+        await ImportAsync(SimpleWorkbook());
+        int firstProfileId = _host.Data.ActiveProfileId;
+
+        await ImportAsync(Workbook(
+            new[] { ("5A", "BIO", "25") },
+            new[] { ("MARIN ELENA", "5A", "BIO", 1) }));
+        _host.Data.SwitchProfile(firstProfileId);
+
+        // Switching back is the whole recovery story, so it has to actually work.
+        Assert.Equal(2, _host.Data.Profiles.Count);
+        Assert.Equal("9A", Assert.Single(_host.Data.Data.Classes).Name);
+    }
+
+    [Fact]
+    public async Task ImportFromExcel_NamesTheNewProfileAfterTheWorkbook()
+    {
+        string workbook = SimpleWorkbook();
+        await ImportAsync(workbook, "Date_Reale.xlsx");
+
+        var second = await ImportAsync(workbook, "Date_Reale.xlsx");
+        var third = await ImportAsync(workbook, "Date_Reale.xlsx");
+
+        // The extension is dropped, and a name already taken is suffixed the way a profile-file
+        // import suffixes one — an import is always additive, so the names have to stay distinct.
+        Assert.Equal("Date_Reale", second.ProfileName);
+        Assert.Equal("Date_Reale (2)", third.ProfileName);
     }
 
     [Fact]

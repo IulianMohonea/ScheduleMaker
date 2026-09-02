@@ -272,7 +272,7 @@ namespace ProiectOrarV2.Algorithm
                     var classEntity = classSelector(columns[index]);
                     cells[index + 1] = classEntity is null
                         ? string.Empty
-                        : GetClassCellText(schedule, classEntity, day, period);
+                        : GetClassCellText(schedule, classEntity, columns[index].Room, day, period);
                 }
 
                 builder.Add(UnireaRowKind.Lesson, cells);
@@ -508,9 +508,14 @@ namespace ProiectOrarV2.Algorithm
         /// <see cref="BlockedHourDisplay.NoShow"/> block reads as an empty cell, exactly like a free
         /// hour — which is the whole of the difference between the two kinds.
         /// </summary>
-        private string GetClassCellText(Schedule schedule, Class classEntity, DayOfWeek day, int period)
+        /// <param name="columnRoom">
+        /// The room this column stands for, i.e. the home room of the class being rendered. A lesson
+        /// taught somewhere else says so in the cell — see <see cref="GetLessonLabels"/>.
+        /// </param>
+        private string GetClassCellText(
+            Schedule schedule, Class classEntity, string columnRoom, DayOfWeek day, int period)
         {
-            string lessons = GetLessonCellText(schedule, classEntity.Id, day, period);
+            string lessons = GetLessonCellText(schedule, classEntity.Id, columnRoom, day, period);
             if (lessons.Length > 0)
             {
                 return lessons;
@@ -524,16 +529,54 @@ namespace ProiectOrarV2.Algorithm
                 : BlockedHourExport.FormatBlockName(shownBlock.Reason, _translations);
         }
 
-        private string GetLessonCellText(Schedule schedule, int classId, DayOfWeek day, int period)
+        private string GetLessonCellText(
+            Schedule schedule, int classId, string columnRoom, DayOfWeek day, int period)
         {
-            var subjectCodes = schedule.TimeSlots
+            var labels = schedule.TimeSlots
                 .Where(timeSlot => timeSlot.ClassId == classId && timeSlot.Day == day && timeSlot.Hour == period)
-                .Select(timeSlot => timeSlot.ClassSubject.Subject.Name)
-                .Distinct()
-                .OrderBy(name => name)
+                .SelectMany(timeSlot => GetLessonLabels(timeSlot, columnRoom))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            return string.Join(" / ", subjectCodes);
+            return string.Join(" / ", labels);
+        }
+
+        /// <summary>
+        /// What one lesson reads as in its class's column: the subject code, and <b>the room stuck
+        /// straight onto it</b> when the lesson is not taught in the room the column stands for —
+        /// <c>IST</c> in the class's own room, <c>ISTsport</c> when that hour is in <c>sport</c>. The
+        /// grid is keyed by class, so a lesson held elsewhere would otherwise be indistinguishable
+        /// from one held in the column's room, and only the <c>Obs:</c> note under the grid hinted at
+        /// it (and only for the German groups).
+        /// <para>
+        /// A room is a <b>string</b>, never a number: <c>sport</c>, <c>L2</c> and <c>25</c> are all
+        /// just room names, and nothing here parses or sorts them numerically. Rooms come from the
+        /// catalog through <see cref="ClassroomHelper.GetOccupiedRooms"/>, so an assignment the
+        /// workbook gives no <c>Sali</c> entry marks nothing rather than printing the synthetic
+        /// <c>"Room …"</c> label a placed lesson is stamped with. An assignment naming several rooms
+        /// (a split taught in two at once) yields one label per room, joined like any two lessons
+        /// sharing a cell: <c>FR14 / FR16</c>.
+        /// </para>
+        /// </summary>
+        private static IEnumerable<string> GetLessonLabels(TimeSlot timeSlot, string columnRoom)
+        {
+            string subject = timeSlot.ClassSubject.Subject.Name;
+            var awayRooms = ClassroomHelper
+                .GetOccupiedRooms(timeSlot.ClassSubject)
+                .Where(room => !ClassroomHelper.RoomEquals(room, columnRoom))
+                .ToList();
+
+            if (awayRooms.Count == 0)
+            {
+                yield return subject;
+                yield break;
+            }
+
+            foreach (string room in awayRooms)
+            {
+                yield return subject + room;
+            }
         }
 
         /// <summary>

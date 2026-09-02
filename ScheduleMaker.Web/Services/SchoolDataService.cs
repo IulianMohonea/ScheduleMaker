@@ -645,8 +645,23 @@ namespace ScheduleMaker.Web.Services
 
         // --- Data sources ----------------------------------------------------------------
 
-        /// <summary>Replace the active profile's data with the contents of an uploaded workbook.</summary>
-        public async Task ImportFromExcelAsync(Stream stream, string fileName)
+        /// <summary>
+        /// Load an uploaded workbook as the active dataset.
+        /// <para>
+        /// <b>The profile that was active is left saved exactly as it is.</b> A workbook lands in a
+        /// brand-new profile named after the file, and that one becomes active — so an import can
+        /// never overwrite a catalog someone has been editing, and switching back to the old profile
+        /// is all it takes to get it whole again. This mirrors
+        /// <see cref="ImportProfileFromBundle"/>, which has always been additive.
+        /// </para>
+        /// <para>
+        /// The one exception is an <b>empty</b> active profile: it has nothing to preserve, so the
+        /// workbook fills it in place rather than leaving a stray empty profile behind. That keeps
+        /// the first import after a fresh start — by far the common one — a single profile.
+        /// </para>
+        /// </summary>
+        /// <returns>Which profile the workbook went into, and whether that profile is new.</returns>
+        public async Task<ExcelImportOutcome> ImportFromExcelAsync(Stream stream, string fileName)
         {
             // GetData reads from a file path, so spool the upload to a temp file first.
             string extension = Path.GetExtension(fileName);
@@ -661,9 +676,29 @@ namespace ScheduleMaker.Web.Services
 
                 var loaded = new GetData(tempPath);
                 SortData(loaded);
+
+                ExcelImportOutcome outcome;
                 lock (_gate)
                 {
                     EnsureInitializedLocked();
+
+                    // Read before anything is replaced: whether there is a catalog worth keeping is
+                    // the whole decision.
+                    bool intoNewProfile = !IsCatalogEmpty(_data!);
+                    if (intoNewProfile)
+                    {
+                        // Nothing is written to the outgoing profile — every edit was already
+                        // persisted as it was made, so it is saved by simply being left alone.
+                        var created = _repo.CreateProfileWithUniqueName(
+                            Path.GetFileNameWithoutExtension(fileName));
+                        _profiles = _repo.ListProfiles();
+                        _activeProfileId = created.Id;
+
+                        // A fresh profile starts on fresh run state; the outgoing profile keeps its
+                        // own, schedule included.
+                        _runState = new ProfileRunState();
+                    }
+
                     _data = loaded;
                     SourcePath = fileName;
                     UsingExcel = true;
@@ -675,9 +710,11 @@ namespace ScheduleMaker.Web.Services
                     ResetScheduleRunState();
                     PersistData();
                     _repo.SaveRunState(_activeProfileId, _runState);
+                    outcome = new ExcelImportOutcome(intoNewProfile, ActiveProfileName);
                 }
 
                 RaiseChanged();
+                return outcome;
             }
             finally
             {
@@ -687,6 +724,13 @@ namespace ScheduleMaker.Web.Services
                 }
             }
         }
+
+        /// <summary>
+        /// Whether a catalog holds nothing worth preserving. The same three counts
+        /// <see cref="LoadActive"/> calls a profile empty by.
+        /// </summary>
+        private static bool IsCatalogEmpty(GetData data) =>
+            data.Teachers.Count == 0 && data.Classes.Count == 0 && data.Subjects.Count == 0;
 
         /// <summary>Empty the active profile (catalog and schedule).</summary>
         public void Clean()

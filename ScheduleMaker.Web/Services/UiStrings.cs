@@ -161,6 +161,16 @@ namespace ScheduleMaker.Web.Services
             ["data.loadedFromFile"] = (
                 "S-au încărcat {0} profesori, {1} clase și {2} materii din {3}.",
                 "Loaded {0} teachers, {1} classes, {2} subjects from {3}."),
+            ["data.loadedIntoNewProfile"] = (
+                "S-au încărcat {0} profesori, {1} clase și {2} materii din {3} în profilul nou " +
+                "'{4}'. Profilul de dinainte a rămas salvat neatins — comută pe el ca să revii.",
+                "Loaded {0} teachers, {1} classes, {2} subjects from {3} into the new profile " +
+                "'{4}'. The profile you were on is left saved untouched — switch back to it to return."),
+            ["data.importKeepsProfiles"] = (
+                "Importul nu suprascrie nimic: fișierul intră într-un profil nou, numit după el, iar " +
+                "profilul curent rămâne salvat. Doar un profil gol este completat pe loc.",
+                "An import overwrites nothing: the workbook goes into a new profile named after it " +
+                "and the current profile stays saved. Only an empty profile is filled in place."),
             ["data.cleaned"] = ("Datele au fost șterse. Modelul este acum gol.", "Data cleared. The model is now empty."),
             ["data.importFailed"] = ("Importul a eșuat: {0}", "Import failed: {0}"),
 

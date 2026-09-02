@@ -334,6 +334,88 @@ public class UnireaCsvExportTests
         Assert.DoesNotContain(classMonday.Rows, row => row.Kind == UnireaRowKind.Note);
     }
 
+    // --- A lesson taught outside its class's own room -----------------------------------------
+    // The grid is keyed by class, one column per room, so an hour held somewhere else used to be
+    // indistinguishable from one held in the column's room. It now carries the room on the subject.
+
+    /// <summary>
+    /// Pins 5A's column to room 15 before an away-room lesson is added. The home room is the room
+    /// most of a class's *scheduled* hours are in, and the fixture gives 5A a single hour — so one
+    /// two-room lesson would otherwise outvote it and the column would move to the very room the
+    /// test is calling "away".
+    /// </summary>
+    private static void PinHomeRoomTo15(Schedule schedule, List<Class> classes)
+    {
+        var mathematics = classes[0].ClassSubjects[0];
+        schedule.TimeSlots.Add(Domain.Slot(20, mathematics, DayOfWeek.Tuesday, 0, "15"));
+        schedule.TimeSlots.Add(Domain.Slot(21, mathematics, DayOfWeek.Wednesday, 0, "15"));
+    }
+
+    /// <summary>The morning block's row for one ringing time, in the class's only column.</summary>
+    private static string MorningCell(Schedule schedule, List<Class> classes, string clockLabel)
+    {
+        var monday = new UnireaScheduleLayout(Settings)
+            .Build(schedule, classes)
+            .First(sheet => sheet.Name == "Elevi_Luni");
+
+        // First match: the morning block is written above the afternoon one, and both can cover the
+        // same clock hour.
+        return monday.Rows
+            .First(row => row.Kind == UnireaRowKind.Lesson && row.Cells[0] == clockLabel)
+            .Cells[1];
+    }
+
+    [Fact]
+    public void ALessonOutsideTheColumnsRoomCarriesThatRoomOnItsSubject()
+    {
+        var (schedule, classes) = BuildFixture();
+        PinHomeRoomTo15(schedule, classes);
+        // 5A's column is room 15; sport is held in the gym, whose id is a name rather than a number
+        // — a room is a string everywhere, so "sport" is as good an id as "15".
+        var sport = Domain.Assignment(
+            4, classes[0], Domain.Subject(4, "IST"), Domain.Teacher(3, "MARIN ANA"),
+            preferredClassroom: "sport");
+        schedule.TimeSlots.Add(Domain.Slot(10, sport, DayOfWeek.Monday, 1, "sport"));
+
+        Assert.Equal("ISTsport", MorningCell(schedule, classes, "09:00"));
+    }
+
+    [Fact]
+    public void ALessonInTheColumnsOwnRoomIsJustItsSubject()
+    {
+        var (schedule, classes) = BuildFixture();
+        // Said out loud this time — the fixture's assignment carries no room at all, and this is the
+        // case where it names exactly the room its column stands for.
+        classes[0].ClassSubjects[0].PreferredClassroom = "15";
+
+        Assert.Equal("MAT", MorningCell(schedule, classes, "08:00"));
+    }
+
+    [Fact]
+    public void AnAssignmentTheWorkbookGivesNoRoomIsNotMarked()
+    {
+        // The synthetic "Room 905" label a placed lesson is stamped with is not a room anyone named,
+        // so it must not end up glued to a subject code.
+        var (schedule, classes) = BuildFixture();
+
+        Assert.Equal("MAT", MorningCell(schedule, classes, "08:00"));
+    }
+
+    [Fact]
+    public void AnAssignmentNamingTwoRoomsMarksEachOfThem()
+    {
+        var (schedule, classes) = BuildFixture();
+        PinHomeRoomTo15(schedule, classes);
+        // A split taught in two rooms at once: one label per room, joined like any two lessons
+        // sharing a cell.
+        var french = Domain.Assignment(
+            5, classes[0], Domain.Subject(5, "FR"), Domain.Teacher(4, "DUMITRU ION"),
+            preferredClassroom: "14, 16");
+        schedule.TimeSlots.Add(Domain.Slot(11, french, DayOfWeek.Monday, 1, "14, 16"));
+
+        Assert.Equal("FR14 / FR16", MorningCell(schedule, classes, "09:00"));
+    }
+
     [Fact]
     public void ATeacherEarnsARowOnlyWhenTheyHaveSomethingToPrint()
     {

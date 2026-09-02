@@ -45,6 +45,23 @@ namespace ScheduleMaker.Web.Data
             return profile;
         }
 
+        /// <summary>
+        /// Create a profile under a name that may well be taken already — a workbook's file name,
+        /// say — deduplicated exactly the way a profile-file import is ("Date_Reale" becomes
+        /// "Date_Reale (2)"). <see cref="CreateProfile"/> keeps the name it is handed, because there
+        /// the user typed it and silently renaming it would be a surprise.
+        /// </summary>
+        public DataProfileEntity CreateProfileWithUniqueName(string? requestedName)
+        {
+            string name;
+            using (var db = _contextFactory.CreateDbContext())
+            {
+                name = UniqueName(db, requestedName);
+            }
+
+            return CreateProfile(name);
+        }
+
         public void RenameProfile(int profileId, string name)
         {
             using var db = _contextFactory.CreateDbContext();

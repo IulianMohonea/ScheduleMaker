@@ -34,6 +34,7 @@
 
 <div class="panel">
     <h3>@Prefs.T("data.importReset")</h3>
+    <p class="list-warn">@Prefs.T("data.importKeepsProfiles")</p>
     <div class="controls">
         <div class="field">
             <label for="excelUpload">@Prefs.T("data.excelFile")</label>
@@ -143,13 +144,24 @@
         {
             // 20 MB ceiling is well above any realistic timetable workbook.
             await using var stream = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
-            await DataService.ImportFromExcelAsync(stream, e.File.Name);
-            _message = Prefs.T(
-                "data.loadedFromFile",
-                DataService.Data.Teachers.Count,
-                DataService.Data.Classes.Count,
-                DataService.Data.Subjects.Count,
-                e.File.Name);
+            var outcome = await DataService.ImportFromExcelAsync(stream, e.File.Name);
+
+            // Name the profile only when a new one was made, so the common first import after a
+            // fresh start reads exactly as it always did.
+            _message = outcome.CreatedProfile
+                ? Prefs.T(
+                    "data.loadedIntoNewProfile",
+                    DataService.Data.Teachers.Count,
+                    DataService.Data.Classes.Count,
+                    DataService.Data.Subjects.Count,
+                    e.File.Name,
+                    outcome.ProfileName)
+                : Prefs.T(
+                    "data.loadedFromFile",
+                    DataService.Data.Teachers.Count,
+                    DataService.Data.Classes.Count,
+                    DataService.Data.Subjects.Count,
+                    e.File.Name);
         }
         catch (Exception ex)
         {
