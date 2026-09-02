@@ -150,7 +150,8 @@ internal static class Domain
         Teacher teacher,
         int hoursPerWeek = 1,
         string? parallelGroupId = null,
-        string? sharedLessonGroupId = null)
+        string? sharedLessonGroupId = null,
+        string? preferredClassroom = null)
     {
         var assignment = new ClassSubject
         {
@@ -164,6 +165,7 @@ internal static class Domain
             NumberOfHoursPerWeek = hoursPerWeek,
             ParallelGroupId = parallelGroupId,
             SharedLessonGroupId = sharedLessonGroupId,
+            PreferredClassroom = preferredClassroom,
         };
 
         classEntity.ClassSubjects.Add(assignment);

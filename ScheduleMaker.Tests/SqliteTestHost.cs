@@ -45,6 +45,8 @@ internal sealed class SqliteTestHost : IDisposable
 
     public ScheduleGenerationService Generation => _provider.GetRequiredService<ScheduleGenerationService>();
 
+    public ScheduleStateService State => _provider.GetRequiredService<ScheduleStateService>();
+
     public void Dispose()
     {
         _provider.Dispose();

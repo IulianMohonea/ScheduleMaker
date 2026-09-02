@@ -1,3 +1,4 @@
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
@@ -92,16 +93,18 @@ namespace ScheduleMaker.Web.Services
         /// </param>
         /// <returns>
         /// On failure, <c>Error</c> is a <see cref="UiStrings"/> key rather than a sentence — this
-        /// service is a singleton shared by every tab, so the language belongs to the page.
+        /// service is a singleton shared by every tab, so the language belongs to the page — and
+        /// <c>ErrorArgs</c> are the names to format into it (<c>{0}</c>, <c>{1}</c>, …) for the
+        /// refusals that have something to point at, such as the room and the class holding it.
         /// </returns>
-        public (bool Ok, string? Error) CanPlace(
+        public (bool Ok, string? Error, string[]? ErrorArgs) CanPlace(
             ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings,
             int? ignoreTimeSlotId = null)
         {
             int period = clockHour - settings.GetStartingHour(classSubject.Class);
             if (period < 0 || period >= settings.GetScheduleWindowPeriods(classSubject.Class))
             {
-                return (false, "place.err.outsideShift");
+                return (false, "place.err.outsideShift", null);
             }
 
             // Hours somebody blocked. Checked here as well as in the solver, so a blocked cell
@@ -112,12 +115,12 @@ namespace ScheduleMaker.Web.Services
             var restrictions = new TeacherRestrictionHelper(settings);
             if (restrictions.GetClassBlockViolation(classSubject.Class, day, period) != null)
             {
-                return (false, "place.err.classBlocked");
+                return (false, "place.err.classBlocked", null);
             }
 
             if (restrictions.GetRestrictionViolation(classSubject, day, period) != null)
             {
-                return (false, "place.err.teacherBlocked");
+                return (false, "place.err.teacherBlocked", null);
             }
 
             var slots = Current?.TimeSlots;
@@ -130,7 +133,7 @@ namespace ScheduleMaker.Web.Services
                     settings.GetClockHour(ts.Class, ts.Hour) == clockHour);
                 if (teacherBusy)
                 {
-                    return (false, "place.err.teacherBusy");
+                    return (false, "place.err.teacherBusy", null);
                 }
 
                 bool classBusy = slots.Any(ts =>
@@ -138,19 +141,35 @@ namespace ScheduleMaker.Web.Services
                     ts.ClassId == classSubject.ClassId && ts.Day == day && ts.Hour == period);
                 if (classBusy)
                 {
-                    return (false, "place.err.classBusy");
+                    return (false, "place.err.classBusy", null);
+                }
+
+                // A classroom is a resource like the teacher: whichever board the lesson is being
+                // placed from, another class already in the room it is taught in refuses it. Rooms
+                // come from the catalog (the workbook's Sali column) via the same authority the
+                // engines book them with, and a lesson taught to several classes at once shares its
+                // room with itself.
+                var occupant = ClassroomHelper.FindOccupant(
+                    slots, classSubject, day, clockHour, settings, ignoreTimeSlotId);
+                if (occupant is not null)
+                {
+                    return (false, "place.err.classroomBusy", new[]
+                    {
+                        occupant.Room,
+                        occupant.TimeSlot.Class.Name,
+                    });
                 }
             }
 
-            return (true, null);
+            return (true, null, null);
         }
 
-        public (bool Ok, string? Error) Place(
+        public (bool Ok, string? Error, string[]? ErrorArgs) Place(
             ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings)
         {
             if (Current is null)
             {
-                return (false, "place.err.noSchedule");
+                return (false, "place.err.noSchedule", null);
             }
 
             var check = CanPlace(classSubject, day, clockHour, settings);
@@ -170,11 +189,13 @@ namespace ScheduleMaker.Web.Services
                 ClassSubject = classSubject,
                 Day = day,
                 Hour = period,
-                Classroom = classSubject.PreferredClassroom ?? string.Empty,
+                // The same label the engines stamp, so a hand-placed lesson lands in the classroom
+                // perspective and the room-centric exports exactly like a generated one.
+                Classroom = ClassroomHelper.ResolveLabel(classSubject),
             });
 
             _dataService.PersistSchedule(Current, Settings, Label);
-            return (true, null);
+            return (true, null, null);
         }
 
         /// <summary>
@@ -183,20 +204,20 @@ namespace ScheduleMaker.Web.Services
         /// <see cref="CanPlace"/> rules but excludes the slot itself, and leaves the schedule
         /// untouched when the move is refused.
         /// </summary>
-        public (bool Ok, string? Error) MoveSlot(
+        public (bool Ok, string? Error, string[]? ErrorArgs) MoveSlot(
             int timeSlotId, DayOfWeek day, int clockHour, SchoolSettings settings)
         {
             var slot = Current?.TimeSlots.FirstOrDefault(ts => ts.Id == timeSlotId);
             if (slot is null)
             {
-                return (false, "place.err.noSchedule");
+                return (false, "place.err.noSchedule", null);
             }
 
             int period = clockHour - settings.GetStartingHour(slot.Class);
             if (slot.Day == day && slot.Hour == period)
             {
                 // Dropped back where it already was.
-                return (true, null);
+                return (true, null, null);
             }
 
             var check = CanPlace(slot.ClassSubject, day, clockHour, settings, timeSlotId);
@@ -208,7 +229,7 @@ namespace ScheduleMaker.Web.Services
             slot.Day = day;
             slot.Hour = period;
             _dataService.PersistSchedule(Current, Settings, Label);
-            return (true, null);
+            return (true, null, null);
         }
 
         public void RemoveSlot(int timeSlotId)

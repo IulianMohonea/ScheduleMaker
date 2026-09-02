@@ -1,4 +1,5 @@
 using Google.OrTools.Sat;
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
@@ -62,9 +63,22 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             // this class-subject at this exact cell. Used to enforce HARD pins from OrarFix.
             var classSubjectCellTerms = new Dictionary<(int ClassSubjectId, int Day, int Period), List<BoolVar>>();
 
-            // Room occupancy keyed by (home room, day, absolute clock period): one shared timeline
-            // per physical room across both shifts, so morning/afternoon overlap is detected.
+            // Room occupancy keyed by (room, day, absolute clock period): one shared timeline per
+            // physical room, so any two classes that would be in it at the same time collide. Two
+            // kinds of claim land here — a class holds its home room for every hour it is taught,
+            // and a lesson holds every *other* room its assignment declares (the labs, the language
+            // rooms). Rooms are upper-cased into the key because the catalog's spelling is not
+            // authoritative; ClassroomHelper compares them the same way.
             var roomCellTerms = new Dictionary<(string Room, int Day, int ClockPeriod), List<BoolVar>>();
+
+            // One claim variable per (room, cell, *room owner*), where the owner is the combined
+            // lesson a lesson belongs to or else its class — exactly who ClassroomHelper says may
+            // share a room. Everything that owner puts in that room at that hour raises this one
+            // claim, so a class's own parallel groups and the classes of one combined lesson never
+            // collide with each other, while two different owners do. The claim is only ever forced
+            // *up* (placement ⇒ claim) and appears only in "≤ 1" sums, so it can never rule out a
+            // placement the room rule allows.
+            var roomClaimVars = new Dictionary<(string Room, int Day, int ClockPeriod, string Owner), BoolVar>();
 
             var objectiveVars = new List<LinearExpr>();
             var objectiveCoeffs = new List<long>();
@@ -112,6 +126,25 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                             foreach (var classSubject in block.ClassSubjects)
                             {
                                 Add(classSubjectCellTerms, (classSubject.Id, dayIndex, period), variable);
+
+                                // Every room this lesson declares beyond its class's home room: the
+                                // lab or the language room it is actually taught in, which another
+                                // class may declare too. The home room is skipped because the class
+                                // occupancy variable in section 2 already claims it — claiming it
+                                // here as well would make the class collide with its own lesson.
+                                homeRoomByClass.TryGetValue(classSubject.ClassId, out string? lessonHomeRoom);
+                                foreach (string room in ClassroomHelper.GetOccupiedRooms(classSubject))
+                                {
+                                    if (ClassroomHelper.RoomEquals(room, lessonHomeRoom))
+                                    {
+                                        continue;
+                                    }
+
+                                    var claim = GetRoomClaim(
+                                        model, roomCellTerms, roomClaimVars,
+                                        RoomKey(room), dayIndex, period, RoomOwnerKey(classSubject));
+                                    model.AddImplication(variable, claim);
+                                }
                             }
 
                             lateCoefficient += HardSubjectLatePenalty(block, period);
@@ -197,7 +230,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                         // cross-shift clock timeline.
                         if (!string.IsNullOrEmpty(homeRoom))
                         {
-                            Add(roomCellTerms, (homeRoom, dayIndex, period), occupancyVar);
+                            Add(roomCellTerms, (RoomKey(homeRoom), dayIndex, period), occupancyVar);
                         }
                     }
 
@@ -219,6 +252,10 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             }
 
             // --- 2b. Shared classroom: at most one class in a room at any clock hour. ---
+            // Covers both claim kinds gathered above: home rooms (a morning class and the afternoon
+            // class that reuses its room) and the extra rooms lessons declare (one German group in
+            // room 41 at a time, one class in the lab at a time). Two classes taught *together* are
+            // one block placement and therefore one term, so a combined lesson is never a clash.
             foreach (var entry in roomCellTerms)
             {
                 if (entry.Value.Count > 1)
@@ -439,22 +476,11 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             return homeRooms;
         }
 
-        private static IEnumerable<string> SplitRooms(string? rooms)
-        {
-            if (string.IsNullOrWhiteSpace(rooms))
-            {
-                yield break;
-            }
+        private static IEnumerable<string> SplitRooms(string? rooms) => ClassroomHelper.SplitRooms(rooms);
 
-            foreach (var part in rooms.Split(new[] { ',', ';', '/' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string trimmed = part.Trim();
-                if (trimmed.Length > 0)
-                {
-                    yield return trimmed;
-                }
-            }
-        }
+        // One shared spelling for a room, so the home-room claims and the per-lesson claims land
+        // on the same key.
+        private static string RoomKey(string room) => room.ToUpperInvariant();
 
         private static void AddTeacherGapTerms(
             CpModel model,
@@ -541,6 +567,38 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             }
 
             list.Add(variable);
+        }
+
+        // The room claim of one owner at one cell, created (and added to the room's "≤ 1" sum) the
+        // first time that owner needs it.
+        private static BoolVar GetRoomClaim(
+            CpModel model,
+            Dictionary<(string Room, int Day, int ClockPeriod), List<BoolVar>> roomCellTerms,
+            Dictionary<(string Room, int Day, int ClockPeriod, string Owner), BoolVar> roomClaimVars,
+            string room,
+            int dayIndex,
+            int period,
+            string owner)
+        {
+            var key = (room, dayIndex, period, owner);
+            if (roomClaimVars.TryGetValue(key, out var claim))
+            {
+                return claim;
+            }
+
+            claim = model.NewBoolVar($"room_{room}_d{dayIndex}_p{period}_{owner}");
+            roomClaimVars[key] = claim;
+            Add(roomCellTerms, (room, dayIndex, period), claim);
+            return claim;
+        }
+
+        // Who holds a room: the combined lesson a lesson belongs to, else its class. Mirrors
+        // ClassroomHelper.MayShareRoom — two lessons with the same owner share one claim.
+        private static string RoomOwnerKey(ClassSubject classSubject)
+        {
+            return string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId)
+                ? $"c{classSubject.ClassId}"
+                : $"s{classSubject.SharedLessonGroupId}";
         }
 
         private static void AddCell<TKey>(

@@ -82,7 +82,6 @@ namespace ScheduleMaker.Web.Services
             ["nav.schedule"] = ("Orar", "Schedule"),
             ["nav.profiles"] = ("Profiluri", "Profiles"),
             ["nav.overview"] = ("Import / Sumar", "Import / Overview"),
-            ["nav.hours"] = ("Ziua de școală", "School day"),
             ["nav.teachers"] = ("Profesori", "Teachers"),
             ["nav.classes"] = ("Clase", "Classes"),
             ["nav.subjects"] = ("Materii", "Subjects"),
@@ -271,43 +270,12 @@ namespace ScheduleMaker.Web.Services
                 "'{0}' a fost șters. Profilul activ este acum '{1}'.",
                 "Deleted '{0}'. Active profile is now '{1}'."),
 
-            // ---- School day (settings, read-only) ----
-            ["hours.intro"] = (
-                "Ziua de școală, așa cum este folosită la generare. Nu se mai împarte în ture cu ore " +
-                "de start diferite: toate clasele pornesc de la aceeași primă oră, iar cine ajunge " +
-                "mai târziu este decis de săli și de profesori, nu de o tură.",
-                "The school day as generation uses it. It is no longer split into shifts with " +
-                "different start times: every class shares the same first hour, and who ends up late " +
-                "is decided by the rooms and the teachers rather than by a shift."),
-            ["hours.schoolDay"] = ("Ziua de școală", "The school day"),
-            ["hours.firstLesson"] = ("Prima oră începe la", "First lesson starts at"),
-            ["hours.lastLesson"] = ("Ultima oră începe cel târziu la", "Last lesson starts no later than"),
-            ["hours.periodsPerDay"] = ("Ore pe zi", "Periods per day"),
-            ["hours.fixedNote"] = (
-                "Aceste două capete sunt fixate în UnireaSettings.json (StartingHour, StartingMinute, " +
-                "LastStartingHour) și nu se editează din aplicație.",
-                "Both ends are fixed in UnireaSettings.json (StartingHour, StartingMinute, " +
-                "LastStartingHour) and are not editable from the app."),
-            ["hours.noLimitsNote"] = (
-                "Nu există limită de ore pe zi nici pe clasă, nici pe materie — singura margine este " +
-                "ziua de mai sus. Poți pune o limită pentru o clasă sau o materie în paginile lor.",
-                "There is no per-class or per-subject daily hour limit — the day above is the only " +
-                "bound. You can still set one for a class or a subject on their own pages."),
-            ["hours.preview"] = ("Cum arată orele", "How the lessons fall"),
-            ["hours.previewDay"] = ("Ziua: {0}", "The day: {0}"),
-            ["hours.periodNote"] = (
-                "Orele durează 60 de minute și se succed fără pauză — minutul mută toată ziua, nu " +
-                "schimbă ce poate plasa algoritmul.",
-                "Lessons are 60 minutes and run back to back — the minute shifts the whole day, it " +
-                "does not change what the algorithm may place."),
-
             // ---- Generate ----
             ["generate.title"] = ("Generează orarul", "Generate schedule"),
             ["generate.settingsProfile"] = ("Profil de setări", "Settings profile"),
             ["generate.effectiveDay"] = (
                 "Generarea folosește ziua {0}-{1} ({2} ore pe zi).",
                 "Generation uses the {0}-{1} day ({2} periods per day)."),
-            ["generate.editHours"] = ("Vezi ziua de școală →", "See the school day →"),
             ["generate.algorithm"] = ("Algoritm", "Algorithm"),
             ["generate.excelFormat"] = ("Format Excel", "Excel format"),
             ["generate.exportToExcel"] = ("Exportă în Excel", "Export to Excel"),
@@ -480,6 +448,9 @@ namespace ScheduleMaker.Web.Services
             ["place.err.classBlocked"] = (
                 "Clasa are ora blocată atunci.",
                 "The class has that hour blocked."),
+            ["place.err.classroomBusy"] = (
+                "Sala {0} este ocupată de clasa {1} atunci.",
+                "Classroom {0} is taken by {1} then."),
         };
     }
 }

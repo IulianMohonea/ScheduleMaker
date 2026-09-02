@@ -33,7 +33,7 @@ An MRV (most-constrained-variable-first) depth-first search with chronological b
 3. Build the `ClassDailyLoadPlan` and blocks.
 4. Search once deterministically (`maximumSchedules == 1`), or run repeated randomized attempts deduped by a schedule fingerprint (`classId:day:hour:classSubjectId:teacherId:classroom | …`). `GenerateBestMany` grades every unique candidate with `ScheduleGrader` and keeps a bounded best-list (evicting the worst by `TotalScore`, then discovery order); attempts are capped at `max(candidatePoolSize × 2, maximumSchedules)`.
 5. `BuildSchedule` — sorts slots, runs `GetConflicts` + `GetDailyLoadConflicts` + `GetClassScheduleHoleConflicts`, sets `IsValid` and `Score = conflicts.Count`.
-6. Classroom assignment: `PreferredClassroom` → else `"Room {SharedLessonGroupId}"` → else `"Room {classId*100 + subjectId}"`.
+6. Classroom assignment — `ClassroomHelper.ResolveLabel`, the one authority both engines stamp lessons with: `PreferredClassroom` → else `"Room {SharedLessonGroupId}"` → else `"Room {classId*100 + subjectId}"`. The synthetic labels are **display only**; room *occupancy* is read from `PreferredClassroom` alone (see § 2.3).
 
 ### 2.2 The grid and the "early-first" bias — `SchedulingGrid`
 
@@ -49,7 +49,9 @@ GetPlacementScore(p) => dayIndex * 100 + p.StartHour; // lower = earlier = prefe
 
 ### 2.3 Hard constraints during search — `SchedulePlacementContext.CanPlace`
 
-Rejects a placement when any of: weekly hours would be exceeded (per member assignment); `Subject.MaxHoursPerDay` exceeded that day (**skipped when the subject has no limit** — matched with `is int`, since a direct `>` against the nullable would silently be `false`); the **daily load plan target** would be exceeded (the plan is a hard cap); the teacher can't teach any covered period (`TeacherRestrictionHelper.CanTeach`); the class cell is occupied (per period); the teacher is occupied **at that clock hour** (`BuildTeacherSlotKey` uses `teacherId:day:clockHour`).
+Rejects a placement when any of: weekly hours would be exceeded (per member assignment); `Subject.MaxHoursPerDay` exceeded that day (**skipped when the subject has no limit** — matched with `is int`, since a direct `>` against the nullable would silently be `false`); the **daily load plan target** would be exceeded (the plan is a hard cap); the teacher can't teach any covered period (`TeacherRestrictionHelper.CanTeach`); the class cell is occupied (per period); the teacher is occupied **at that clock hour** (`BuildTeacherSlotKey` uses `teacherId:day:clockHour`); a **room** the placement needs is occupied at that clock hour (`BuildRoomSlotKey` uses `ROOM:day:clockHour`).
+
+> **Rooms** come from `ClassroomHelper.GetOccupiedRooms` — every room in the assignment's `PreferredClassroom` list, nothing at all when the catalog names none — and are keyed on the clock timeline like teachers, a room belonging to no class. A block's own members are never checked against each other: everything in one block is placed as one lesson, which is exactly the combined-lesson / parallel-group case that is *allowed* to share a room. `Place`/`Undo` add and remove the same deduped key set, and it rides in the search checkpoint alongside the class and teacher sets.
 
 > ⚠️ **Two constraints are commented out** ("Temporarily relaxed for real-data schedulability testing"): `KeepsClassDayCompact` (the no-holes-in-a-class-day rule) and `KeepsSplitLessonAtDayBoundary`. Consequence: the search can produce holey class days that post-hoc `GetClassScheduleHoleConflicts` then flags, flipping the schedule to `IsValid == false` — which the console flow reports as "input restrictions cannot be satisfied". The no-holes rule is currently **validated, never enforced**, in this engine.
 
@@ -104,7 +106,9 @@ One boolean per feasible block start: `s_b{block}_d{day}_p{start}`, created only
 3. **Class occupancy**: per class/day/period, covering variables are grouped into *units* by `ParallelKeyForClass` (parallel-split members share a unit), each unit ORed into an indicator, and `occupancy == Σ units` with `occupancy` a `BoolVar` — that equality *is* the class no-double-booking rule while a co-taught parallel cell counts as one hour.
 4. **Exact daily load**: `Σ occupancy over the day == ClassDailyLoadPlan.GetTargetHours(class, day)`.
 5. **No holes** — one flavour for every class: a **floating day start** (rising-edge variables, `Σ edges ≤ 1` = one contiguous run that may begin late), with each late-start period penalised by `AfternoonLateStartPenaltyPerPeriod` (10) in the objective, so a day starts as early as the rooms allow. Morning-flagged classes used to instead get a monotone prefix pinned to period 0; with one shared first hour that would put every class in the building at 07:30 and no two of them could share a room, so the floating start — previously the afternoon-only rule — is what makes room sharing possible at all.
-6. **Shared classroom**: each class's home room is computed from `PreferredClassroom` weights; `Σ occupancies per (room, day, period) ≤ 1` — two classes sharing a home room cannot overlap. **This is what decides who is taught late**, now that no shift start does. (The per-class clock offset that used to map a shift's local periods onto the shared timeline is gone: one first hour means the period index already *is* the clock period.)
+6. **Shared classroom**: `Σ claims per (room, day, period) ≤ 1`, over **two kinds of claim**. (a) Each class's home room — the most-weighted room across its assignments' `PreferredClassroom` — is claimed by the class's occupancy variable for every hour it is taught, so two classes sharing a home room cannot overlap. **This is what decides who is taught late**, now that no shift start does. (b) Every *other* room a lesson declares (the labs and the language rooms a class leaves its home room for, which other classes declare too) is claimed through **one `BoolVar` per (room, cell, room owner)**, where the owner is the combined lesson (`SharedLessonGroupId`) a lesson belongs to or else its class — the same "who may share a room" rule `ClassroomHelper.MayShareRoom` states. Each covering placement implies its owner's claim (`placement ⇒ claim`), so a class's two parallel groups and the classes of one combined lesson raise a single term and can share the room, while two different owners cannot. A lesson's own home room is skipped in (b) because (a) already claims it — claiming it twice would make a class collide with its own lesson. The claim is only forced *up* and appears only in `≤ 1` sums, so it can never forbid what the room rule allows. (The per-class clock offset that used to map a shift's local periods onto the shared timeline is gone: one first hour means the period index already *is* the clock period.)
+
+   > The model is deliberately **stricter than the validator** here: (a) holds a class's home room for every hour it is taught, including the hours it is off in a lab, while `Schedule.GetConflicts` only compares the rooms each lesson declares. Strict-superset is the safe direction — a solved timetable always passes the validator's classroom check — but it is also why room data that sends a class out of its home room a lot makes the model harder. With real data the load-bearing case is **room 41**: ~20 (class, subject) pairs declare it for `GER`, so every German group that is not one combined lesson needs its own hour there.
 7. **Subject daily maximum**: `Σ (var × Length) ≤ Subject.MaxHoursPerDay` per (classSubject, day) — **no constraint is added at all** when the subject has no limit, which is the default.
 8. **Teacher no-double-booking**: `busy` booleans on the shared day timeline — the period index, which with one first hour for every class *is* the clock period — bound by `Σ terms − busy == 0`. (It used to carry a per-block offset from the teacher's class's shift start, to reconcile two shifts on one timeline.)
 9. **Teacher gaps**: prefix/suffix max variables detect a free period sandwiched between lessons; each gap costs 1 in the objective.
@@ -121,7 +125,7 @@ So OR-Tools *optimizes* what the legacy path can only *grade after the fact*.
 
 ### 3.5 Solution reading
 
-`OrToolsSolutionReader.ReadTimeSlots` emits one `TimeSlot` per member `ClassSubject` per covered period (`TimeSlot.Id` stays 0) and **duplicates `GetClassroom` verbatim** from the legacy engine so exports look identical — a copy-paste coupling to keep in sync.
+`OrToolsSolutionReader.ReadTimeSlots` emits one `TimeSlot` per member `ClassSubject` per covered period (`TimeSlot.Id` stays 0) and stamps the room through `ClassroomHelper.ResolveLabel`, the same call the legacy engine and the web editor's `Place` make, so exports look identical whichever produced the timetable. (This used to be a verbatim copy of the legacy `GetClassroom` — a copy-paste coupling that no longer exists.)
 
 ---
 
@@ -153,6 +157,7 @@ The legacy engine inlines best-N selection (`CollectBestRandomizedScheduledTimeS
 | Fixed pins (OrarFix / manual) | **Ignored** (console/web print a warning) | **HARD constraints** |
 | No-holes rule | Validated post-hoc only (enforcement commented out) | Structural constraint |
 | Late day start (room sharing) | Reachable — the grid offers the whole day, but nothing steers a class earlier | Supported + penalised per period, so days start as early as the rooms allow |
+| Classroom occupancy | HARD — a room a placement needs must be free at that clock hour | HARD — home rooms plus every other room a lesson declares |
 | Teacher gaps / quality | Graded after the fact | In the objective |
 | Multiple distinct schedules | Effectively no (inert randomization) | Yes (no-good cuts) |
 | Runtime | Fast when feasible; 10 M-state budget | Up to 30 s × requested count |
@@ -174,6 +179,7 @@ In practice: **use Google for real data**; Legacy remains useful as the fast det
 | `…/OrToolsBlockBuilder.cs` / `OrToolsBlock.cs` | Blocks + window bounds + parallel keys |
 | `…/OrToolsModelBuilder.cs` | All variables, constraints and the objective |
 | `…/OrToolsScheduleModel.cs` / `OrToolsSolutionReader.cs` | Model container; solution → `TimeSlot`s |
+| `Algorithm/Classrooms/ClassroomHelper.cs` | The room authority: label, occupied rooms, who may share one, clash lookup (both engines, the validator and the web editor) |
 | `Algorithm/ScheduleGrading/*` | `ScheduleGrader`, both scorers, `ScheduleGradingSettings` |
 | `Algorithm/ScheduleSelection/ScheduleCandidateSelector.cs` | Unused standalone best-N selector |
 | `Algorithm/ScheduleGenerator.cs` / `ScheduleAlgorithmFactory.cs` / `IScheduleAlgorithm.cs` | Orchestration |

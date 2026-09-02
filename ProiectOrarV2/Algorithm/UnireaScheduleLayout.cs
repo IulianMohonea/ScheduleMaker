@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Localization;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
@@ -611,27 +612,11 @@ namespace ProiectOrarV2.Algorithm
                 : (periods.Min(), periods.Max());
         }
 
-        private static IEnumerable<string> SplitRooms(string? rooms)
-        {
-            if (string.IsNullOrWhiteSpace(rooms))
-            {
-                yield break;
-            }
+        // Rooms are read exactly as the scheduler books them, so the printed columns and the
+        // occupancy the engines enforce cannot drift apart.
+        private static IEnumerable<string> SplitRooms(string? rooms) => ClassroomHelper.SplitRooms(rooms);
 
-            foreach (var part in rooms.Split(new[] { ',', ';', '/' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string trimmed = part.Trim();
-                if (trimmed.Length > 0)
-                {
-                    yield return trimmed;
-                }
-            }
-        }
-
-        private static bool RoomEquals(string room, string? other)
-        {
-            return !string.IsNullOrEmpty(other) && string.Equals(room, other, StringComparison.OrdinalIgnoreCase);
-        }
+        private static bool RoomEquals(string room, string? other) => ClassroomHelper.RoomEquals(room, other);
 
         private static bool IsGermanSubject(string subjectCode)
         {

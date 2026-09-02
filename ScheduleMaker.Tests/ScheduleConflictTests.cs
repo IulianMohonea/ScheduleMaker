@@ -263,6 +263,126 @@ public class ScheduleConflictTests : IDisposable
         Assert.Contains(schedule.GetConflicts(), text => text.Contains("unavailable on Friday"));
     }
 
+    // --- Classroom conflicts are decided on the CLOCK timeline ---------------------------------
+    // A room belongs to no class, so — exactly like a teacher — two classes in it at the same time
+    // collide. Which rooms a lesson takes up is a catalog fact (the workbook's `Sali` column lands
+    // on the assignment as PreferredClassroom), never the display stamp on the TimeSlot.
+
+    [Fact]
+    public void TwoClassesInOneRoomAtTheSameHourIsAConflict()
+    {
+        var german = Domain.Subject(1, "GER");
+        var first = Domain.Assignment(
+            1, Domain.Class(1, "5A"), german, Domain.Teacher(1, "POP ANA"), preferredClassroom: "41");
+        var second = Domain.Assignment(
+            2, Domain.Class(2, "6A"), german, Domain.Teacher(2, "ION DAN"), preferredClassroom: "41");
+
+        var schedule = ScheduleOf(
+            new[] { first, second },
+            Domain.Slot(1, first, DayOfWeek.Monday, 3),
+            Domain.Slot(2, second, DayOfWeek.Monday, 3));
+
+        var conflict = Assert.Single(schedule.GetConflicts());
+        Assert.Equal("Classroom 41 has multiple classes at Monday 10:00: 5A, 6A", conflict);
+    }
+
+    [Fact]
+    public void TheSameRoomAtDifferentHoursIsFine()
+    {
+        var german = Domain.Subject(1, "GER");
+        var first = Domain.Assignment(
+            1, Domain.Class(1, "5A"), german, Domain.Teacher(1, "POP ANA"), preferredClassroom: "41");
+        var second = Domain.Assignment(
+            2, Domain.Class(2, "6A"), german, Domain.Teacher(2, "ION DAN"), preferredClassroom: "41");
+
+        var schedule = ScheduleOf(
+            new[] { first, second },
+            Domain.Slot(1, first, DayOfWeek.Monday, 3),
+            Domain.Slot(2, second, DayOfWeek.Monday, 4));
+
+        Assert.Empty(schedule.GetConflicts());
+    }
+
+    [Fact]
+    public void ACombinedLessonMayHoldOneRoomForSeveralClasses()
+    {
+        // The whole point of a shared lesson group: one teacher, one room, several classes at once.
+        var teacher = Domain.Teacher(1, "POP ANA");
+        var german = Domain.Subject(1, "GER");
+        var first = Domain.Assignment(
+            1, Domain.Class(1, "9A"), german, teacher,
+            sharedLessonGroupId: "LANG_SHARED_T1", preferredClassroom: "41");
+        var second = Domain.Assignment(
+            2, Domain.Class(2, "9B"), german, teacher,
+            sharedLessonGroupId: "LANG_SHARED_T1", preferredClassroom: "41");
+
+        var schedule = ScheduleOf(
+            new[] { first, second },
+            Domain.Slot(1, first, DayOfWeek.Monday, 3),
+            Domain.Slot(2, second, DayOfWeek.Monday, 3));
+
+        Assert.Empty(schedule.GetConflicts());
+    }
+
+    [Fact]
+    public void OneClassSplitGroupsMayHoldTheirOwnRooms()
+    {
+        // Two lessons of the same class in one cell are one timetable hour (ParallelGroupId), and
+        // whatever rooms they name are that class's own — never a double booking.
+        var classEntity = Domain.Class(1, "9A");
+        var french = Domain.Assignment(
+            1, classEntity, Domain.Subject(1, "FR"), Domain.Teacher(1, "POP ANA"),
+            parallelGroupId: "LANG_CLASS_9A", preferredClassroom: "14, 16");
+        var german = Domain.Assignment(
+            2, classEntity, Domain.Subject(2, "GER"), Domain.Teacher(2, "ION DAN"),
+            parallelGroupId: "LANG_CLASS_9A", preferredClassroom: "14, 16");
+
+        var schedule = ScheduleOf(
+            new[] { french, german },
+            Domain.Slot(1, french, DayOfWeek.Monday, 3),
+            Domain.Slot(2, german, DayOfWeek.Monday, 3));
+
+        Assert.Empty(schedule.GetConflicts());
+    }
+
+    [Fact]
+    public void ARoomListBooksEveryRoomInIt()
+    {
+        // "14, 16" is not a choice between two rooms: it is a lesson whose groups run in both at
+        // once, so another class in 16 is a clash even though the strings differ.
+        var french = Domain.Assignment(
+            1, Domain.Class(1, "9A"), Domain.Subject(1, "FR"), Domain.Teacher(1, "POP ANA"),
+            preferredClassroom: "14, 16");
+        var latin = Domain.Assignment(
+            2, Domain.Class(2, "9B"), Domain.Subject(2, "LAT"), Domain.Teacher(2, "ION DAN"),
+            preferredClassroom: "16");
+
+        var schedule = ScheduleOf(
+            new[] { french, latin },
+            Domain.Slot(1, french, DayOfWeek.Monday, 3),
+            Domain.Slot(2, latin, DayOfWeek.Monday, 3));
+
+        var conflict = Assert.Single(schedule.GetConflicts());
+        Assert.Equal("Classroom 16 has multiple classes at Monday 10:00: 9A, 9B", conflict);
+    }
+
+    [Fact]
+    public void ALessonTheCatalogGivesNoRoomOccupiesNothing()
+    {
+        // The synthetic "Room …" label an export prints for it is a display fallback, not a claim on
+        // a room — inventing one would refuse placements over a room nobody said anything about.
+        var mathematics = Domain.Subject(1, "MAT");
+        var first = Domain.Assignment(1, Domain.Class(1, "9A"), mathematics, Domain.Teacher(1, "POP ANA"));
+        var second = Domain.Assignment(2, Domain.Class(2, "9B"), mathematics, Domain.Teacher(2, "ION DAN"));
+
+        var schedule = ScheduleOf(
+            new[] { first, second },
+            Domain.Slot(1, first, DayOfWeek.Monday, 3),
+            Domain.Slot(2, second, DayOfWeek.Monday, 3));
+
+        Assert.Empty(schedule.GetConflicts());
+    }
+
     // --- Bookkeeping --------------------------------------------------------------------------------
 
     [Fact]

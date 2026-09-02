@@ -1,3 +1,4 @@
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
@@ -10,6 +11,10 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
         private readonly IReadOnlyList<DayOfWeek> _daySearchOrder;
         private readonly HashSet<string> _occupiedClasses = new HashSet<string>();
         private readonly HashSet<string> _occupiedTeachers = new HashSet<string>();
+        // Rooms are booked like teachers, on the clock timeline: a classroom belongs to no class, so
+        // a second class may not be in it at the same time (ClassroomHelper decides which rooms a
+        // lesson takes up and who is allowed to share one).
+        private readonly HashSet<string> _occupiedRooms = new HashSet<string>();
         private readonly Dictionary<string, int> _classHoursPerDay = new Dictionary<string, int>();
         private readonly Dictionary<string, int> _subjectHoursPerDay = new Dictionary<string, int>();
         private readonly Dictionary<int, int> _scheduledHours = new Dictionary<int, int>();
@@ -48,6 +53,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             return new SchedulePlacementCheckpoint(
                 _occupiedClasses.ToHashSet(),
                 _occupiedTeachers.ToHashSet(),
+                _occupiedRooms.ToHashSet(),
                 new Dictionary<string, int>(_classHoursPerDay),
                 new Dictionary<string, int>(_subjectHoursPerDay),
                 new Dictionary<int, int>(_scheduledHours),
@@ -63,6 +69,9 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
             _occupiedTeachers.Clear();
             _occupiedTeachers.UnionWith(checkpoint.OccupiedTeachers);
+
+            _occupiedRooms.Clear();
+            _occupiedRooms.UnionWith(checkpoint.OccupiedRooms);
 
             ReplaceValues(_classHoursPerDay, checkpoint.ClassHoursPerDay);
             ReplaceValues(_subjectHoursPerDay, checkpoint.SubjectHoursPerDay);
@@ -165,6 +174,17 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                         return false;
                     }
                 }
+
+                // Rooms claimed by this block's own members are not checked against each other:
+                // everything in one block is placed as one lesson, which is exactly the combined
+                // lesson / parallel group case that is allowed to share a room.
+                foreach (string roomKey in GetRoomSlotKeys(placement, hour))
+                {
+                    if (_occupiedRooms.Contains(roomKey))
+                    {
+                        return false;
+                    }
+                }
             }
 
             return true;
@@ -203,6 +223,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 {
                     _occupiedTeachers.Add(BuildTeacherSlotKey(teacherGroup.Key, teacherGroup.First().Class, placement.Day, hour));
                 }
+
+                foreach (string roomKey in GetRoomSlotKeys(placement, hour))
+                {
+                    _occupiedRooms.Add(roomKey);
+                }
             }
 
             foreach (var classSubject in placement.Block.ClassSubjects)
@@ -237,6 +262,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
                 foreach (var teacherGroup in placement.Block.ClassSubjects.GroupBy(classSubject => classSubject.TeacherId))
                 {
                     _occupiedTeachers.Remove(BuildTeacherSlotKey(teacherGroup.Key, teacherGroup.First().Class, placement.Day, hour));
+                }
+
+                foreach (string roomKey in GetRoomSlotKeys(placement, hour))
+                {
+                    _occupiedRooms.Remove(roomKey);
                 }
             }
 
@@ -323,6 +353,22 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             return BuildSlotKey(teacherId, day, _teacherRestrictions.GetClockHour(classEntity, hour));
         }
 
+        // Every (room, clock hour) this placement would take up at the given class period, deduped:
+        // one key per room, however many of the block's members name it.
+        private IEnumerable<string> GetRoomSlotKeys(SchedulePlacement placement, int hour)
+        {
+            return placement.Block.ClassSubjects
+                .SelectMany(classSubject => ClassroomHelper
+                    .GetOccupiedRooms(classSubject)
+                    .Select(room => BuildRoomSlotKey(room, classSubject.Class, placement.Day, hour)))
+                .Distinct();
+        }
+
+        private string BuildRoomSlotKey(string room, Class classEntity, DayOfWeek day, int hour)
+        {
+            return $"{room.ToUpperInvariant()}:{day}:{_teacherRestrictions.GetClockHour(classEntity, hour)}";
+        }
+
         private static string BuildDayKey(int ownerId, DayOfWeek day)
         {
             return $"{ownerId}:{day}";
@@ -349,6 +395,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             public SchedulePlacementCheckpoint(
                 HashSet<string> occupiedClasses,
                 HashSet<string> occupiedTeachers,
+                HashSet<string> occupiedRooms,
                 Dictionary<string, int> classHoursPerDay,
                 Dictionary<string, int> subjectHoursPerDay,
                 Dictionary<int, int> scheduledHours,
@@ -358,6 +405,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
             {
                 OccupiedClasses = occupiedClasses;
                 OccupiedTeachers = occupiedTeachers;
+                OccupiedRooms = occupiedRooms;
                 ClassHoursPerDay = classHoursPerDay;
                 SubjectHoursPerDay = subjectHoursPerDay;
                 ScheduledHours = scheduledHours;
@@ -368,6 +416,7 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers
 
             public HashSet<string> OccupiedClasses { get; }
             public HashSet<string> OccupiedTeachers { get; }
+            public HashSet<string> OccupiedRooms { get; }
             public Dictionary<string, int> ClassHoursPerDay { get; }
             public Dictionary<string, int> SubjectHoursPerDay { get; }
             public Dictionary<int, int> ScheduledHours { get; }

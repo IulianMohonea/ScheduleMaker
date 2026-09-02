@@ -1,4 +1,5 @@
 using Google.OrTools.Sat;
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
 using ProiectOrarV2.Algorithm.Models;
 
@@ -39,30 +40,15 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                             ClassSubject = classSubject,
                             Day = day,
                             Hour = period,
-                            Classroom = ResolveClassroom(classSubject)
+                            // The one room authority both engines stamp their lessons with, so
+                            // exports look identical whichever produced the timetable.
+                            Classroom = ClassroomHelper.ResolveLabel(classSubject)
                         });
                     }
                 }
             }
 
             return timeSlots;
-        }
-
-        // Mirrors EarlyFirstScheduleAlgorithm.GetClassroom so exports look identical.
-        private static string ResolveClassroom(ClassSubject classSubject)
-        {
-            if (!string.IsNullOrWhiteSpace(classSubject.PreferredClassroom))
-            {
-                return classSubject.PreferredClassroom;
-            }
-
-            if (!string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId))
-            {
-                return $"Room {classSubject.SharedLessonGroupId}";
-            }
-
-            int roomBase = (classSubject.ClassId * 100) + classSubject.SubjectId;
-            return $"Room {roomBase}";
         }
     }
 }

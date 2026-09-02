@@ -62,9 +62,14 @@ namespace ScheduleMaker.Web.Services
         /// Translate <paramref name="text"/> when it happens to be a known key, otherwise return it
         /// unchanged. Lets the singleton services hand the UI a key instead of a baked-in sentence
         /// while engine-produced English messages still pass straight through.
+        /// <paramref name="args"/> fill the key's <c>{0}</c>… placeholders — a service that refuses
+        /// something can name what it was (the room, the class holding it) without picking the
+        /// language it says it in.
         /// </summary>
-        public string TOrSelf(string? text) =>
-            text is null ? string.Empty : UiStrings.Has(text) ? T(text) : text;
+        public string TOrSelf(string? text, params object?[]? args) =>
+            text is null ? string.Empty
+                : UiStrings.Has(text) ? T(text, args ?? Array.Empty<object?>())
+                : text;
 
         public string Day(DayOfWeek day) => T($"day.{day}");
 

@@ -91,7 +91,8 @@ ClassSubject
 ├── SharedLessonGroupId: string?          ← see § 2.3
 ├── SynchronizedScheduleGroupId: string?  ← see § 2.3
 ├── DisplayAlias: string? ("Limba moderna 2")
-├── PreferredClassroom: string? (comma-joined room list from Excel "Sali")
+├── PreferredClassroom: string? (comma-joined room list from Excel "Sali") — the rooms this
+│                                lesson OCCUPIES; see § 2.5
 └── ScheduledHours: int (+ IsFullyScheduled) — MUTABLE search state on a shared domain object
 ```
 
@@ -103,7 +104,8 @@ TimeSlot
 ├── Id, ClassId/Class, ClassSubjectId/ClassSubject
 ├── Day: DayOfWeek
 ├── Hour: int   ← zero-based CLASS-LOCAL PERIOD INDEX (0 = the class's first lesson)
-└── Classroom: string
+└── Classroom: string   ← DISPLAY/export stamp (`ClassroomHelper.ResolveLabel`), never the
+                            occupancy fact — that is read off the assignment; see § 2.5
 ```
 
 #### Schedule
@@ -141,18 +143,41 @@ These make the language-split ("FR/GER") and combined-lesson ("MUZ/DES") cases w
 | Label | Meaning | Enforced by |
 |---|---|---|
 | `ParallelGroupId` | Two assignments occupy **one timetable cell of the same class** (the class splits into two groups) | `GetConflicts` tolerates the class double-booking; OR-Tools counts the cell once via occupancy "units" |
-| `SharedLessonGroupId` | Several class assignments are **one combined lesson** with the same teacher/room | `GetConflicts` tolerates the teacher double-booking; capacity checks count the group once |
+| `SharedLessonGroupId` | Several class assignments are **one combined lesson** with the same teacher/room | `GetConflicts` tolerates the teacher double-booking **and the shared classroom**; capacity checks count the group once |
 | `SynchronizedScheduleGroupId` | "Place all of these at the same time" | **The only label `ScheduleBlockFactory` groups on** — it is what actually forces co-placement. Mismatched weekly hours inside a group throw. |
 
 ### 2.4 Validation — `Schedule.GetConflicts`
 
-The single validation authority (used by both engines and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
+The single validation authority (used by both engines and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), **classroom double-booking** (by clock hour — see § 2.5), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
 class's `BlockedSlots` first, also covers a lesson sitting on a blocked class period. Sets `IsValid`
 as a side effect.
 
 Two `internal` extras used by the engines: `GetDailyLoadConflicts` (actual vs planned hours per class/day) and `GetClassScheduleHoleConflicts` (lessons must form **one contiguous run** — which need *not* start at period 0, so a class may begin late while another still holds the shared room).
 
 > ⚠️ The parameterless `GetConflicts()` reads the global `RuntimeSchoolSettings.Current` — validation results depend on ambient state.
+
+### 2.5 Classrooms — a booked resource, `ClassroomHelper`
+
+A classroom is the third resource a lesson consumes, after the class and the teacher, and
+`Algorithm/Classrooms/ClassroomHelper.cs` is its single authority — the room twin of
+`TeacherRestrictionHelper`. Both engines, `Schedule.GetConflicts` and the web editor's `CanPlace` ask
+it, so they cannot disagree.
+
+- **Which rooms a lesson occupies** = every room in its `ClassSubject.PreferredClassroom` list
+  (`GetOccupiedRooms`). A room list is a conjunction, not a choice: `"14, 16"` is a lesson whose
+  groups run in both rooms at once. A lesson the catalog gives **no** room occupies **nothing** — the
+  synthetic `"Room …"` labels `ResolveLabel` prints are display only, and treating one as a claim
+  would refuse placements over a room nobody named.
+- **Rooms are booked on the clock timeline**, like teachers and unlike classes: a room belongs to no
+  class, so one class's period index means nothing to it. (With one shared first hour the two axes
+  differ only by `StartingHour` — see § 2.2.)
+- **Who may share a room at one hour**: lessons of the same class (its parallel groups are one
+  timetable cell) and the classes of one combined lesson (`SharedLessonGroupId` *means* same teacher,
+  same room). Anything else in the same room at the same clock hour is a conflict.
+- `TimeSlot.Classroom` is the **display/export stamp** of the same fact (`ResolveLabel`), written by
+  the legacy engine, the OR-Tools reader and the web editor's `Place` alike. Occupancy never reads
+  it, so the rule also answers for a lesson that is only being *considered* for a cell — which is
+  what the editor's red shading asks about.
 
 ---
 
@@ -245,8 +270,8 @@ Restrictions exist only as hardcoded C# in `GetData.LoadTeachers()` or via the w
 
 Documented in depth in [SCHEDULING_ALGORITHMS.md](SCHEDULING_ALGORITHMS.md). In one line each:
 
-- **Legacy (early-first search)** — MRV depth-first search with chronological backtracking over `ScheduleBlock`s on an earliest-slot-first grid; hard constraints live in `SchedulePlacementContext.CanPlace`; budget 10 M visited states. The "no holes" rule is **validated post-hoc, not enforced during search** (the enforcement is commented out), and its randomization is effectively inert.
-- **Google (OR-Tools CP-SAT)** — block-start boolean variables, structural constraints for everything (exactly-once, occupancy units, exact daily load, a floating contiguous day start **for every class**, shared-classroom timeline, teacher timeline), an objective (teacher gaps + hard-subject-late + late day start), 30 s × 8 workers per solve, no-good cuts between solves. The only engine that honours **HARD fixed pins**.
+- **Legacy (early-first search)** — MRV depth-first search with chronological backtracking over `ScheduleBlock`s on an earliest-slot-first grid; hard constraints live in `SchedulePlacementContext.CanPlace` (class, teacher **and classroom** occupancy); budget 10 M visited states. The "no holes" rule is **validated post-hoc, not enforced during search** (the enforcement is commented out), and its randomization is effectively inert.
+- **Google (OR-Tools CP-SAT)** — block-start boolean variables, structural constraints for everything (exactly-once, occupancy units, exact daily load, a floating contiguous day start **for every class**, shared-classroom timeline — home rooms *and* the labs/language rooms lessons declare, teacher timeline), an objective (teacher gaps + hard-subject-late + late day start), 30 s × 8 workers per solve, no-good cuts between solves. The only engine that honours **HARD fixed pins**.
 
 ### 5.3 Grading and selection
 
@@ -351,9 +376,10 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 | `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), shift **label** by grade, subject defaults (and that **no** daily limit is derived), parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
 | `ExcelReaderTests` | `ExcelScheduleDataReader` against a real .xlsx: non-blank trimmed cells, used range, addresses; `GetData`'s file entry point |
 | `SchoolSettingsTests` | The one-timeline day and its fixed ends, the scheduling window with and without a per-class limit (never past the last hour), and that the ringing-minute label moves no constraint |
-| `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, the two group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
+| `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, **classroom clashes** (room lists, combined lessons, a lesson with no room), the group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
 | `FixedScheduleReaderTests` | OrarFix cells → pins at the class-local period, and every warn-and-skip path |
 | `ProfileRepositoryTests`, `SchoolDataServiceTests`, `ProfileBundleTests` | The web store: round-tripping the catalog (grouping fields included), write-through edits, `CloneDataForGeneration`'s isolation, bundle round trip and its typed refusals |
+| `ScheduleStateServiceTests` | The manual editor's **classroom rule** — a room held by another class refuses the drop (naming the room and that class), the same room an hour later does not, a move is refused without disturbing the lesson, a lesson never blocks itself out of its own room, and a hand-placed lesson is stamped with the room the engines would give it |
 | `ScheduleGenerationServiceTests` | Only the empty-catalog guard — the one branch that returns before an engine is touched |
 
 **No test runs a scheduling engine, and none should be added that does.** The suite exists so a change can be checked without solving; a solve takes minutes and fails for unrelated reasons. The assembly runs sequentially (`DisableTestParallelization`) because `RuntimeSchoolSettings` is process-wide statics.
@@ -418,6 +444,8 @@ The alternative "class-by-class, cell-by-cell" legacy search strategy is never e
 | The real console workflow | `ProiectOrarV2/Examples/ScheduleExample.cs` |
 | Domain model | `ProiectOrarV2/Algorithm/Models/` |
 | Validation authority | `Algorithm/Models/Schedule.cs` (`GetConflicts`) |
+| Availability authority | `Algorithm/TeacherRestrictions/TeacherRestrictionHelper.cs` |
+| Classroom authority | `Algorithm/Classrooms/ClassroomHelper.cs` (§ 2.5) |
 | Legacy engine | `Algorithm/ConstraintScheduling/` |
 | CP-SAT engine | `Algorithm/OrToolsScheduling/` |
 | Fixed hours | `Algorithm/FixedSchedule/` |

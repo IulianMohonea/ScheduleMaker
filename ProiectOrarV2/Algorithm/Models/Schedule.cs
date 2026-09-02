@@ -1,3 +1,4 @@
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
@@ -80,6 +81,23 @@ namespace ProiectOrarV2.Algorithm.Models
             {
                 var className = conflict.First().Class.Name;
                 conflicts.Add($"Class {className} has multiple subjects at {conflict.Key.Day} Hour {conflict.Key.Hour}");
+            }
+
+            // Check for classroom conflicts (two classes in one room at one time). A room belongs to
+            // no class, so — like a teacher — it is booked on the clock timeline. Which rooms a
+            // lesson takes up comes from the catalog, and a combined lesson taught to several
+            // classes at once counts as the one lesson it is: see ClassroomHelper.
+            foreach (var clash in ClassroomHelper.GetRoomClashes(TimeSlots, settings))
+            {
+                string classNames = string.Join(
+                    ", ",
+                    clash.TimeSlots
+                        .Select(timeSlot => timeSlot.Class.Name)
+                        .Distinct()
+                        .OrderBy(name => name));
+
+                conflicts.Add(
+                    $"Classroom {clash.Room} has multiple classes at {clash.Day} {clash.ClockHour}:00: {classNames}");
             }
 
             foreach (var classSubject in requiredClassSubjects.OrderBy(cs => cs.Class.Name).ThenBy(cs => cs.Subject.Name))

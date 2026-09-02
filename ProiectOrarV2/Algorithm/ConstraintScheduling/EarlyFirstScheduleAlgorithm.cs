@@ -1,3 +1,4 @@
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
 using ProiectOrarV2.Algorithm.ConstraintScheduling.Randomization;
 using ProiectOrarV2.Algorithm.Models;
@@ -530,20 +531,11 @@ namespace ProiectOrarV2.Algorithm.ConstraintScheduling
                 .ToList();
         }
 
+        // Kept as an instance method because the search takes it as a resolver delegate; the rule
+        // itself lives in ClassroomHelper, which the OR-Tools reader stamps its lessons with too.
         private string GetClassroom(ClassSubject classSubject)
         {
-            if (!string.IsNullOrWhiteSpace(classSubject.PreferredClassroom))
-            {
-                return classSubject.PreferredClassroom;
-            }
-
-            if (!string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId))
-            {
-                return $"Room {classSubject.SharedLessonGroupId}";
-            }
-
-            int roomBase = (classSubject.ClassId * 100) + classSubject.SubjectId;
-            return $"Room {roomBase}";
+            return ClassroomHelper.ResolveLabel(classSubject);
         }
 
         private static string BuildScheduleFingerprint(IEnumerable<TimeSlot> timeSlots)

@@ -963,11 +963,12 @@ else
 
         ScheduleState.EnsureEditable(
             ActiveSettings, DataService.Data.ClassSubjects, Prefs.T("schedule.manualLabel"));
-        var (ok, error) = ScheduleState.Place(cs, day, clockHour, ActiveSettings);
+        var (ok, error, errorArgs) = ScheduleState.Place(cs, day, clockHour, ActiveSettings);
         if (!ok)
         {
-            // The service reports why as a translation key (it is shared by every tab).
-            SetCellError(day, clockHour, Prefs.TOrSelf(error));
+            // The service reports why as a translation key plus the names to fill into it (it is
+            // shared by every tab, so it never picks the language).
+            SetCellError(day, clockHour, Prefs.TOrSelf(error, errorArgs));
             return;
         }
 
@@ -983,10 +984,10 @@ else
     private void MoveSlot(int timeSlotId, DayOfWeek day, int clockHour)
     {
         ClearError();
-        var (ok, error) = ScheduleState.MoveSlot(timeSlotId, day, clockHour, ActiveSettings);
+        var (ok, error, errorArgs) = ScheduleState.MoveSlot(timeSlotId, day, clockHour, ActiveSettings);
         if (!ok)
         {
-            SetCellError(day, clockHour, Prefs.TOrSelf(error));
+            SetCellError(day, clockHour, Prefs.TOrSelf(error, errorArgs));
         }
     }
 
