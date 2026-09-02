@@ -65,11 +65,13 @@ namespace ScheduleMaker.Web.Services
         /// <summary>
         /// A fresh, private copy of the active profile's catalog, for a generation run to consume.
         /// <para>
-        /// Generation must never be handed <see cref="Data"/> itself: the legacy engine mutates
-        /// <c>ClassSubject.ScheduledHours</c> on the graph it is given (see CLAUDE.md — <c>GetData</c>
-        /// graphs are not reentrant), and that graph is the one every editor page is bound to and
-        /// that <c>PersistData</c> writes back. Reloading from the store also means the run sees
-        /// exactly what was saved, since every edit writes through immediately.
+        /// Generation must never be handed <see cref="Data"/> itself. A generated <c>Schedule</c>
+        /// holds references to the very <c>Class</c> and <c>ClassSubject</c> objects it was built
+        /// from, and <see cref="Data"/> is the graph every editor page is bound to and that
+        /// <c>PersistData</c> writes back — so a shared graph would let a later catalog edit rewrite
+        /// a timetable that has already been produced (and, historically, let the engine's own
+        /// scratch state leak into the UI). Reloading from the store also means the run sees exactly
+        /// what was saved, since every edit writes through immediately.
         /// </para>
         /// Ids are preserved, so a schedule generated from this copy rehydrates against the profile.
         /// </summary>
@@ -82,9 +84,13 @@ namespace ScheduleMaker.Web.Services
                 var copy = _repo.LoadProfile(_activeProfileId);
                 SortData(copy);
 
-                // The warnings belong to the import that produced this catalog; carry them along so
-                // the Generate page can still show them without re-importing anything.
-                copy.ImportWarnings.AddRange(_runState.ImportWarnings);
+                // Deliberately NOT carrying _runState.ImportWarnings onto the copy. Those describe
+                // the workbook as it was imported — one of them is even about a row the import
+                // created nothing for — so replaying them on every run told the user about problems
+                // they may since have fixed by hand, and about rows nothing in the catalog can
+                // clear. Generation warns about the catalog it is actually given
+                // (ScheduleGenerationService.FindCatalogWarnings); the import's own record stays on
+                // the profile and is shown on the Data page, where the file it came from is named.
                 return copy;
             }
         }
@@ -110,14 +116,20 @@ namespace ScheduleMaker.Web.Services
             }
         }
 
+        /// <summary>
+        /// What the Excel import that filled this profile found wrong in the workbook — a frozen
+        /// record of that file, not a statement about the catalog as it stands now (the Data page
+        /// says which file, and hand edits since then are not reflected). Empty for a profile built
+        /// by hand.
+        /// </summary>
+        public IReadOnlyList<string> ImportWarnings
+        {
+            get { EnsureInitialized(); return _runState.ImportWarnings; }
+        }
+
         public SettingsProfile LastSettingsProfile
         {
             get { EnsureInitialized(); return _runState.SettingsProfile; }
-        }
-
-        public AlgorithmChoice LastAlgorithm
-        {
-            get { EnsureInitialized(); return _runState.Algorithm; }
         }
 
         public ExcelFormat LastExcelFormat
@@ -470,13 +482,12 @@ namespace ScheduleMaker.Web.Services
         }
 
         /// <summary>Remember the Generate page selections for this profile.</summary>
-        public void SaveGenerateSelections(SettingsProfile profile, AlgorithmChoice algorithm, ExcelFormat format)
+        public void SaveGenerateSelections(SettingsProfile profile, ExcelFormat format)
         {
             lock (_gate)
             {
                 EnsureInitializedLocked();
                 _runState.SettingsProfile = profile;
-                _runState.Algorithm = algorithm;
                 _runState.ExcelFormat = format;
                 _repo.SaveRunState(_activeProfileId, _runState);
             }
@@ -598,9 +609,23 @@ namespace ScheduleMaker.Web.Services
         private void RaiseChanged() => ActiveProfileChanged?.Invoke();
 
         // Write the in-memory catalog back to the active profile's rows.
-        private void PersistData()
+        /// <param name="catalogEdited">
+        /// True for a hand edit — which makes the profile's stored import warnings <b>stale</b>, so
+        /// they are dropped: they describe the workbook this catalog was imported from, and once a
+        /// person has changed the catalog they no longer describe anything the app can point at. (A
+        /// user who deletes the subject a warning names must not keep being told about it; that is
+        /// the whole reason this parameter exists.) False for the import itself, which has just
+        /// written them.
+        /// </param>
+        private void PersistData(bool catalogEdited = true)
         {
             _repo.SaveProfileData(_activeProfileId, _data!);
+
+            if (catalogEdited && _runState.ImportWarnings.Count > 0)
+            {
+                _runState.ImportWarnings.Clear();
+                _repo.SaveRunState(_activeProfileId, _runState);
+            }
         }
 
         private static List<TimeSlot> BuildSlots(GetData data, List<SlotState> slotStates)
@@ -674,7 +699,9 @@ namespace ScheduleMaker.Web.Services
                     await stream.CopyToAsync(temp);
                 }
 
-                var loaded = new GetData(tempPath);
+                // The profile's own settings decide which grades are afternoon classes, so the
+                // import labels shifts the same way generation will read them.
+                var loaded = new GetData(tempPath, CloneSettings());
                 SortData(loaded);
 
                 ExcelImportOutcome outcome;
@@ -708,7 +735,7 @@ namespace ScheduleMaker.Web.Services
                     _runState.ImportWarnings = loaded.ImportWarnings.ToList();
                     Source = new DataSourceInfo("source.importedWorkbook", fileName);
                     ResetScheduleRunState();
-                    PersistData();
+                    PersistData(catalogEdited: false);
                     _repo.SaveRunState(_activeProfileId, _runState);
                     outcome = new ExcelImportOutcome(intoNewProfile, ActiveProfileName);
                 }

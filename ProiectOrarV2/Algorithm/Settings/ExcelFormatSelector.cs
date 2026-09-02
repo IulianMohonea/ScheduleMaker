@@ -1,7 +1,7 @@
 namespace ProiectOrarV2.Algorithm.Settings
 {
     /// <summary>
-    /// Console picker for the Excel export layout. Mirrors <see cref="AlgorithmSelector"/>:
+    /// Console picker for the Excel export layout. Mirrors <see cref="SettingsSelector"/>:
     /// lists the options, reads a number, defaults to Legacy when input is missing or
     /// unrecognized (e.g. when stdin is redirected).
     /// </summary>

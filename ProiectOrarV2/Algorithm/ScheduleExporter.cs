@@ -229,9 +229,12 @@ namespace ProiectOrarV2.Algorithm
 
             // Determine hour range, widened by any blocked period past the last lesson so a block
             // on the class's final hour still gets a row to be printed in.
+            // Rows are periods 0..n of the shared axis, so an empty sheet falls back to the end of
+            // the class's day window rather than its length — an afternoon class's 8 periods sit at
+            // the *end* of the day, and printing eight rows from 07:30 would mislabel every one.
             int periodCount = classTimeSlots.Any()
                 ? classTimeSlots.Max(ts => ts.Hour) + 1
-                : _settings.GetScheduleWindowPeriods(classEntity);
+                : _settings.GetDayWindow(classEntity).EndPeriodExclusive;
             // Only a shown block widens the sheet: a no-show one is trying to hide an hour, so
             // growing the timetable to fit it would defeat the point.
             var shownBlocks = classEntity.BlockedSlots

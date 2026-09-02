@@ -20,8 +20,10 @@ namespace ScheduleMaker.Web.Data
 
         // Last-used selections on the Generate page, restored when the profile is reopened.
         public SettingsProfile SettingsProfile { get; set; } = SettingsProfile.DefaultSettings;
-        public AlgorithmChoice Algorithm { get; set; } = AlgorithmChoice.Legacy;
         public ExcelFormat ExcelFormat { get; set; } = ExcelFormat.Legacy;
+        // An `Algorithm` selection used to live here. There is one engine now, so a run state
+        // written by an older build simply carries a property nothing reads — System.Text.Json
+        // ignores it, and no profile needs repairing.
 
         // Schedule metadata.
         public string? ScheduleLabel { get; set; }

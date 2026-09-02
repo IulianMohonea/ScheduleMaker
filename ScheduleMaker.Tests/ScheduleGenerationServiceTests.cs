@@ -20,7 +20,6 @@ public class ScheduleGenerationServiceTests
             host.Data.CloneDataForGeneration(),
             host.Data.CloneSettings(),
             SettingsProfile.DefaultSettings,
-            AlgorithmChoice.Legacy,
             ExcelFormat.Legacy,
             exportToExcel: false);
 
@@ -44,7 +43,6 @@ public class ScheduleGenerationServiceTests
             host.Data.CloneDataForGeneration(),
             host.Data.CloneSettings(),
             SettingsProfile.DefaultSettings,
-            AlgorithmChoice.Legacy,
             ExcelFormat.Legacy,
             exportToExcel: false);
 

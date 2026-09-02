@@ -27,9 +27,9 @@ Both live in `ProiectOrarV2.sln`.
 Input (Date_Reale.xlsx | hardcoded sample | web profile)
     → GetData (Classes, Teachers, Subjects, ClassSubjects)
     → optional FixedScheduleReader (OrarFix pins) + manual pins from the web editor
-    → ScheduleAlgorithmFactory → engine (Legacy early-first search | Google OR-Tools CP-SAT)
-    → engine.GenerateBestMany(ScheduleExportCount=10, ScheduleCandidatePoolSize=15)
-    → Schedule.GetConflicts() validation + ScheduleGrader scoring
+    → OrToolsScheduleAlgorithm (the one engine: Google OR-Tools CP-SAT)
+    → ScheduleFeasibilityChecker → ScheduleBlockFactory → CP-SAT model → solve (+ no-good cuts)
+    → Schedule.GetConflicts() validation + ScheduleGrader scoring + ScheduleCandidateSelector
     → ScheduleExportBatch → Excel files (Legacy or "Orar Unirea" format)
 ```
 
@@ -37,7 +37,7 @@ Input (Date_Reale.xlsx | hardcoded sample | web profile)
 
 ## 2. Domain Model
 
-All models live in `ProiectOrarV2/Algorithm/Models/`. **The week is Monday–Friday everywhere** — hardcoded in at least six places (`ClassDailyLoadPlan.SchoolDays`, `SchedulingGrid.SchoolDays`, `Schedule.GetSchoolDays`, `TeacherRestrictionHelper`, `UnireaScheduleLayout.SchoolDays`, `ScheduleExporter.DaysInWeek`).
+All models live in `ProiectOrarV2/Algorithm/Models/`. **The week is Monday–Friday everywhere** — hardcoded in at least five places (`ClassDailyLoadPlan.SchoolDays`, `Schedule.GetSchoolDays`, `TeacherRestrictionHelper`, `UnireaScheduleLayout.SchoolDays`, `ScheduleExporter.DaysInWeek`).
 
 ### 2.1 Core entities
 
@@ -93,10 +93,10 @@ ClassSubject
 ├── DisplayAlias: string? ("Limba moderna 2")
 ├── PreferredClassroom: string? (comma-joined room list from Excel "Sali") — the rooms this
 │                                lesson OCCUPIES; see § 2.5
-└── ScheduledHours: int (+ IsFullyScheduled) — MUTABLE search state on a shared domain object
+└── ScheduledHours: int (+ IsFullyScheduled) — DEAD: persisted, but nothing writes it
 ```
 
-> ⚠️ `ScheduledHours` is mutated in place by the legacy search (`Place`/`Undo`/`ResetScheduledHours`), making a `GetData` graph non-reentrant across engines/threads. The OR-Tools engine never touches it.
+> ⚠️ `ScheduledHours` was the early-first search's scratch state, mutated in place on the shared domain object. That search is gone and the CP-SAT engine never touches it, so the field now only round-trips through the database. Generation is still handed its **own copy** of the catalog — a produced `Schedule` points at these very objects, so sharing them would let a later catalog edit rewrite a finished timetable.
 
 #### TimeSlot
 ```
@@ -118,17 +118,18 @@ Schedule
 └── Score: int (default int.MaxValue; the engines set it to the CONFLICT COUNT — not the grader score)
 ```
 
-### 2.2 The school day — one timeline with fixed ends
+### 2.2 The school day — one period axis, two shift windows on it
 
 - **`TimeSlot.Hour` is a 0-based period index.** Period 0 is the day's first lesson.
-- **Clock hour** = `SchoolSettings.GetClockHour(class, period)` = `StartingHour + period`. **Every class shares the same first hour**, so the two axes differ by a constant and comparing either is equivalent.
+- **Clock hour** = `SchoolSettings.GetClockHour(class, period)` = `StartingHour + period`, **for every class whichever shift it is on**, so the two axes differ by a constant and comparing either is equivalent.
 - **The day's ends are hardcoded in `UnireaSettings.json`**: `StartingHour` 7 + `StartingMinute` 30 (07:30) and `LastStartingHour` 18 — nothing may start after 18:30. `PeriodsPerDay` = `LastStartingHour − StartingHour + 1` = **12**, and it is the hard bound on every class's day.
+- **Two shifts live on that one axis as windows, and they are HARD.** `AfternoonStartingHour` 11 and `AfternoonGrades` `[9, 10]` (both in `UnireaSettings.json`, both mirrored by the in-code defaults) say: grades 5–8 and 11–12 are morning classes whose day **starts** at period 0 (07:30); grades 9–10 are afternoon classes whose day starts at period 4 (11:30) **or later**. Every section of a grade goes the same way. `SchoolSettings.GetDayWindow(class)` answers "which periods may this class use" and `GetLatestStartPeriod(class)` "how late may it begin" — 08:30 for a morning class, the end of its window for an afternoon one. Both are hard, so no class drifts into the other shift. `ClassDayWindows` (§ 5.1) is the only thing that relaxes them — for a class a **human** has placed hours for.
 - `Teacher.UnavailableHours` are **periods**; `Teacher.Restrictions` are **clock hours**; `Class.BlockedSlots` are **periods**. Each still says what it means — a restriction belongs to no class, so a clock hour is the only thing it can be stated in — and `GetClockHour` remains the only conversion.
 - **Wall-clock labels are a separate, purely cosmetic timeline.** `StartingMinute` lets the day ring at :30, and the `Format*` helpers turn a period into `07:30-08:30`. They feed **no constraint**: the minute offset moves every period equally, so it cannot change which placements are legal.
 
-> **This used to be two timelines, and that was the codebase's most load-bearing convention.** A morning shift started at 07:00 and an afternoon one at 11:00, so the same period index was a different time for different classes: class-level checks compared periods while **teacher-level checks had to compare clock hours**, and code that compared raw `Hour` across shifts was subtly wrong for any teacher working both. That split is gone — one first hour for everyone — which is why `TimeSlot.ConflictsWith`, `ScheduleExtensions.WouldCreateConflict` and `TeacherScheduleHoleScorer` (§ 12) are no longer wrong to compare periods directly.
+> **A shift is a window, never a second origin — and that distinction is the codebase's most load-bearing convention.** There *were* two origins once: a morning shift starting at 07:00 and an afternoon one at 11:00, so the same period index was a different time for different classes. Class-level checks compared periods while **teacher-level checks had to compare clock hours**, and any code that compared raw `Hour` across shifts was subtly wrong for a teacher working both (`TimeSlot.ConflictsWith`, `ScheduleExtensions.WouldCreateConflict` and `TeacherScheduleHoleScorer` all were). Expressing the shift as a *window on one axis* keeps the school's two shifts and that whole class of bug stays fixed: period 4 is 11:30 for everybody.
 >
-> **Why it went:** the school has classes that must start at 09:30 despite being afternoon classes, and a configured shift start hour cannot express that. `Class.IsMorningShift` survives as a **label** — it groups the printed Unirea sheets and comes off the grade rule at import — but it decides nothing about when a class is taught. Under OR-Tools every class now gets the floating day start that used to be the afternoon-only rule, and which classes end up late is decided by the shared classrooms.
+> A class's day is therefore one contiguous run of that day's planned hours, inside **both** ends of its shift: a morning class begins at 07:30 or 08:30 and never later (`MorningLatestStartingHour`), an afternoon class at 11:30 or later. Between those the start is free, priced so it sits as early as it can — which is what lets an afternoon class start at 12:30 when a lab it needs is otherwise full, and at 08:30 when a person has pinned a lesson there.
 
 ### 2.2.1 Daily hour limits are optional
 
@@ -148,11 +149,11 @@ These make the language-split ("FR/GER") and combined-lesson ("MUZ/DES") cases w
 
 ### 2.4 Validation — `Schedule.GetConflicts`
 
-The single validation authority (used by both engines and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), **classroom double-booking** (by clock hour — see § 2.5), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
+The single validation authority (used by the engine and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), **classroom double-booking** (by clock hour — see § 2.5), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
 class's `BlockedSlots` first, also covers a lesson sitting on a blocked class period. Sets `IsValid`
 as a side effect.
 
-Two `internal` extras used by the engines: `GetDailyLoadConflicts` (actual vs planned hours per class/day) and `GetClassScheduleHoleConflicts` (lessons must form **one contiguous run** — which need *not* start at period 0, so a class may begin late while another still holds the shared room).
+Two `internal` extras used by the engine: `GetDailyLoadConflicts` (actual vs planned hours per class/day) and `GetClassScheduleHoleConflicts` (lessons must form **one contiguous run** — which need *not* start at period 0, so a class may begin late while another still holds the shared room, and which **steps over that class's blocked hours**: an hour nothing may be scheduled into is not a gap the timetable could have avoided. The solver's contiguity constraint skips them the same way).
 
 > ⚠️ The parameterless `GetConflicts()` reads the global `RuntimeSchoolSettings.Current` — validation results depend on ambient state.
 
@@ -173,9 +174,27 @@ it, so they cannot disagree.
   differ only by `StartingHour` — see § 2.2.)
 - **Who may share a room at one hour**: lessons of the same class (its parallel groups are one
   timetable cell) and the classes of one combined lesson (`SharedLessonGroupId` *means* same teacher,
-  same room). Anything else in the same room at the same clock hour is a conflict.
+  same room). Anything else in the same room at the same clock hour is a conflict — with one
+  exception, below.
+- **A class's own room is not an enforceable booking** (`ComputeBaseRooms` / `GetVisitedRooms`). The
+  `Sali` column names a class's **base room** on nearly every row it has, including the hours the
+  class is really in the gym or a lab, so the value records where the cell is *printed* as much as
+  where the lesson *is*. Counted literally, the two classes that share each base room in
+  `Date_Reale.xlsx` ask for 61–68 hours of a 60-hour week and **no timetable exists** — every one of
+  the nine paired rooms is over. So the authority splits a lesson's rooms in two:
+  - **one room, one class, hard** — whichever class's usual room it is. The only exceptions are
+    `MayShareRoom`'s two (lessons of the same class, the classes of one combined lesson).
+  - **the escape is a different room**: an assignment naming several rooms is taught in one of them
+    per hour, the solver picks, and the choice is stamped on the slot. So a room's ceiling is the
+    hours of the lessons that name it *and nothing else* — 5 × `PeriodsPerDay` = 60 a week.
+  - **which room an hour is in is therefore data that decides feasibility.** When every hour of a
+    class named that class's own room, two classes sharing a room needed 13–14 hours of a 12-period
+    day and nothing could be built; naming `sport`, `labI` and the science labs brought every shared
+    room down to 37–46 of its 60. `ScheduleFeasibilityChecker` proves a room over its week or its
+    day, `DescribeRoomPressure` ranks the near-misses onto the INFEASIBLE message, and
+    `--analyze-excel-data` prints the whole table.
 - `TimeSlot.Classroom` is the **display/export stamp** of the same fact (`ResolveLabel`), written by
-  the legacy engine, the OR-Tools reader and the web editor's `Place` alike. Occupancy never reads
+  the OR-Tools solution reader and the web editor's `Place` alike. Occupancy never reads
   it, so the rule also answers for a lesson that is only being *considered* for a cell — which is
   what the editor's red shading asks about.
 
@@ -198,11 +217,11 @@ ScheduleMaker/
 │   │   ├── Models/              ← domain model (§ 2)
 │   │   ├── Import/              ← Excel reader/snapshots + Date_Reale importer
 │   │   ├── Settings/            ← SchoolSettings, profiles, selectors, DataPathResolver
-│   │   ├── ConstraintScheduling/ ← Legacy early-first search engine
-│   │   ├── OrToolsScheduling/   ← Google OR-Tools CP-SAT engine
+│   │   ├── Scheduling/          ← blocks, daily-load plan, pre-flight feasibility checks
+│   │   ├── OrToolsScheduling/   ← the engine: Google OR-Tools CP-SAT
 │   │   ├── FixedSchedule/       ← OrarFix pins (reader, template writer, selector)
 │   │   ├── ScheduleGrading/     ← grader + scorers
-│   │   ├── ScheduleSelection/   ← candidate selector (currently unused)
+│   │   ├── ScheduleSelection/   ← candidate selector (the order schedules are handed out in)
 │   │   ├── TeacherRestrictions/ ← TeacherRestrictionHelper
 │   │   ├── Localization/        ← ro/en label tables for exports
 │   │   ├── GetData.cs           ← data source (hardcoded | Excel | CSV=throws)
@@ -230,13 +249,12 @@ Two static holders configure the whole pipeline; several classes read them **at 
 ```csharp
 RuntimeSchoolSettings.Current          // SchoolSettings (the active settings)
 RuntimeSchoolSettings.CurrentProfile   // SettingsProfile (names the export folder)
-RuntimeSchoolSettings.CurrentAlgorithm // AlgorithmChoice
-RuntimeSchoolSettings.CurrentExcelFormat // ExcelFormat
+RuntimeSchoolSettings.CurrentExcelFormat // ExcelFormat (an export layout, not an engine)
 
 ScheduleGradingSettings.*              // grading knobs (§ 5.3)
 ```
 
-Read by `Schedule.GetConflicts`, both exporters' constructors, `EarlyFirstScheduleAlgorithm`'s field initializer, `OrToolsScheduleAlgorithm`, `ScheduleExample`, and the web's `ScheduleGenerationService`. This is why the web app is single-user by design and concurrent generations would race.
+Read by `Schedule.GetConflicts`, both exporters' constructors, `OrToolsScheduleAlgorithm`, `ScheduleExample`, and the web's `ScheduleGenerationService`. This is why the web app is single-user by design and concurrent generations would race.
 
 ---
 
@@ -262,28 +280,27 @@ Restrictions exist only as hardcoded C# in `GetData.LoadTeachers()` or via the w
 
 ### 5.1 Orchestration
 
-- `IScheduleAlgorithm` — `Generate`, `GenerateMany(n)`, `GenerateBestMany(n, candidatePoolSize)`.
-- `ScheduleAlgorithmFactory.Create(AlgorithmChoice)` — `Google → OrToolsScheduleAlgorithm`, else `EarlyFirstScheduleAlgorithm`.
-- `ScheduleGenerator` — thin facade over `GetData` + an engine, with all-classes / one-class / class-set variants. The per-class overloads pass the full `ClassSubjects` list; the engines filter by selected class ids.
+- `OrToolsScheduleAlgorithm` — `Generate`, `GenerateMany(n)`, `GenerateBestMany(n, candidatePoolSize)`. **The only engine**: there is no `IScheduleAlgorithm` seam and nothing to choose between (`AlgorithmChoice` and `ScheduleAlgorithmFactory` are gone — see [ORTOOLS_ALGORITHM.md § 7](ORTOOLS_ALGORITHM.md#7-what-was-removed-and-where-it-went)).
+- `ScheduleGenerator` — thin facade over `GetData` + the engine, with all-classes / one-class / class-set variants. The per-class overloads pass the full `ClassSubjects` list; the engine filters by selected class ids.
+- `ClassDayWindows.Build(classes, settings, pins)` — **the first thing a run does**: each class's shift window (§ 2.2), widened to hold any hour a pin has already claimed for that class. The shift's first hour is a hard floor; staying *at* it is a heavy objective term rather than an equality, so a class can still start later when a hard constraint forces it. The block factory, the daily-load plan, the model and the pre-flight checks all read it.
 
-### 5.2 The two engines
+### 5.2 The engine
 
-Documented in depth in [SCHEDULING_ALGORITHMS.md](SCHEDULING_ALGORITHMS.md). In one line each:
+Documented in depth in [ORTOOLS_ALGORITHM.md](ORTOOLS_ALGORITHM.md). In short:
 
-- **Legacy (early-first search)** — MRV depth-first search with chronological backtracking over `ScheduleBlock`s on an earliest-slot-first grid; hard constraints live in `SchedulePlacementContext.CanPlace` (class, teacher **and classroom** occupancy); budget 10 M visited states. The "no holes" rule is **validated post-hoc, not enforced during search** (the enforcement is commented out), and its randomization is effectively inert.
-- **Google (OR-Tools CP-SAT)** — block-start boolean variables, structural constraints for everything (exactly-once, occupancy units, exact daily load, a floating contiguous day start **for every class**, shared-classroom timeline — home rooms *and* the labs/language rooms lessons declare, teacher timeline), an objective (teacher gaps + hard-subject-late + late day start), 30 s × 8 workers per solve, no-good cuts between solves. The only engine that honours **HARD fixed pins**.
+**Google OR-Tools CP-SAT** — block-start boolean variables bounded by each class's shift window; structural constraints for everything (exactly-once, occupancy *units* for the validator's two exemptions, exact daily load, a floating contiguous day start **within the shift** that steps over blocked hours, a shared-classroom timeline over exactly the rooms the catalog declares, a teacher timeline); an objective (teacher gaps + hard-subject-late + late day start); ≤30 s per solve and ≤120 s per call; no-good cuts between solves. **HARD fixed pins** are honoured. Before the model is built, `ScheduleFeasibilityChecker` proves what is over-subscribed (teacher, assignment, class week, class day vs blocked hours, classroom week) so a failure names the resource that ran out instead of returning a bare `INFEASIBLE`.
 
 ### 5.3 Grading and selection
 
-`ScheduleGrader` → `ScheduleGrade.TotalScore = TeacherScheduleHoleCount + HardSubjectLatePenalty` (lower is better). Knobs in `ScheduleGradingSettings` (mutable statics): `HardSubjectNameParts = {"Matematica", "Romana"}`, `HardSubjectLateStartHour = 4` (**a period index despite the name**), `HardSubjectLatePenaltyPerPeriod = 1`, `AfternoonLateStartPenaltyPerPeriod = 10` (used only inside the CP-SAT objective).
+`ScheduleGrader` → `ScheduleGrade.TotalScore = TeacherScheduleHoleCount + HardSubjectLatePenalty` (lower is better). Knobs in `ScheduleGradingSettings` (mutable statics): `HardSubjectNameParts = {"Matematica", "Romana"}`, `HardSubjectLateStartHour = 4` (**a period index despite the name**), `HardSubjectLatePenaltyPerPeriod = 1`, and `LateDayStartPenaltyPerPeriod = 10` (CP-SAT objective only — what makes a day start at its shift's hour rather than merely inside the shift). There is no room penalty: room sharing is a hard constraint, not a cost.
 
 > ⚠️ Imported Unirea data uses subject **codes** (`MAT`, `ROM`), which never contain `"Matematica"`/`"Romana"` — so the hard-subject-late term is **always 0 for real data** and only fires on the hardcoded sample dataset.
 
-Note the two different numbers: `Schedule.Score` = conflict count (validity), `ScheduleGrade.TotalScore` = quality. The exporter's overview sheet shows the latter. `ScheduleSelection/ScheduleCandidateSelector` implements best-N selection but is **referenced nowhere** — the legacy engine inlines the logic and CP-SAT relies on its objective.
+Note the two different numbers: `Schedule.Score` = conflict count (validity), `ScheduleGrade.TotalScore` = quality. The exporter's overview sheet shows the latter. `ScheduleSelection/ScheduleCandidateSelector` orders what the engine hands back — **valid first, then `TotalScore`, then discovery order** — so the schedule the app calls "best" is the best *usable* one by the number it then prints.
 
 ### 5.4 Fixed hours
 
-OrarFix workbooks and web-editor manual placements become `FixedAssignment` HARD pins — **enforced only by the OR-Tools engine**. See [FIXED_HOURS.md](FIXED_HOURS.md).
+OrarFix workbooks and web-editor manual placements become `FixedAssignment` HARD pins, enforced as equality constraints in the model. See [FIXED_HOURS.md](FIXED_HOURS.md).
 
 ---
 
@@ -300,11 +317,11 @@ ScheduleExportCount = 10;  ScheduleCandidatePoolSize = 15;
 DataExcelPath = null;      OrarFixExcelPath = null;
 ```
 
-Label helpers (**no constraint reads these**): `FormatTime(hour, minute)`, `FormatClockHour(clockHour)` and `FormatPeriodStart/Range(class, period)`. One first hour for everyone means one honest label per row of the shared axis, so there is no bare-hour fallback any more (`ShiftMinutesAligned` / `FormatAxisHour` / `FormatClassClockHour` are gone, as is `ScheduleView.ShiftCovers`, which existed only to work out which shift a row belonged to). `OrarFixLayout.FormatClockHour` is deliberately **not** routed through these: its labels are parsed back, so they stay on whole hours.
+Label helpers (**no constraint reads these**): `FormatTime(hour, minute)`, `FormatClockHour(clockHour)` and `FormatPeriodStart/Range(class, period)`. One period axis for everyone — a shift only picks which part of it a class uses — means one honest label per row of that axis, so there is no bare-hour fallback any more (`ShiftMinutesAligned` / `FormatAxisHour` / `FormatClassClockHour` are gone, as is `ScheduleView.ShiftCovers`, which existed only to work out which shift a row belonged to). `OrarFixLayout.FormatClockHour` is deliberately **not** routed through these: its labels are parsed back, so they stay on whole hours.
 
 Key methods: `GetStartingHour(class)` (the same hour for every class — it keeps the parameter because a class is still what is being asked about), `GetClockHour(class, period)`, and `GetScheduleWindowPeriods(class)` = `MaxHoursPerDay ?? PeriodsPerDay`, **clamped to `PeriodsPerDay`** so no per-class limit can reach past 18:30.
 
-> Both engines bound by `GetScheduleWindowPeriods` now — the legacy grid and the pre-flight capacity checks included, which used to bound by `MaxHoursPerDay` directly and so could not see the wider afternoon window. `SchedulingGrid` and `ClassDailyLoadPlan` take `SchoolSettings` for exactly this reason.
+> Everything bounds by the class's **day window** — `SchoolSettings.GetDayWindow(class)` → `ClassDayWindow(FirstPeriod, EndPeriodExclusive)`, whose length is what `GetScheduleWindowPeriods` returns. `FirstPeriod` is the class's **shift floor**: 0 for a morning class, `AfternoonStartingHour − StartingHour` (4 → 11:30) for an afternoon one. A class's own `MaxHoursPerDay` shortens the window **from that floor**, so a limit narrows the window and not merely the count. The block factory, the daily-load plan, the model's occupancy variables, the no-holes rule and the pre-flight checks all read the same windows — computed once per run by `ClassDayWindows` (§ 5.1), which also widens a window to reach any hour a pin has already claimed for that class.
 
 ### 6.2 Profiles and selectors
 
@@ -317,7 +334,7 @@ Key methods: `GetStartingHour(class)` (the same hour for every class — it keep
 
 **This file is where the school day is stated** — 07:30 to 18:30 — and it is not editable from the web app. The in-code defaults match it, so `DefaultSettings` describes the same day and the two presets now differ only in workbook path and candidate counts (both are Romanian: the in-code default changed from `en-US`, since nothing in the app offers a choice and the sheets are printed for a Romanian school). A stored profile written by an older build carries the dropped `StartingHour*Morning`/`*Afternoon` keys; they deserialise to nothing and the defaults above apply.
 
-`SettingsSelector` / `AlgorithmSelector` / `ExcelFormatSelector` / `OrarFixSelector` are copy-paste console-prompt siblings, each defaulting to option 1 on empty/redirected stdin.
+`SettingsSelector` / `ExcelFormatSelector` / `OrarFixSelector` are copy-paste console-prompt siblings, each defaulting to option 1 on empty/redirected stdin. (There was a fourth, `AlgorithmSelector`; it went with the second engine.)
 
 ### 6.3 `DataPathResolver`
 
@@ -329,7 +346,7 @@ Relative paths are resolved by walking **upward** from the current directory and
 
 ### 7.1 Interactive flow (default)
 
-Four numbered prompts (settings profile → algorithm → Excel format → fixed schedule), then `ScheduleExample.DemonstrateUsage`: load data → read OrarFix pins → print the dataset → generate best schedules → validate → print the best schedule and teacher-hole count → export the batch.
+Three numbered prompts (settings profile → Excel format → fixed schedule; there is no engine prompt, since there is one engine), then `ScheduleExample.DemonstrateUsage`: load data → read OrarFix pins → print the dataset → generate best schedules → validate → print the best schedule and teacher-hole count → export the batch.
 
 > Cosmetic gotcha: the final message claims the Excel file was created "on your Desktop" — output actually goes to the hardcoded `C:\Users\IulianMohonea\PersonalStuff\Generated Schedules` (§ 12.1).
 
@@ -345,9 +362,11 @@ Four numbered prompts (settings profile → algorithm → Excel format → fixed
 | `--verify-language-groups` | Dump French/German slot placement on sample data |
 | `--verify-full-generation` | One full generation on sample data + timing |
 | `--verify-best-generation` | `GenerateBestMany` on the real workbook |
-| `--verify-ortools-generation [n]` | OR-Tools generation (n defaults to 2) + grade |
+| `--verify-ortools-generation [n]` | The same engine on the real workbook, n schedules (default 2) + grade |
 | `--verify-unirea-export` | Generate once and export in the Unirea format to `%TEMP%` |
 | `--data-excel <path>` | Override the data workbook (interactive path only) |
+
+> Every generation mode now runs the one engine (they used to be split between the two), so `--verify-full-generation`, `--verify-best-generation` and `--verify-ortools-generation` differ only in the settings and workbook they load and how many schedules they ask for.
 
 > The `--verify-*` modes mostly set `RuntimeSchoolSettings.Current` but not `CurrentProfile` — so export folder naming can say `DefaultSettings` even when Unirea settings are loaded.
 
@@ -379,7 +398,7 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 
 | File | What it pins down |
 |---|---|
-| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), shift **label** by grade, subject defaults (and that **no** daily limit is derived), parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
+| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), the **shift** by grade (from `AfternoonGrades`), subject defaults (and that **no** daily limit is derived), parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
 | `ExcelReaderTests` | `ExcelScheduleDataReader` against a real .xlsx: non-blank trimmed cells, used range, addresses; `GetData`'s file entry point |
 | `SchoolSettingsTests` | The one-timeline day and its fixed ends, the scheduling window with and without a per-class limit (never past the last hour), and that the ringing-minute label moves no constraint |
 | `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, **classroom clashes** (room lists, combined lessons, a lesson with no room), the group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
@@ -412,17 +431,19 @@ Still useful alongside the suite:
 
 ### 12.2 Behavior gotchas
 
-1. The legacy engine's **no-holes/compactness enforcement is commented out** in `SchedulePlacementContext.CanPlace` ("Temporarily relaxed for real-data schedulability testing") — holey candidates are only caught by post-hoc validation, flipping `IsValid` to false.
-2. The legacy engine's **randomization is effectively inert** on the live search path (placement scores are unique ⇒ `ShuffleWithinPriority` has no ties to break), so `GenerateMany(n>1)` / `GenerateBestMany` typically return **one** schedule after paying for up to `8n` / `2·pool` full searches.
-3. The **hard-subject-late grading term is dead for imported data** (codes vs full names, § 5.3).
-4. **CSV import throws**; the only real input format is the two-sheet workbook.
-5. Excel subject colors use `string.GetHashCode()` — **not stable across processes** (per-run color assignment).
-6. OR-Tools worst case is `ScheduleExportCount × 30 s` (5 min with defaults); the legacy budget is 10 M placement states.
+1. The **hard-subject-late grading term is dead for imported data** (codes vs full names, § 5.3).
+2. **CSV import throws**; the only real input format is the two-sheet workbook.
+3. Excel subject colors use `string.GetHashCode()` — **not stable across processes** (per-run color assignment).
+4. `candidatePoolSize` (`ScheduleCandidatePoolSize = 15`) is **accepted and ignored** by the engine: it sized a randomized search's pool, and a complete solver has none. `ScheduleExportCount` still governs how many distinct schedules are asked for.
+5. Generation is bounded by `OrToolsScheduleAlgorithm.TotalTimeLimitSeconds` (120 s) rather than `ScheduleExportCount × 30 s`, so asking for ten schedules no longer costs five minutes — the later ones just get smaller slices, and the loop stops when the budget runs out.
+6. `Class.MaxHoursPerDay` narrows a class's **window**, not just its daily count (§ 6.1) — a capped class cannot be the one taught late in a shared room. Imports derive no daily limits, so this only bites when someone sets one by hand.
 7. Mangled `?` glyphs where ✓/✗ were intended, in `ScheduleExporter` and `ScheduleExample` console/Excel output.
 
 ### 12.3 Dead-but-instructive code inventory
 
-The alternative "class-by-class, cell-by-cell" legacy search strategy is never entered from the live path: `ScheduleSearch.TryPlaceClassGroup`/`TryPlaceClassBlocks`/`TryPlaceNextClassCell`/`GetCandidateSubjects`/`GetPlacementQualityScore`/`CandidatePriority`, plus `SchedulePlacementContext.GetNextClassCell`/`CreateCheckpoint`/`Restore`/`KeepsClassDayCompact`/`KeepsSplitLessonAtDayBoundary`/`GetTeacherHoleDelta` (the `teacherHoleDelta × 1000` heuristic lives there). Also unused: `EarlyFirstScheduleAlgorithm.TryPrePlaceSynchronizedGroups`, `ScheduleSearch.TryPlaceAllBlocks`, `ScheduleCandidateSelector`, `TeacherRestrictionHelper.CanTeachBlock`, `Examples/ExcelExportExample`, `Class.TimeSlots`, `Subject.PreferDistributedSchedule`, `Teacher.IsLocked`.
+Unused: `ClassSubject.ScheduledHours` (persisted and round-tripped, written by nothing since the early-first search was deleted), `TeacherRestrictionHelper.CanTeachBlock`, `Examples/ExcelExportExample`, `Class.TimeSlots`, `Subject.PreferDistributedSchedule`, `Teacher.IsLocked`.
+
+> The old dead-code hoard here was the early-first engine's unreachable second strategy ("class-by-class, cell-by-cell", with a teacher-hole-delta heuristic and the commented-out compactness rules). It went with the engine — see [ORTOOLS_ALGORITHM.md § 7](ORTOOLS_ALGORITHM.md#7-what-was-removed-and-where-it-went). Its one genuinely useful idea, scoring a placement by how many teacher holes it would open, is in the CP-SAT objective instead.
 
 ---
 
@@ -454,8 +475,8 @@ The alternative "class-by-class, cell-by-cell" legacy search strategy is never e
 | Validation authority | `Algorithm/Models/Schedule.cs` (`GetConflicts`) |
 | Availability authority | `Algorithm/TeacherRestrictions/TeacherRestrictionHelper.cs` |
 | Classroom authority | `Algorithm/Classrooms/ClassroomHelper.cs` (§ 2.5) |
-| Legacy engine | `Algorithm/ConstraintScheduling/` |
-| CP-SAT engine | `Algorithm/OrToolsScheduling/` |
+| The engine (CP-SAT) | `Algorithm/OrToolsScheduling/` |
+| Blocks, daily load, pre-flight checks | `Algorithm/Scheduling/` |
 | Fixed hours | `Algorithm/FixedSchedule/` |
 | Input importer | `Algorithm/Import/ExcelScheduleDataImporter.cs` |
 | Settings + global state | `Algorithm/Settings/` (`RuntimeSchoolSettings`) |
@@ -476,4 +497,4 @@ dotnet run --project ScheduleMaker.Web        # web UI at https://localhost:6266
 ## 15. See Also
 
 - [README.md](README.md) — documentation index
-- [SCHEDULING_ALGORITHMS.md](SCHEDULING_ALGORITHMS.md) · [FIXED_HOURS.md](FIXED_HOURS.md) · [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) · [WEB_APP.md](WEB_APP.md)
+- [ORTOOLS_ALGORITHM.md](ORTOOLS_ALGORITHM.md) · [FIXED_HOURS.md](FIXED_HOURS.md) · [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) · [WEB_APP.md](WEB_APP.md)

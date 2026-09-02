@@ -2,6 +2,8 @@
   "StartingHour": 7,
   "StartingMinute": 30,
   "LastStartingHour": 18,
+  "AfternoonStartingHour": 11,
+  "AfternoonGrades": [ 9, 10 ],
   "Language": "ro-RO",
   "ScheduleExportCount": 10,
   "ScheduleCandidatePoolSize": 15,

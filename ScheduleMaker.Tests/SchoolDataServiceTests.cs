@@ -66,19 +66,47 @@ public class SchoolDataServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ImportFromExcel_RecordsTheImportWarningsOnTheProfile()
+    public async Task ImportFromExcel_RecordsTheImportWarningsOnTheProfileButNotOnTheGenerationCopy()
     {
         // ROM is declared for the class but nobody teaches it.
         await ImportAsync(Workbook(
             new[] { ("9A", "MAT", "12"), ("9A", "ROM", "12") },
             new[] { ("POP ANA", "9A", "MAT", 4) }));
 
-        var warning = Assert.Single(_host.Data.Data.ImportWarnings);
+        var warning = Assert.Single(_host.Data.ImportWarnings);
         Assert.Contains("9A - ROM", warning);
 
         // They belong to the profile, not to the in-memory graph: a reload must still have them.
         _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
-        Assert.Single(_host.Data.CloneDataForGeneration().ImportWarnings);
+        Assert.Single(_host.Data.ImportWarnings);
+
+        // But they are NOT handed to a generation run. They describe the workbook that was
+        // imported — this one is about a row the import turns into no assignment at all — so
+        // replaying them told the user about problems no edit of theirs could ever clear.
+        // Generation warns about the catalog it is given instead.
+        Assert.Empty(_host.Data.CloneDataForGeneration().ImportWarnings);
+    }
+
+    [Fact]
+    public async Task EditingTheCatalogDropsTheStaleImportWarnings()
+    {
+        // ROM is declared for the class but nobody teaches it, so the import flags it.
+        await ImportAsync(Workbook(
+            new[] { ("9A", "MAT", "12"), ("9A", "ROM", "12") },
+            new[] { ("POP ANA", "9A", "MAT", 4) }));
+
+        Assert.Single(_host.Data.ImportWarnings);
+
+        // Removing the subject the warning is about must not leave the warning behind: it described
+        // the workbook, and this catalog is no longer that workbook. Any hand edit does it.
+        var subject = _host.Data.Data.Subjects.First(item => item.Name == "MAT");
+        _host.Data.RemoveSubject(subject.Id);
+
+        Assert.Empty(_host.Data.ImportWarnings);
+
+        // And it stays gone across a reload — the run state was saved, not just the field.
+        _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
+        Assert.Empty(_host.Data.ImportWarnings);
     }
 
     [Fact]
@@ -230,12 +258,12 @@ public class SchoolDataServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task CloneDataForGeneration_ProtectsTheLiveGraphFromTheEnginesScratchState()
+    public async Task CloneDataForGeneration_ProtectsTheLiveGraphFromWritesToTheCopy()
     {
         await ImportAsync(SimpleWorkbook());
         var copy = _host.Data.CloneDataForGeneration();
 
-        // This is what the legacy search does to the graph it is handed.
+        // Whatever a run writes on its own copy must not reach the graph the pages are bound to.
         foreach (var assignment in copy.ClassSubjects)
         {
             assignment.ScheduledHours = 3;

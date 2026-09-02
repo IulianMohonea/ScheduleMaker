@@ -3,7 +3,7 @@ using ProiectOrarV2.Algorithm.Settings;
 namespace ProiectOrarV2.Algorithm.FixedSchedule
 {
     /// <summary>
-    /// Console picker for the fixed (HARD) schedule. Mirrors <see cref="AlgorithmSelector"/>
+    /// Console picker for the fixed (HARD) schedule. Mirrors <see cref="SettingsSelector"/>
     /// and friends: lists the options, reads a number, defaults to "no fixed schedule" when
     /// input is missing or unrecognized (e.g. when stdin is redirected). The chosen file is
     /// stored on <see cref="RuntimeSchoolSettings.Current"/> so the rest of the run picks it up.
@@ -66,11 +66,6 @@ namespace ProiectOrarV2.Algorithm.FixedSchedule
 
             RuntimeSchoolSettings.Current.OrarFixExcelPath = path;
             Console.WriteLine($"Using fixed schedule: {resolved}");
-
-            if (RuntimeSchoolSettings.CurrentAlgorithm != AlgorithmChoice.Google)
-            {
-                Console.WriteLine("Note: HARD pins are only enforced by the Google (OR-Tools) algorithm; they will be ignored for the selected engine.");
-            }
         }
 
         private static void GenerateTemplate(string? dataPath)

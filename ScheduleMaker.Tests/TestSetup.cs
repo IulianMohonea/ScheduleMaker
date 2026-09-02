@@ -9,7 +9,7 @@ using Xunit;
 // ---------------------------------------------------------------------------------------------
 // SCOPE: these tests never run a scheduling engine.
 //
-// No EarlyFirstScheduleAlgorithm, no OrToolsScheduleAlgorithm, no ScheduleGenerator, no
+// No OrToolsScheduleAlgorithm, no ScheduleGenerator, no
 // ScheduleGenerationService success path — a real solve takes minutes and routinely fails for
 // reasons that have nothing to do with the change under test, which is exactly why CLAUDE.md
 // forbids the --verify-*-generation console modes. What is covered instead is everything the

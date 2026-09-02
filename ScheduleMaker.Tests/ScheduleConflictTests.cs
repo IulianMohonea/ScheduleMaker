@@ -1,3 +1,4 @@
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
@@ -267,23 +268,89 @@ public class ScheduleConflictTests : IDisposable
     // A room belongs to no class, so — exactly like a teacher — two classes in it at the same time
     // collide. Which rooms a lesson takes up is a catalog fact (the workbook's `Sali` column lands
     // on the assignment as PreferredClassroom), never the display stamp on the TimeSlot.
+    //
+    // One room, one class — whether it is either class's usual room or one they have both come to.
+    // The only exceptions are the two MayShareRoom states: lessons of the same class, and the classes
+    // of one combined lesson. The way out of a collision is a different room: an assignment naming
+    // several rooms is taught in one of them, and the room it was placed in is what it occupies.
+    // See ClassroomHelper.
 
     [Fact]
-    public void TwoClassesInOneRoomAtTheSameHourIsAConflict()
+    public void TwoClassesVisitingOneRoomAtTheSameHourIsAConflict()
     {
-        var german = Domain.Subject(1, "GER");
-        var first = Domain.Assignment(
-            1, Domain.Class(1, "5A"), german, Domain.Teacher(1, "POP ANA"), preferredClassroom: "41");
-        var second = Domain.Assignment(
-            2, Domain.Class(2, "6A"), german, Domain.Teacher(2, "ION DAN"), preferredClassroom: "41");
+        // Each class has a room of its own (12 and 13, two hours each) and comes to 41 for German.
+        var mathematics = Domain.Subject(1, "MAT");
+        var german = Domain.Subject(2, "GER");
+        var fifthA = Domain.Class(1, "5A");
+        var sixthA = Domain.Class(2, "6A");
+
+        var fifthOwn = Domain.Assignment(
+            1, fifthA, mathematics, Domain.Teacher(1, "POP ANA"), hoursPerWeek: 2, preferredClassroom: "12");
+        var sixthOwn = Domain.Assignment(
+            2, sixthA, mathematics, Domain.Teacher(2, "ION DAN"), hoursPerWeek: 2, preferredClassroom: "13");
+        var fifthGerman = Domain.Assignment(
+            3, fifthA, german, Domain.Teacher(3, "MARIN EVA"), preferredClassroom: "41");
+        var sixthGerman = Domain.Assignment(
+            4, sixthA, german, Domain.Teacher(4, "TOMA ILIE"), preferredClassroom: "41");
 
         var schedule = ScheduleOf(
-            new[] { first, second },
-            Domain.Slot(1, first, DayOfWeek.Monday, 3),
-            Domain.Slot(2, second, DayOfWeek.Monday, 3));
+            new[] { fifthOwn, sixthOwn, fifthGerman, sixthGerman },
+            Domain.Slot(1, fifthOwn, DayOfWeek.Monday, 0),
+            Domain.Slot(2, fifthOwn, DayOfWeek.Monday, 1),
+            Domain.Slot(3, sixthOwn, DayOfWeek.Monday, 0),
+            Domain.Slot(4, sixthOwn, DayOfWeek.Monday, 1),
+            Domain.Slot(5, fifthGerman, DayOfWeek.Monday, 3),
+            Domain.Slot(6, sixthGerman, DayOfWeek.Monday, 3));
 
         var conflict = Assert.Single(schedule.GetConflicts());
         Assert.Equal("Classroom 41 has multiple classes at Monday 10:00: 5A, 6A", conflict);
+    }
+
+    [Fact]
+    public void TwoClassesWhoseOwnRoomIsTheSameOneStillCollide()
+    {
+        // Room 12 is where both are usually taught. Two classes cannot be in it at once, so this is
+        // a conflict — and the reason a workbook that records every hour of both classes in room 12
+        // has no timetable at all until some of those hours name where they are really held.
+        var mathematics = Domain.Subject(1, "MAT");
+        var first = Domain.Assignment(
+            1, Domain.Class(1, "5A"), mathematics, Domain.Teacher(1, "POP ANA"), preferredClassroom: "12");
+        var second = Domain.Assignment(
+            2, Domain.Class(2, "6A"), mathematics, Domain.Teacher(2, "ION DAN"), preferredClassroom: "12");
+
+        var schedule = ScheduleOf(
+            new[] { first, second },
+            Domain.Slot(1, first, DayOfWeek.Monday, 3, classroom: "12"),
+            Domain.Slot(2, second, DayOfWeek.Monday, 3, classroom: "12"));
+
+        var conflict = Assert.Single(schedule.GetConflicts());
+        Assert.Equal("Classroom 12 has multiple classes at Monday 10:00: 5A, 6A", conflict);
+    }
+
+    [Fact]
+    public void AClassComingIntoTheRoomAnotherClassIsInIsAConflict()
+    {
+        // 6A's own room is 13; it comes to 12 for German while 5A, whose room that is, is in it.
+        var mathematics = Domain.Subject(1, "MAT");
+        var german = Domain.Subject(2, "GER");
+        var sixthA = Domain.Class(2, "6A");
+
+        var fifthOwn = Domain.Assignment(
+            1, Domain.Class(1, "5A"), mathematics, Domain.Teacher(1, "POP ANA"), preferredClassroom: "12");
+        var sixthOwn = Domain.Assignment(
+            2, sixthA, mathematics, Domain.Teacher(2, "ION DAN"), hoursPerWeek: 2, preferredClassroom: "13");
+        var sixthGerman = Domain.Assignment(
+            3, sixthA, german, Domain.Teacher(3, "MARIN EVA"), preferredClassroom: "12");
+
+        var schedule = ScheduleOf(
+            new[] { fifthOwn, sixthOwn, sixthGerman },
+            Domain.Slot(1, fifthOwn, DayOfWeek.Monday, 3, classroom: "12"),
+            Domain.Slot(2, sixthOwn, DayOfWeek.Monday, 0, classroom: "13"),
+            Domain.Slot(3, sixthOwn, DayOfWeek.Monday, 1, classroom: "13"),
+            Domain.Slot(4, sixthGerman, DayOfWeek.Monday, 3, classroom: "12"));
+
+        var conflict = Assert.Single(schedule.GetConflicts());
+        Assert.Equal("Classroom 12 has multiple classes at Monday 10:00: 5A, 6A", conflict);
     }
 
     [Fact]
@@ -346,24 +413,34 @@ public class ScheduleConflictTests : IDisposable
     }
 
     [Fact]
-    public void ARoomListBooksEveryRoomInIt()
+    public void ALessonWithAChoiceOfRoomsOccupiesTheOneItWasPlacedIn()
     {
-        // "14, 16" is not a choice between two rooms: it is a lesson whose groups run in both at
-        // once, so another class in 16 is a clash even though the strings differ.
+        // "14, 16" is a choice, not a conjunction: the lesson is taught in one of them, and the room
+        // it was placed in is stamped on the slot. Placed in 16 it collides with 9B, which is in 16;
+        // placed in 14 it does not — that choice is how a class whose usual room is taken still gets
+        // its hour, and the only give in the one-room-one-class rule.
         var french = Domain.Assignment(
-            1, Domain.Class(1, "9A"), Domain.Subject(1, "FR"), Domain.Teacher(1, "POP ANA"),
+            1, Domain.Class(1, "9A"), Domain.Subject(1, "FR"), Domain.Teacher(1, "MARIN EVA"),
             preferredClassroom: "14, 16");
         var latin = Domain.Assignment(
             2, Domain.Class(2, "9B"), Domain.Subject(2, "LAT"), Domain.Teacher(2, "ION DAN"),
             preferredClassroom: "16");
 
-        var schedule = ScheduleOf(
+        var collides = ScheduleOf(
             new[] { french, latin },
-            Domain.Slot(1, french, DayOfWeek.Monday, 3),
-            Domain.Slot(2, latin, DayOfWeek.Monday, 3));
+            Domain.Slot(1, french, DayOfWeek.Monday, 3, classroom: "16"),
+            Domain.Slot(2, latin, DayOfWeek.Monday, 3, classroom: "16"));
 
-        var conflict = Assert.Single(schedule.GetConflicts());
-        Assert.Equal("Classroom 16 has multiple classes at Monday 10:00: 9A, 9B", conflict);
+        Assert.Equal(
+            "Classroom 16 has multiple classes at Monday 10:00: 9A, 9B",
+            Assert.Single(collides.GetConflicts()));
+
+        var dodges = ScheduleOf(
+            new[] { french, latin },
+            Domain.Slot(1, french, DayOfWeek.Monday, 3, classroom: "14"),
+            Domain.Slot(2, latin, DayOfWeek.Monday, 3, classroom: "16"));
+
+        Assert.Empty(dodges.GetConflicts());
     }
 
     [Fact]

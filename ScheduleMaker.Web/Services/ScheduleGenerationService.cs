@@ -1,4 +1,5 @@
 using ProiectOrarV2.Algorithm;
+using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.OrToolsScheduling;
@@ -9,9 +10,10 @@ namespace ScheduleMaker.Web.Services
 {
     /// <summary>
     /// Web-facing wrapper around the same pipeline the console <c>ScheduleExample.DemonstrateUsage</c>
-    /// runs: pick a settings profile / algorithm / Excel format, generate the best schedules from the
-    /// caller's catalog, validate them and (optionally) export to Excel. Instead of writing to the
-    /// console it returns a structured <see cref="ScheduleGenerationResult"/> the UI can render.
+    /// runs: pick a settings profile and an Excel format, solve the caller's catalog with
+    /// <see cref="OrToolsScheduleAlgorithm"/>, validate the result and (optionally) export it to
+    /// Excel. Instead of writing to the console it returns a structured
+    /// <see cref="ScheduleGenerationResult"/> the UI can render.
     /// </summary>
     public class ScheduleGenerationService
     {
@@ -24,9 +26,10 @@ namespace ScheduleMaker.Web.Services
 
         /// <param name="data">
         /// The catalog to schedule — the active profile's own data (what the editor pages show and
-        /// what an Excel import loaded into it), <b>not</b> a workbook re-read from disk. It must be
-        /// a private copy: the engines mutate <c>ClassSubject.ScheduledHours</c> in place, so handing
-        /// over the live graph would corrupt what the UI is bound to. See
+        /// what an Excel import loaded into it), <b>not</b> a workbook re-read from disk. It must
+        /// stay a private copy: the generated <c>Schedule</c> holds references to these very
+        /// <c>Class</c>/<c>ClassSubject</c> objects, so a shared graph would let a later catalog edit
+        /// rewrite a timetable that has already been produced. See
         /// <see cref="SchoolDataService.CloneDataForGeneration"/>.
         /// </param>
         /// <param name="settings">
@@ -38,14 +41,12 @@ namespace ScheduleMaker.Web.Services
             GetData data,
             SchoolSettings settings,
             SettingsProfile profile,
-            AlgorithmChoice algorithm,
             ExcelFormat excelFormat,
             bool exportToExcel)
         {
             // Mirror the console selectors: they set the same static runtime state before generating.
             RuntimeSchoolSettings.Current = settings;
             RuntimeSchoolSettings.CurrentProfile = profile;
-            RuntimeSchoolSettings.CurrentAlgorithm = algorithm;
             RuntimeSchoolSettings.CurrentExcelFormat = excelFormat;
 
             if (data.Classes.Count == 0 || data.ClassSubjects.Count == 0)
@@ -62,24 +63,18 @@ namespace ScheduleMaker.Web.Services
             var fixedSchedule = new FixedScheduleReader().Read(
                 DataPathResolver.Resolve(settings.OrarFixExcelPath), data, settings);
 
-            // Treat everything placed by hand in the Schedule editor as HARD pins the solver
-            // must keep. They are matched by class/subject/teacher name rather than id, which also
-            // covers a schedule carried over from a catalog whose ids have since been rebuilt.
+            // Everything placed BY HAND in the Schedule editor becomes a HARD pin the solver must
+            // keep. Matched by class/subject/teacher name rather than id, which also covers a
+            // schedule carried over from a catalog whose ids have since been rebuilt.
             var (manualPins, manualWarnings) = BuildManualPins(_scheduleState.Current, data, settings);
 
             var allFixedWarnings = fixedSchedule.Warnings.Concat(manualWarnings).ToList();
-            if (manualPins.Count > 0 && algorithm != AlgorithmChoice.Google)
-            {
-                // A UiStrings key, not a sentence: this service is a singleton shared by every tab,
-                // so the Generate page resolves it in the viewer's language (UiPreferences.TOrSelf).
-                allFixedWarnings.Add("gen.warn.manualPinsLegacy");
-            }
 
-            var engine = ScheduleAlgorithmFactory.Create(algorithm);
-            if (engine is OrToolsScheduleAlgorithm orToolsAlgorithm)
+            // Every pin — OrarFix's and the editor's — is a HARD constraint of the model.
+            var engine = new OrToolsScheduleAlgorithm
             {
-                orToolsAlgorithm.FixedAssignments = fixedSchedule.Assignments.Concat(manualPins).ToList();
-            }
+                FixedAssignments = fixedSchedule.Assignments.Concat(manualPins).ToList(),
+            };
 
             var generator = new ScheduleGenerator(data, engine);
             var schedules = generator.GenerateBestSchedules(
@@ -89,7 +84,7 @@ namespace ScheduleMaker.Web.Services
 
             var result = new ScheduleGenerationResult
             {
-                ImportWarnings = data.ImportWarnings.ToList(),
+                CatalogWarnings = FindCatalogWarnings(data),
                 FixedLessonCount = fixedSchedule.Assignments.Count,
                 ManualFixedCount = manualPins.Count,
                 FixedLessonWarnings = allFixedWarnings,
@@ -134,6 +129,53 @@ namespace ScheduleMaker.Web.Services
             return result;
         }
 
+        /// <summary>
+        /// What is odd about the catalog <b>as it stands</b> — recomputed on every run, so it can
+        /// never tell the user about something they have already fixed.
+        /// </summary>
+        /// <remarks>
+        /// This replaced echoing the stored Excel import warnings, which were a snapshot of the
+        /// workbook: they survived every hand edit and one of them ("listed in the class summary but
+        /// no teacher summary row assigns it") described a row the import turns into nothing at all,
+        /// so no amount of editing could clear it. The import's own findings still live on the
+        /// profile and are shown on the Data page against the file that produced them.
+        /// </remarks>
+        private static List<string> FindCatalogWarnings(GetData data)
+        {
+            var warnings = new List<string>();
+
+            foreach (var assignment in data.ClassSubjects
+                .Where(assignment => assignment.NumberOfHoursPerWeek <= 0)
+                .OrderBy(assignment => assignment.Class.Name)
+                .ThenBy(assignment => assignment.Subject.Name))
+            {
+                warnings.Add(
+                    $"{assignment.Class.Name} - {assignment.Subject.Name} ({assignment.Teacher.Name}) " +
+                    "has no weekly hours, so nothing will be scheduled for it.");
+            }
+
+            foreach (var assignment in data.ClassSubjects
+                .Where(assignment => string.IsNullOrWhiteSpace(assignment.PreferredClassroom))
+                .OrderBy(assignment => assignment.Class.Name)
+                .ThenBy(assignment => assignment.Subject.Name))
+            {
+                // A lesson with no room books none, so it can share an hour with anything — see
+                // ClassroomHelper. Worth saying out loud; it is usually a missing catalog row.
+                warnings.Add(
+                    $"{assignment.Class.Name} - {assignment.Subject.Name} has no classroom, " +
+                    "so it takes up no room and cannot clash over one.");
+            }
+
+            foreach (var classEntity in data.Classes
+                .Where(classEntity => data.ClassSubjects.All(assignment => assignment.ClassId != classEntity.Id))
+                .OrderBy(classEntity => classEntity.Name))
+            {
+                warnings.Add($"Class {classEntity.Name} has no assignments, so its timetable will be empty.");
+            }
+
+            return warnings;
+        }
+
         // Convert the hand-built schedule's lessons into HARD pins against the generation data.
         // TimeSlot.Hour is the class-local period (0 = first lesson of the class's shift), which
         // is independent of the clock start hour, so it can be reused as the pin period directly.
@@ -150,6 +192,16 @@ namespace ScheduleMaker.Web.Services
 
             foreach (var slot in manual.TimeSlots)
             {
+                // Hand-placed only. A generated lesson carries Id 0 (the solution reader leaves it
+                // there) while Place/MoveSlot stamp a real id, so this is the line between "a human
+                // put this here" and "the last run did". Pinning a whole generated timetable would
+                // make every regeneration reproduce it — and would let a schedule built before the
+                // shifts existed override them, which is exactly what a shift must not allow.
+                if (slot.Id == 0)
+                {
+                    continue;
+                }
+
                 var classSubject = data.ClassSubjects.FirstOrDefault(cs =>
                     cs.Class.Name == slot.Class.Name &&
                     cs.Subject.Name == slot.ClassSubject.Subject.Name &&

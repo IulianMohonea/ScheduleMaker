@@ -92,8 +92,8 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
             int clockHour = _settings.GetClockHour(classEntity, periodIndex);
 
             // A class-level block is checked here too, so every caller that already asks "can this
-            // lesson go in this slot?" — both engines and Schedule.GetConflicts — honours it without
-            // a second hook.
+            // lesson go in this slot?" — the model builder, Schedule.GetConflicts and the web
+            // editor — honours it without a second hook.
             string? classBlock = GetClassBlockViolation(classEntity, day, periodIndex);
             if (classBlock != null)
             {
@@ -175,17 +175,18 @@ namespace ProiectOrarV2.Algorithm.TeacherRestrictions
         }
 
         /// <summary>
-        /// Every (day, period) cell a class could be taught in. Instance rather than static because
-        /// the day's length is a settings question now: a class's own daily limit is optional, and
-        /// when it states none the whole school day is available.
+        /// Every (day, period) cell a class could be taught in — the periods of its
+        /// <see cref="SchoolSettings.GetDayWindow"/>, which is its shift's share of the day narrowed
+        /// again by its own daily limit if it set one. Instance rather than static because that is a
+        /// settings question.
         /// </summary>
         private IEnumerable<(Class Class, DayOfWeek Day, int PeriodIndex)> ClassDailySlots(Class classEntity)
         {
-            int windowPeriods = _settings.GetScheduleWindowPeriods(classEntity);
+            var window = _settings.GetDayWindow(classEntity);
 
             foreach (var day in GetSchoolDays())
             {
-                for (int periodIndex = 0; periodIndex < windowPeriods; periodIndex++)
+                foreach (int periodIndex in window.Periods())
                 {
                     yield return (classEntity, day, periodIndex);
                 }

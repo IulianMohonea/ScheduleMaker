@@ -101,8 +101,13 @@ namespace ScheduleMaker.Web.Services
             ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings,
             int? ignoreTimeSlotId = null)
         {
+            // The whole school day, deliberately — not the class's shift window. A shift is the
+            // solver's default (an afternoon class starts at 11:30 unless told otherwise), and a
+            // lesson placed here by hand IS the telling otherwise: it becomes a HARD pin, and
+            // ClassDayWindows lets the class's day begin where the pin is. Refusing the drop would
+            // make that impossible to express.
             int period = clockHour - settings.GetStartingHour(classSubject.Class);
-            if (period < 0 || period >= settings.GetScheduleWindowPeriods(classSubject.Class))
+            if (period < 0 || period >= settings.PeriodsPerDay)
             {
                 return (false, "place.err.outsideShift", null);
             }
@@ -147,8 +152,9 @@ namespace ScheduleMaker.Web.Services
                 // A classroom is a resource like the teacher: whichever board the lesson is being
                 // placed from, another class already in the room it is taught in refuses it. Rooms
                 // come from the catalog (the workbook's Sali column) via the same authority the
-                // engines book them with, and a lesson taught to several classes at once shares its
-                // room with itself.
+                // solver books them with, and a lesson taught to several classes at once shares its
+                // room with itself. A lesson with several rooms is refused only when every one of
+                // them is taken — one free room is all it needs.
                 var occupant = ClassroomHelper.FindOccupant(
                     slots, classSubject, day, clockHour, settings, ignoreTimeSlotId);
                 if (occupant is not null)
@@ -179,10 +185,9 @@ namespace ScheduleMaker.Web.Services
             }
 
             int period = clockHour - settings.GetStartingHour(classSubject.Class);
-            int nextId = Current.TimeSlots.Count == 0 ? 1 : Current.TimeSlots.Max(ts => ts.Id) + 1;
             Current.TimeSlots.Add(new TimeSlot
             {
-                Id = nextId,
+                Id = NextSlotId(),
                 ClassId = classSubject.ClassId,
                 Class = classSubject.Class,
                 ClassSubjectId = classSubject.Id,
@@ -228,8 +233,25 @@ namespace ScheduleMaker.Web.Services
 
             slot.Day = day;
             slot.Hour = period;
+
+            // Dragging a generated lesson somewhere is placing it by hand, so it earns an id and
+            // becomes a pin the next generation keeps (see ScheduleGenerationService.BuildManualPins).
+            if (slot.Id == 0)
+            {
+                slot.Id = NextSlotId();
+            }
+
             _dataService.PersistSchedule(Current, Settings, Label);
             return (true, null, null);
+        }
+
+        // Ids mark a lesson as hand-placed; a generated one carries 0. Max()+1 over a generated
+        // schedule therefore starts at 1, which is what tells the two apart on the next run.
+        private int NextSlotId()
+        {
+            return Current is null || Current.TimeSlots.Count == 0
+                ? 1
+                : Current.TimeSlots.Max(timeSlot => timeSlot.Id) + 1;
         }
 
         public void RemoveSlot(int timeSlotId)

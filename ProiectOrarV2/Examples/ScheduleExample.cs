@@ -88,7 +88,7 @@ namespace ProiectOrarV2.Examples
             // Generate schedule using the ScheduleGenerator
             Console.WriteLine("\n\n=== GENERATING SCHEDULE ===\n");
             
-            var algorithm = ScheduleAlgorithmFactory.Create(RuntimeSchoolSettings.CurrentAlgorithm);
+            var algorithm = new OrToolsScheduleAlgorithm();
 
             if (fixedSchedule.Assignments.Count > 0 || fixedSchedule.Warnings.Count > 0)
             {
@@ -101,14 +101,9 @@ namespace ProiectOrarV2.Examples
                 Console.WriteLine();
             }
 
-            if (algorithm is OrToolsScheduleAlgorithm orToolsAlgorithm)
-            {
-                orToolsAlgorithm.FixedAssignments = fixedSchedule.Assignments;
-            }
-            else if (fixedSchedule.Assignments.Count > 0)
-            {
-                Console.WriteLine("Note: OrarFix pins are only enforced by the Google (OR-Tools) algorithm; they were ignored for the selected engine.\n");
-            }
+            // Pins are HARD constraints of the model, so they are simply handed over — there is no
+            // longer an engine that would quietly ignore them.
+            algorithm.FixedAssignments = fixedSchedule.Assignments;
 
             var generator = new ScheduleGenerator(data, algorithm);
             int candidatePoolSize = settings.ScheduleCandidatePoolSize;

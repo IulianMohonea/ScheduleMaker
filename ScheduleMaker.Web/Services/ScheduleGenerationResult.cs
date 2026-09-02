@@ -29,7 +29,13 @@ namespace ScheduleMaker.Web.Services
 
         public List<string> FixedLessonWarnings { get; set; } = new();
 
-        public List<string> ImportWarnings { get; set; } = new();
+        /// <summary>
+        /// What is odd about the catalog this run was given, worked out at run time. Not the Excel
+        /// import's warnings: those describe a workbook, live on the profile and are shown on the
+        /// Data page.
+        /// </summary>
+        public List<string> CatalogWarnings { get; set; } = new();
+
         public List<string> Conflicts { get; set; } = new();
 
         public List<ScheduleSlotRow> Slots { get; set; } = new();

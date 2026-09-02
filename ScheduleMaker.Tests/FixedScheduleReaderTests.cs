@@ -79,15 +79,29 @@ public class FixedScheduleReaderTests : IDisposable
     }
 
     [Fact]
-    public void AnHourOutsideTheClassDayIsSkippedWithAWarning()
+    public void AnHourOutsideTheSchoolDayIsSkippedWithAWarning()
     {
-        // 06:00 is before the morning shift starts.
+        // 06:00 is before the day's first hour — no class of either shift can be taught then.
         TempWorkbook.WriteOrarFix(_path, "Luni", new[] { 6 }, ("POP ANA", new[] { "9A" }));
 
         var result = Read();
 
         Assert.Empty(result.Assignments);
-        Assert.Contains(result.Warnings, warning => warning.Contains("outside the morning class 9A's school day"));
+        Assert.Contains(result.Warnings, warning => warning.Contains("outside the school day"));
+    }
+
+    [Fact]
+    public void AnHourBeforeAnAfternoonClassShiftIsStillPinned()
+    {
+        // A pin outranks the shift: 08:00 is early for an afternoon class, but a human saying the
+        // lesson is there is exactly what ClassDayWindows widens that class's day for.
+        TempWorkbook.WriteOrarFix(_path, "Luni", new[] { 8 }, ("POP ANA", new[] { "9A" }));
+
+        var result = Read();
+
+        var pin = Assert.Single(result.Assignments);
+        Assert.Equal(8, pin.ClockHour);
+        Assert.Equal(1, pin.Period);
     }
 
     [Fact]

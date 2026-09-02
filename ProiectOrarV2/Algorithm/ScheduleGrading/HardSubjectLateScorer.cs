@@ -15,9 +15,11 @@ namespace ProiectOrarV2.Algorithm.ScheduleGrading
 
         private static bool IsLateHardSubject(TimeSlot timeSlot)
         {
+            // The "is this subject hard?" test lives in the settings so the solver's objective can
+            // ask exactly the same question — the two must agree or the solver optimises a score
+            // nobody reports.
             return timeSlot.Hour >= ScheduleGradingSettings.HardSubjectLateStartHour &&
-                ScheduleGradingSettings.HardSubjectNameParts.Any(namePart =>
-                    timeSlot.ClassSubject.Subject.Name.Contains(namePart, StringComparison.OrdinalIgnoreCase));
+                ScheduleGradingSettings.IsHardSubject(timeSlot.ClassSubject.Subject.Name);
         }
     }
 }

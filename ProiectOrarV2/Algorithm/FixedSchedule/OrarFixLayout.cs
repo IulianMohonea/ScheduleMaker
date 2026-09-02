@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
+using ProiectOrarV2.Algorithm.Scheduling;
 
 namespace ProiectOrarV2.Algorithm.FixedSchedule
 {

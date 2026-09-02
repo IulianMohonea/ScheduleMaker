@@ -142,12 +142,15 @@ namespace ProiectOrarV2.Algorithm.FixedSchedule
                 return;
             }
 
+            // Bounded by the school day, not by the class's shift: a pin outranks the shift, and
+            // ClassDayWindows lets the pinned class's day begin (or end) where the pin is. Refusing
+            // an early pin here would make "this lesson happens at 08:30" impossible to state.
             int localPeriod = clockHour - settings.GetStartingHour(classEntity);
-            int windowPeriods = settings.GetScheduleWindowPeriods(classEntity);
-            if (localPeriod < 0 || localPeriod >= windowPeriods)
+            if (localPeriod < 0 || localPeriod >= settings.PeriodsPerDay)
             {
-                string shift = classEntity.IsMorningShift ? "morning" : "afternoon";
-                result.Warnings.Add($"{location}: {clockHour}:00 is outside the {shift} class {classEntity.Name}'s school day; cell ignored.");
+                result.Warnings.Add(
+                    $"{location}: {clockHour}:00 is outside the school day " +
+                    $"({settings.FormatClockHour(settings.StartingHour)}–{settings.FormatClockHour(settings.LastStartingHour)}); cell ignored.");
                 return;
             }
 

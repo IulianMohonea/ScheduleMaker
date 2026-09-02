@@ -1,4 +1,5 @@
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.Import
 {
@@ -11,6 +12,19 @@ namespace ProiectOrarV2.Algorithm.Import
         private const int FirstDataRow = 5;
         private const int RoomsColumn = 3;
         private const int ClassDailyCapacityDays = 5;
+
+        private readonly SchoolSettings _settings;
+
+        /// <param name="settings">
+        /// Only one rule is read from it, and only here: which grades are taught in the afternoon
+        /// (<see cref="SchoolSettings.AfternoonGrades"/>), which decides each class's
+        /// <see cref="Class.IsMorningShift"/>. Defaults to the active settings, so a caller that has
+        /// none behaves as the console does.
+        /// </param>
+        public ExcelScheduleDataImporter(SchoolSettings? settings = null)
+        {
+            _settings = settings ?? RuntimeSchoolSettings.Current;
+        }
 
         public ExcelScheduleDataImportResult Import(ExcelWorkbookSnapshot workbook)
         {
@@ -44,7 +58,7 @@ namespace ProiectOrarV2.Algorithm.Import
                     Id = index + 1,
                     Name = name,
                     Profile = "Import Excel",
-                    IsMorningShift = IsMorningShiftClass(name),
+                    IsMorningShift = _settings.IsMorningShiftClass(name),
                     // No per-class daily limit: the school day is the only bound (see SchoolSettings).
                     MaxHoursPerDay = null
                 })
@@ -316,16 +330,6 @@ namespace ProiectOrarV2.Algorithm.Import
 
             section = trimmedClassName[digits.Length];
             return char.IsLetter(section);
-        }
-
-        private static bool IsMorningShiftClass(string className)
-        {
-            if (!TryParseClassName(className, out int grade, out _))
-            {
-                return true;
-            }
-
-            return (grade >= 5 && grade <= 8) || grade >= 11;
         }
 
         private static int GetDefaultMinConsecutiveHours(string subjectCode)

@@ -25,16 +25,6 @@
         </div>
 
         <div class="field">
-            <label for="algorithm">@Prefs.T("generate.algorithm")</label>
-            <select id="algorithm" @bind="_algorithm">
-                @foreach (var algorithm in Enum.GetValues<AlgorithmChoice>())
-                {
-                    <option value="@algorithm">@DescribeAlgorithm(algorithm)</option>
-                }
-            </select>
-        </div>
-
-        <div class="field">
             <label for="format">@Prefs.T("generate.excelFormat")</label>
             <select id="format" @bind="_excelFormat">
                 @foreach (var format in Enum.GetValues<ExcelFormat>())
@@ -100,6 +90,7 @@
                     <div class="label">@Prefs.T("generate.conflicts")</div>
                     <div class="value">@result.Conflicts.Count</div>
                 </div>
+
                 <div class="cell">
                     <div class="label">@Prefs.T("generate.pinned")</div>
                     <div class="value">@result.FixedLessonCount</div>
@@ -156,12 +147,12 @@
         </div>
     }
 
-    @if (result.ImportWarnings.Count > 0 || result.FixedLessonWarnings.Count > 0)
+    @if (result.CatalogWarnings.Count > 0 || result.FixedLessonWarnings.Count > 0)
     {
         <div class="panel">
             <h3>@Prefs.T("generate.warnings")</h3>
             <ul class="list-warn">
-                @foreach (var warning in result.ImportWarnings)
+                @foreach (var warning in result.CatalogWarnings)
                 {
                     <li>@Prefs.TOrSelf(warning)</li>
                 }
@@ -219,7 +210,6 @@
     };
 
     private SettingsProfile _profile = SettingsProfile.DefaultSettings;
-    private AlgorithmChoice _algorithm = AlgorithmChoice.Legacy;
     private ExcelFormat _excelFormat = ExcelFormat.Legacy;
     private bool _exportToExcel;
 
@@ -230,7 +220,6 @@
     protected override void OnInitializedCore()
     {
         _profile = DataService.LastSettingsProfile;
-        _algorithm = DataService.LastAlgorithm;
         _excelFormat = DataService.LastExcelFormat;
     }
 
@@ -248,10 +237,10 @@
 
         // Generation (especially OR-Tools) can take seconds; keep the UI responsive.
         _result = await Task.Run(() =>
-            GenerationService.Generate(data, settings, _profile, _algorithm, _excelFormat, _exportToExcel));
+            GenerationService.Generate(data, settings, _profile, _excelFormat, _exportToExcel));
 
         // Remember the choices for this profile, even if generation failed.
-        DataService.SaveGenerateSelections(_profile, _algorithm, _excelFormat);
+        DataService.SaveGenerateSelections(_profile, _excelFormat);
 
         // Make the best schedule available to the Schedule view (and persist it to the profile).
         if (_result.Succeeded && _result.Schedule is not null && _result.Settings is not null)
@@ -259,7 +248,7 @@
             ScheduleState.Set(
                 _result.Schedule,
                 _result.Settings,
-                $"{DescribeProfile(_profile)} · {DescribeAlgorithm(_algorithm)}");
+                $"{DescribeProfile(_profile)} · {EngineLabel}");
         }
 
         _isRunning = false;
@@ -269,18 +258,14 @@
     // (and saves) the profile's settings, so what the dropdown says and what generation uses agree.
     private void OnProfileSelected() => DataService.SaveSettings(SchoolDataService.PresetSettings(_profile), _profile);
 
+    // Named in the schedule's label so a saved timetable still says what produced it.
+    private string EngineLabel => Prefs.T("algorithm.google");
+
     private string DescribeProfile(SettingsProfile profile) => profile switch
     {
         SettingsProfile.DefaultSettings => Prefs.T("settingsProfile.default"),
         SettingsProfile.UnireaSettings => Prefs.T("settingsProfile.unirea"),
         _ => profile.ToString()
-    };
-
-    private string DescribeAlgorithm(AlgorithmChoice algorithm) => algorithm switch
-    {
-        AlgorithmChoice.Legacy => Prefs.T("algorithm.legacy"),
-        AlgorithmChoice.Google => Prefs.T("algorithm.google"),
-        _ => algorithm.ToString()
     };
 
     private string DescribeFormat(ExcelFormat format) => format switch

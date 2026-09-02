@@ -795,15 +795,15 @@ else
             .ToList();
     }
 
-    // A class board shows the whole day the class may be taught in — the school day, or the shorter
-    // one it gets from its own daily limit if it set one (GetScheduleWindowPeriods) — widened by
-    // anything already placed or blocked outside it. It offers every cell a drop is allowed into,
-    // which is now the honest range: with no fixed shift start, a class's day can begin anywhere.
+    // A class board shows the whole school day, not just the class's shift: the shift is the
+    // solver's default and a hand-placed lesson may legitimately sit outside it (it becomes a pin,
+    // and the class's day is then allowed to begin there — see ClassDayWindows). So the board offers
+    // every cell a drop is allowed into, widened further by anything already placed or blocked.
     private List<int> ClassBoardHours(Class classEntity)
     {
         var settings = ActiveSettings;
         int first = settings.StartingHour;
-        int last = first + settings.GetScheduleWindowPeriods(classEntity) - 1;
+        int last = first + settings.PeriodsPerDay - 1;
 
         if (ScheduleState.HasSchedule)
         {
@@ -1002,7 +1002,7 @@ else
 
     // ---- Blocked hours ----
     // An hour nobody may be scheduled into. Unlike a manual placement, which only OR-Tools keeps as
-    // HARD, a block is honoured by both engines — and unlike the schedule, it belongs to the catalog,
+    // HARD, a block is honoured by the solver — and unlike the schedule, it belongs to the catalog,
     // so it survives "Fresh schedule", a regeneration and an exported profile.
     //
     // Which entity a block lands on is decided by the board it was made from: the teacher board
@@ -1199,7 +1199,7 @@ else
         foreach (var classEntity in DataService.Data.Classes)
         {
             int start = settings.StartingHour;
-            int end = start + settings.GetScheduleWindowPeriods(classEntity) - 1;
+            int end = start + settings.PeriodsPerDay - 1;
             first = Math.Min(first, start);
             last = Math.Max(last, end);
 

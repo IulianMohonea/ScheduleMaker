@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ProiectOrarV2.Algorithm.Import;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
 namespace ProiectOrarV2.Algorithm
@@ -17,9 +18,18 @@ namespace ProiectOrarV2.Algorithm
         public List<string> ImportWarnings { get; private set; } = new List<string>();
 
         private readonly Dictionary<int, int[]> _teacherPoolsBySubject = new Dictionary<int, int[]>();
+        private readonly SchoolSettings? _settings;
 
-        public GetData(string? GivenData = null)
+        /// <param name="settings">
+        /// The settings an Excel import should derive its one settings-dependent fact from — which
+        /// grades are afternoon classes (<see cref="SchoolSettings.AfternoonGrades"/>). Pass the
+        /// profile's own settings from a host that has them; the console leaves it null and the
+        /// active ones are used.
+        /// </param>
+        public GetData(string? GivenData = null, SchoolSettings? settings = null)
         {
+            _settings = settings;
+
             if (!string.IsNullOrEmpty(GivenData))
             {
                 if (IsExcelFile(GivenData))
@@ -47,7 +57,7 @@ namespace ProiectOrarV2.Algorithm
         private void ReadFromExcel(string filePath)
         {
             SourceWorkbook = new ExcelScheduleDataReader().ReadWorkbook(filePath);
-            var importResult = new ExcelScheduleDataImporter().Import(SourceWorkbook);
+            var importResult = new ExcelScheduleDataImporter(_settings).Import(SourceWorkbook);
 
             Classes = importResult.Classes;
             Teachers = importResult.Teachers;

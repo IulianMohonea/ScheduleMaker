@@ -1,5 +1,5 @@
 using ProiectOrarV2.Algorithm.Classrooms;
-using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
+using ProiectOrarV2.Algorithm.Scheduling;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
@@ -54,6 +54,8 @@ namespace ProiectOrarV2.Algorithm.Models
         {
             var conflicts = GenerationErrors.ToList();
             var settings = RuntimeSchoolSettings.Current;
+            // Enumerated more than once below (room ownership, then the per-assignment hour check).
+            var requiredList = requiredClassSubjects.ToList();
 
             // Check for teacher conflicts (same teacher, same time). Time is compared by
             // wall-clock hour rather than the per-class local period index: morning and
@@ -87,6 +89,10 @@ namespace ProiectOrarV2.Algorithm.Models
             // no class, so — like a teacher — it is booked on the clock timeline. Which rooms a
             // lesson takes up comes from the catalog, and a combined lesson taught to several
             // classes at once counts as the one lesson it is: see ClassroomHelper.
+            //
+            // One room, one class: any two lessons that may not share it (see
+            // ClassroomHelper.MayShareRoom) are a conflict, whether it is either one's usual room or
+            // one they have both come to. A lesson with several rooms uses the one it was placed in.
             foreach (var clash in ClassroomHelper.GetRoomClashes(TimeSlots, settings))
             {
                 string classNames = string.Join(
@@ -100,7 +106,7 @@ namespace ProiectOrarV2.Algorithm.Models
                     $"Classroom {clash.Room} has multiple classes at {clash.Day} {clash.ClockHour}:00: {classNames}");
             }
 
-            foreach (var classSubject in requiredClassSubjects.OrderBy(cs => cs.Class.Name).ThenBy(cs => cs.Subject.Name))
+            foreach (var classSubject in requiredList.OrderBy(cs => cs.Class.Name).ThenBy(cs => cs.Subject.Name))
             {
                 int scheduledCount = TimeSlots.Count(ts => ts.ClassSubjectId == classSubject.Id);
                 if (scheduledCount != classSubject.NumberOfHoursPerWeek)
@@ -194,12 +200,23 @@ namespace ProiectOrarV2.Algorithm.Models
                     .OrderBy(hour => hour)
                     .ToList();
 
+                var blockedHours = classDay.First().Class.BlockedSlots
+                    .Where(slot => slot.Day == classDay.Key.Day)
+                    .Select(slot => slot.Period)
+                    .ToHashSet();
+
                 // Lessons must form one contiguous run with no internal gaps. The run need not
-                // start at the first period: afternoon classes may begin later when a shared
-                // classroom is still occupied by the morning class.
+                // start at the first period: a class may begin later when a shared classroom is
+                // still occupied by another class. Hours somebody blocked for the class are not
+                // gaps — nothing may be scheduled into them, so the run legitimately steps over
+                // them, and the solver's contiguity rule skips them the same way.
                 for (int index = 1; index < scheduledHours.Count; index++)
                 {
-                    if (scheduledHours[index] != scheduledHours[index - 1] + 1)
+                    bool isContiguous = Enumerable
+                        .Range(scheduledHours[index - 1] + 1, scheduledHours[index] - scheduledHours[index - 1] - 1)
+                        .All(blockedHours.Contains);
+
+                    if (!isContiguous)
                     {
                         conflicts.Add($"Class {classDay.Key.Name} has a hole on {classDay.Key.Day}: gap between Hour {scheduledHours[index - 1]} and Hour {scheduledHours[index]}");
                         break;

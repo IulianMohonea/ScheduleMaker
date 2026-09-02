@@ -5,7 +5,7 @@ namespace ScheduleMaker.Tests;
 
 /// <summary>
 /// The workbook schema and every derivation rule in <see cref="ExcelScheduleDataImporter"/> — the
-/// single place that turns a school's spreadsheet into the model both engines consume.
+/// single place that turns a school's spreadsheet into the model the solver consumes.
 /// </summary>
 public class ExcelImportTests
 {

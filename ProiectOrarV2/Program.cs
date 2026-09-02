@@ -1,6 +1,7 @@
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm;
-using ProiectOrarV2.Algorithm.ConstraintScheduling;
+using ProiectOrarV2.Algorithm.Classrooms;
+using ProiectOrarV2.Algorithm.Scheduling;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Import;
 using ProiectOrarV2.Algorithm.Models;
@@ -71,6 +72,138 @@ if (args.Contains("--analyze-excel-data"))
     Console.WriteLine();
     Console.WriteLine("Subjects:");
     Console.WriteLine(string.Join(", ", data.Subjects.Select(subject => subject.Name).OrderBy(name => name)));
+
+    // Rooms, because a timetable lives or dies on them. One room holds one class at a time, so the
+    // number that matters is how many hours a room MUST hold: the hours of lessons that name it and
+    // nothing else. A lesson naming several rooms is taught in one of them — the solver picks — so
+    // its hours are only a "may", and cannot over-subscribe anything. See ClassroomHelper.
+    var settingsForRooms = RuntimeSchoolSettings.Current;
+    int roomCapacity = 5 * settingsForRooms.PeriodsPerDay;
+    var baseRooms = ClassroomHelper.ComputeBaseRooms(data.ClassSubjects);
+
+    var roomRows = data.ClassSubjects
+        .SelectMany(classSubject => ClassroomHelper.GetOccupiedRooms(classSubject)
+            .Select(room => new { Room = room, ClassSubject = classSubject }))
+        .GroupBy(entry => entry.Room, StringComparer.OrdinalIgnoreCase)
+        .Select(group =>
+        {
+            // Counted the way the room is booked: lessons that may share it count once — a combined
+            // lesson is one lesson however many classes sit in it, and a class's split groups are
+            // one hour of the room, not two.
+            var units = group
+                .GroupBy(entry =>
+                {
+                    bool isCombined = !string.IsNullOrWhiteSpace(entry.ClassSubject.SharedLessonGroupId);
+                    return new
+                    {
+                        Owner = isCombined
+                            ? $"s{entry.ClassSubject.SharedLessonGroupId}"
+                            : $"c{entry.ClassSubject.ClassId}",
+                        Unit = isCombined
+                            ? "combined"
+                            : string.IsNullOrWhiteSpace(entry.ClassSubject.ParallelGroupId)
+                                ? $"a{entry.ClassSubject.Id}"
+                                : $"p{entry.ClassSubject.ParallelGroupId}",
+                    };
+                })
+                .Select(unit => new
+                {
+                    Hours = unit.Max(entry => entry.ClassSubject.NumberOfHoursPerWeek),
+                    OnlyRoom = ClassroomHelper.GetOccupiedRooms(unit.First().ClassSubject).Count == 1,
+                    ClassNames = unit.Select(entry => entry.ClassSubject.Class.Name).Distinct(),
+                })
+                .ToList();
+
+            return new
+            {
+                Room = group.Key,
+                MustHours = units.Where(unit => unit.OnlyRoom).Sum(unit => unit.Hours),
+                MayHours = units.Where(unit => !unit.OnlyRoom).Sum(unit => unit.Hours),
+                Classes = units.SelectMany(unit => unit.ClassNames).Distinct().OrderBy(name => name).ToList(),
+            };
+        })
+        .OrderByDescending(row => row.MustHours)
+        .ThenByDescending(row => row.MayHours)
+        .ToList();
+
+    Console.WriteLine();
+    Console.WriteLine($"Rooms: {roomRows.Count} (each holds one class at a time, so {roomCapacity} h/week = 5 × {settingsForRooms.PeriodsPerDay})");
+    Console.WriteLine("  room | must (only room named) | may (one of several) | classes");
+    foreach (var row in roomRows)
+    {
+        string flag = row.MustHours > roomCapacity
+            ? $"  <-- {row.MustHours - roomCapacity}h MORE than the week holds: no timetable exists until some of these hours name another room"
+            : string.Empty;
+
+        Console.WriteLine(
+            $"  {row.Room} | {row.MustHours} | {row.MayHours} | {row.Classes.Count} class(es){flag}");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("Assignments naming more than one room (all of them are booked for the hour):");
+    foreach (var multi in data.ClassSubjects
+        .Where(classSubject => ClassroomHelper.GetOccupiedRooms(classSubject).Count > 1)
+        .OrderBy(classSubject => classSubject.Class.Name)
+        .ThenBy(classSubject => classSubject.Subject.Name))
+    {
+        Console.WriteLine(
+            $"  {multi.Class.Name}/{multi.Subject.Name} {multi.NumberOfHoursPerWeek}h -> {multi.PreferredClassroom}");
+    }
+
+    // Shifts: which window each class gets, and how much room it has left in it. A class whose
+    // busiest day exactly fills its window has no slack at all — every lesson's hour is then forced,
+    // so a single teacher clash there is fatal. Widening the shift (AfternoonStartingHour) or the day
+    // (LastStartingHour) is the lever if generation cannot place them.
+    var shiftWindows = ClassDayWindows.Build(data.Classes, settingsForRooms, Array.Empty<FixedAssignment>());
+    var loadPlan = new ClassDailyLoadPlan(data.Classes, data.ClassSubjects, shiftWindows);
+
+    Console.WriteLine();
+    Console.WriteLine(
+        $"Shifts: afternoon classes (grades {string.Join(", ", settingsForRooms.AfternoonGrades)}) start no earlier " +
+        $"than {settingsForRooms.FormatClockHour(settingsForRooms.AfternoonStartingHour)}");
+    Console.WriteLine("  class | shift | from | periods/day | busiest day | slack");
+
+    var shiftRows = data.Classes
+        .Select(classEntity =>
+        {
+            var window = shiftWindows.For(classEntity);
+            int busiestDay = ClassDailyLoadPlan.SchoolDays
+                .Max(day => loadPlan.GetTargetHours(classEntity.Id, day));
+
+            return new
+            {
+                Class = classEntity,
+                Window = window,
+                BusiestDay = busiestDay,
+                Slack = window.PeriodCount - busiestDay,
+            };
+        })
+        .OrderBy(row => row.Slack)
+        .ThenBy(row => row.Class.Name)
+        .ToList();
+
+    foreach (var row in shiftRows)
+    {
+        string flag = row.Slack <= 0 ? "  <-- no spare period: every hour of that day is forced" : string.Empty;
+        Console.WriteLine(
+            $"  {row.Class.Name} | {(row.Class.IsMorningShift ? "morning" : "afternoon")} | " +
+            $"{settingsForRooms.FormatClockHour(settingsForRooms.StartingHour + row.Window.FirstPeriod)} | " +
+            $"{row.Window.PeriodCount} | {row.BusiestDay}h | {row.Slack}{flag}");
+    }
+
+    // The pre-flight verdict: exactly what generation would refuse to start on, without solving.
+    var blockingProblems = ScheduleFeasibilityChecker.FindBlockingProblems(
+        data.Classes, data.ClassSubjects, settingsForRooms, shiftWindows);
+
+    Console.WriteLine();
+    Console.WriteLine(blockingProblems.Count == 0
+        ? "Pre-flight feasibility: nothing is provably over-subscribed."
+        : $"Pre-flight feasibility: {blockingProblems.Count} blocking problem(s) — generation would refuse:");
+
+    foreach (string problem in blockingProblems.Take(20))
+    {
+        Console.WriteLine($"  - {problem}");
+    }
 
     if (data.ImportWarnings.Count > 0)
     {
@@ -237,7 +370,7 @@ if (args.Contains("--verify-language-groups"))
     RuntimeSchoolSettings.Current = new SchoolSettings();
 
     var data = new GetData();
-    var algorithm = new EarlyFirstScheduleAlgorithm();
+    var algorithm = new OrToolsScheduleAlgorithm();
     var gradeNineClasses = data.Classes.Where(classEntity => classEntity.Name.StartsWith("9")).ToList();
     var schedule = algorithm.GenerateMany(gradeNineClasses, data.ClassSubjects, 1).FirstOrDefault();
 
@@ -270,7 +403,7 @@ if (args.Contains("--verify-full-generation"))
 
     var startedAt = DateTime.Now;
     var data = new GetData();
-    var algorithm = new EarlyFirstScheduleAlgorithm();
+    var algorithm = new OrToolsScheduleAlgorithm();
     var schedule = algorithm.GenerateMany(data.Classes, data.ClassSubjects, 1).FirstOrDefault();
     var elapsed = DateTime.Now - startedAt;
 
@@ -293,7 +426,7 @@ if (args.Contains("--verify-best-generation"))
 
     var startedAt = DateTime.Now;
     var data = new GetData(DataPathResolver.Resolve(RuntimeSchoolSettings.Current.DataExcelPath));
-    var algorithm = new EarlyFirstScheduleAlgorithm();
+    var algorithm = new OrToolsScheduleAlgorithm();
     int scheduleExportCount = RuntimeSchoolSettings.Current.ScheduleExportCount;
     int candidatePoolSize = RuntimeSchoolSettings.Current.ScheduleCandidatePoolSize;
     var schedules = algorithm.GenerateBestMany(data.Classes, data.ClassSubjects, scheduleExportCount, candidatePoolSize);
@@ -316,7 +449,6 @@ if (args.Contains("--verify-best-generation"))
 if (args.Contains("--verify-ortools-generation"))
 {
     RuntimeSchoolSettings.Current = SettingsSelector.Load(SettingsProfile.UnireaSettings);
-    RuntimeSchoolSettings.CurrentAlgorithm = AlgorithmChoice.Google;
 
     var startedAt = DateTime.Now;
     var data = new GetData(DataPathResolver.Resolve(RuntimeSchoolSettings.Current.DataExcelPath));
@@ -360,7 +492,7 @@ if (args.Contains("--verify-unirea-export"))
     RuntimeSchoolSettings.CurrentExcelFormat = ExcelFormat.OrarUnirea;
 
     var verifyData = new GetData(DataPathResolver.Resolve(RuntimeSchoolSettings.Current.DataExcelPath));
-    var verifyAlgorithm = new EarlyFirstScheduleAlgorithm();
+    var verifyAlgorithm = new OrToolsScheduleAlgorithm();
     var verifySchedule = verifyAlgorithm.GenerateMany(verifyData.Classes, verifyData.ClassSubjects, 1).FirstOrDefault();
 
     if (verifySchedule == null)
@@ -381,9 +513,6 @@ if (args.Contains("--verify-unirea-export"))
 }
 
 RuntimeSchoolSettings.Current = SettingsSelector.SelectFromConsole();
-Console.WriteLine();
-
-RuntimeSchoolSettings.CurrentAlgorithm = AlgorithmSelector.SelectFromConsole();
 Console.WriteLine();
 
 RuntimeSchoolSettings.CurrentExcelFormat = ExcelFormatSelector.SelectFromConsole();

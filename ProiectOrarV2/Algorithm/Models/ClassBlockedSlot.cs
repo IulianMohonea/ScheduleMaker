@@ -3,8 +3,9 @@ namespace ProiectOrarV2.Algorithm.Models
     /// <summary>
     /// One period a class may not be taught in, whatever the subject or teacher — the class-level
     /// counterpart of <see cref="TeacherRestriction"/>. Set by hand (the schedule editor's "block
-    /// this hour"), carried in the profile, and enforced as a HARD rule by both engines through
-    /// <c>TeacherRestrictionHelper</c>.
+    /// this hour"), carried in the profile, and enforced as a HARD rule through
+    /// <c>TeacherRestrictionHelper</c> — which also means the solver's no-holes rule steps over it
+    /// rather than treating it as a gap.
     /// </summary>
     /// <remarks>
     /// <see cref="Period"/> is a <b>class-local, 0-based period index</b> — the same coordinate as

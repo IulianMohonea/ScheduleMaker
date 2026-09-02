@@ -1,9 +1,10 @@
 # Fixed & Blocked Hours — OrarFix Workbooks, Manual Pins, Blocked Hours
 
 > **Purpose**: How a human overrides the solver, in both directions — **pinning** a lesson to an exact
-> slot (the OrarFix Excel workbook, the web editor's manual pins, `FixedAssignment` semantics, and the
-> load-bearing limitation that **pins are HARD only under the OR-Tools engine**) and **blocking** an
-> hour so nothing may be scheduled into it (§ 5 — those *are* HARD under both engines).
+> slot (the OrarFix Excel workbook, the web editor's manual pins, `FixedAssignment` semantics, and
+> what happens when a pin cannot be honoured: **a build error, never a silent drop**) and **blocking** an
+> hour so nothing may be scheduled into it (§ 5 — those are HARD too, and are catalog facts that
+> outlive a schedule).
 
 "OrarFix" = Romanian for *fixed timetable*: a human decides that a specific lesson happens at a specific `(day, teacher, clock hour)` and generation must schedule everything else around it. Code lives in `ProiectOrarV2/Algorithm/FixedSchedule/`.
 
@@ -21,7 +22,12 @@ FixedAssignment
 
 Pins reach the engine as `OrToolsScheduleAlgorithm.FixedAssignments`. In the CP-SAT model each pin becomes constraint **(1b)**: `Σ (placement vars covering that classSubject/day/period) == 1`. A pin with no feasible covering placement (teacher restriction, class window, or the consecutive-hour rule) is a **build error** naming the lesson and slot — the model refuses to solve rather than silently dropping the pin.
 
-> ⚠️ **The Legacy engine ignores pins entirely.** `ScheduleExample` (console) and `ScheduleGenerationService` (web) only assign `FixedAssignments` when the engine is `OrToolsScheduleAlgorithm`, and both print/return an explicit warning when pins exist but the Legacy engine is selected.
+> **A pin also outranks the shift.** `ClassDayWindows` widens a class's day window to reach any
+> hour its pins sit in, so pinning an afternoon class into 08:30 moves that class's earliest hour
+> rather than making the model unsatisfiable — the shift is a default, a pin is an instruction. See
+> [ORTOOLS_ALGORITHM.md § 1.2](ORTOOLS_ALGORITHM.md#12-classdaywindows--the-shifts-settled-first).
+
+> **Pins are always HARD.** They used to be honoured by the OR-Tools engine only, and the early-first search ignored them with a warning; that engine is gone, so `ScheduleExample` (console) and `ScheduleGenerationService` (web) simply hand every pin to `OrToolsScheduleAlgorithm.FixedAssignments`. An unplaceable pin is now a *build error* naming the lesson and the slot, not a silent loss.
 
 ## 2. The OrarFix workbook
 
@@ -51,17 +57,17 @@ The class-local period is derived as `clockHour − settings.GetStartingHour(cla
 
 ### 2.4 Selecting a file — `OrarFixChoice` / `OrarFixSelector`
 
-Console prompt: `1. No fixed schedule`, `2. Use an OrarFix file` (default path `OrarFix.xlsx`, resolved by `DataPathResolver`, stored on `RuntimeSchoolSettings.Current.OrarFixExcelPath`), `3. Create a blank OrarFix template now` (writes the template, then **clears** `OrarFixExcelPath` — the new file is empty anyway). Choosing a file while the Legacy engine is selected prints the HARD-pins-are-OR-Tools-only note.
+Console prompt: `1. No fixed schedule`, `2. Use an OrarFix file` (default path `OrarFix.xlsx`, resolved by `DataPathResolver`, stored on `RuntimeSchoolSettings.Current.OrarFixExcelPath`), `3. Create a blank OrarFix template now` (writes the template, then **clears** `OrarFixExcelPath` — the new file is empty anyway). (The note about pins being OR-Tools-only is gone with the other engine.)
 
 The web app reads the same `settings.OrarFixExcelPath` (null under both built-in profiles unless set).
 
 ## 3. Manual pins from the web editor
 
-The web app's second source of pins: everything the user hand-placed on the drag-and-drop board in `/schedule` is converted by `ScheduleGenerationService.BuildManualPins` into HARD `FixedAssignment`s before generation.
+The web app's second source of pins: everything the user **hand-placed** on the drag-and-drop board in `/schedule` is converted by `ScheduleGenerationService.BuildManualPins` into HARD `FixedAssignment`s before generation. Hand-placed means `TimeSlot.Id != 0` — `Place` and `MoveSlot` stamp an id, a generated slot has none — so a regeneration is free to move what it produced instead of re-pinning its own output.
 
 - Matching is **by class/subject/teacher name, not id** — deliberately, because generation builds its own `GetData` from the workbook, whose ids differ from the web profile's (see [WEB_APP.md § 6.2](WEB_APP.md#62-schedulegenerationservice--bridge-to-the-engine)). Unmatched lessons produce a warning and are skipped.
 - The slot's `TimeSlot.Hour` (class-local period) is reused as the pin period; `settings.GetClockHour` supplies the message-facing clock hour.
-- Same limitation: if the selected algorithm isn't Google, the result carries the warning *"Your manually-placed lessons are HARD only under the Google (OR-Tools) algorithm. The selected Legacy algorithm ignored them — choose Google to keep them fixed."*
+- Every matched pin is HARD. (There used to be a warning here for the engine that ignored pins; that engine is gone, so the only way a hand-placed lesson is not kept is the unmatched-name warning above, or a build error saying the slot cannot hold it.)
 
 ## 4. End-to-end proof — `--verify-orarfix-selftest`
 
@@ -76,7 +82,7 @@ human overriding the solver, pointed the other way, and it is where the two diff
 
 | | Pin (`FixedAssignment`) | Block (`TeacherRestriction` / `ClassBlockedSlot`) |
 |---|---|---|
-| Honoured by | **OR-Tools only** — Legacy ignores it with a warning | **Both engines** |
+| Honoured by | the solver, as an equality constraint — an impossible pin is a **build error** | the solver, by removing the variables; also the validator and the editor |
 | Lives in | the OrarFix workbook, or the schedule the editor built | the **catalog** — on the teacher / the class |
 | Survives regeneration | no (it is re-applied as a constraint each run) | **yes** — it is an input, not an output |
 | Survives "Fresh schedule" | no | **yes** |
@@ -106,13 +112,20 @@ the teacher's unavailable days, unavailable hours and restrictions. Every caller
 | Caller | Effect |
 |---|---|
 | `OrToolsModelBuilder` (`CanTeach`) | the placement variable is never created → HARD |
-| `SchedulePlacementContext.CanPlace` (Legacy) | the placement is refused → HARD |
 | `Schedule.GetConflicts` | a lesson on a blocked hour is reported as a conflict |
 | `ScheduleStateService.CanPlace` (web editor) | the cell refuses the drop, shading red with a reason |
 
 > A pin landing on a blocked hour is a **build error** naming the lesson and slot (constraint (1b) has
 > no placement left to satisfy it), not a silently dropped pin. That is the intended behaviour: two
 > human instructions contradict each other and the model says so instead of guessing which wins.
+
+> **A blocked hour is not a hole.** A class's day must be one contiguous run, and both the solver's
+> contiguity constraint and `Schedule.GetClassScheduleHoleConflicts` step *over* that class's blocked
+> periods: nothing may be scheduled into them, so they are not a gap the timetable could have
+> avoided. Before that, blocking an hour in the middle of a class's day made the day unschedulable
+> and blocking its last hour made it doubly so. `ScheduleFeasibilityChecker` also counts a day's
+> blocks against the hours it has to place, so an over-blocked day is named before a solve
+> ([ORTOOLS_ALGORITHM.md § 1.3](ORTOOLS_ALGORITHM.md#13-schedulefeasibilitychecker--say-what-ran-out-before-solving)).
 
 ### 5.3 Making one — the web editor
 
@@ -184,6 +197,6 @@ catalog fact, and no export writes back.
 
 ## See also
 
-- [SCHEDULING_ALGORITHMS.md](SCHEDULING_ALGORITHMS.md) — the CP-SAT model the pins constrain
+- [ORTOOLS_ALGORITHM.md](ORTOOLS_ALGORITHM.md) — the CP-SAT model the pins constrain (§ 3.3 for where they bind)
 - [WEB_APP.md](WEB_APP.md) — the drag-and-drop editor that produces manual pins
 - [SCHEDULEMAKER_CONTEXT.md § 2.2](SCHEDULEMAKER_CONTEXT.md#22-the-two-timelines--period-index-vs-clock-hour-critical) — period vs clock hour

@@ -6,15 +6,16 @@ Two .NET 8 applications share one scheduling engine:
 
 | Project | What it is |
 |---|---|
-| **`ProiectOrarV2`** | The scheduling engine + an interactive console app. Two engines: a legacy early-first backtracking search and a Google **OR-Tools CP-SAT** model (the only one that honours fixed "OrarFix" pins). Input comes from `Date_Reale.xlsx` or a built-in sample dataset; output is Excel (EPPlus). |
+| **`ProiectOrarV2`** | The scheduling engine + an interactive console app. One engine: a Google **OR-Tools CP-SAT** model of the whole timetable, which honours the fixed "OrarFix" pins. Input comes from `Date_Reale.xlsx` or a built-in sample dataset; output is Excel (EPPlus). |
 | **`ScheduleMaker.Web`** | A Blazor Server UI over the same engine: profile-based data management in SQLite, a drag-and-drop schedule editor with snapshots, generation, and portable profile files. |
 
 ## Documentation
 
 **Start at [docs/README.md](docs/README.md)** — the documentation index. The main documents:
 
+- [docs/CODE_MAP.md](docs/CODE_MAP.md) — file-by-file code map with task → files routes and call chains (start here to change code)
 - [docs/SCHEDULEMAKER_CONTEXT.md](docs/SCHEDULEMAKER_CONTEXT.md) — complete project context (domain model, architecture, settings, glossary)
-- [docs/SCHEDULING_ALGORITHMS.md](docs/SCHEDULING_ALGORITHMS.md) — the two engines, grading and selection
+- [docs/ORTOOLS_ALGORITHM.md](docs/ORTOOLS_ALGORITHM.md) — the engine, grading and selection
 - [docs/FIXED_HOURS.md](docs/FIXED_HOURS.md) — OrarFix workbooks and manual pins
 - [docs/EXCEL_IMPORT_EXPORT.md](docs/EXCEL_IMPORT_EXPORT.md) — input schema and export formats
 - [docs/WEB_APP.md](docs/WEB_APP.md) — the web app, profiles, snapshots, editor

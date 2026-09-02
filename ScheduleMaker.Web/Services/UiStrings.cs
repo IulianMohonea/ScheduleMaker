@@ -151,6 +151,12 @@ namespace ScheduleMaker.Web.Services
                 "Run the scheduling engine and export"),
 
             // ---- Data Management ----
+            ["data.importWarnings"] = (
+                "Importul care a umplut acest profil a semnalat {0} problemă(e) în fișier. Descriu " +
+                "fișierul importat, nu datele de acum — modificările făcute între timp nu apar aici:",
+                "The import that filled this profile flagged {0} problem(s) in the file. These " +
+                "describe the imported workbook, not the data as it stands — edits made since are " +
+                "not reflected here:"),
             ["data.currentSource"] = ("Sursa curentă: {0}", "Current source: {0}"),
             ["data.importReset"] = ("Import / resetare", "Import / reset"),
             ["data.excelFile"] = ("Fișier Excel (.xlsx)", "Excel workbook (.xlsx)"),
@@ -289,7 +295,6 @@ namespace ScheduleMaker.Web.Services
             ["generate.effectiveDay"] = (
                 "Generarea folosește ziua {0}-{1} ({2} ore pe zi).",
                 "Generation uses the {0}-{1} day ({2} periods per day)."),
-            ["generate.algorithm"] = ("Algoritm", "Algorithm"),
             ["generate.excelFormat"] = ("Format Excel", "Excel format"),
             ["generate.exportToExcel"] = ("Exportă în Excel", "Export to Excel"),
             ["generate.running"] = ("Se generează…", "Generating…"),
@@ -314,7 +319,6 @@ namespace ScheduleMaker.Web.Services
 
             ["settingsProfile.default"] = ("Setări implicite", "Default settings"),
             ["settingsProfile.unirea"] = ("Setări Unirea", "Unirea settings"),
-            ["algorithm.legacy"] = ("Clasic (căutare early-first)", "Legacy (early-first search)"),
             ["algorithm.google"] = ("Google (OR-Tools CP-SAT)", "Google (OR-Tools CP-SAT)"),
             ["excelFormat.legacy"] = (
                 "Clasic (sumar + pe clase + profesori)",
@@ -326,12 +330,6 @@ namespace ScheduleMaker.Web.Services
                 "proiectului din pagina Date, apoi generează din nou.",
                 "The active profile has no data. Import an Excel workbook or load the project data " +
                 "on the Data page, then generate again."),
-
-            ["gen.warn.manualPinsLegacy"] = (
-                "Lecțiile plasate manual sunt HARD doar cu algoritmul Google (OR-Tools). " +
-                "Algoritmul Clasic selectat le-a ignorat — alege Google pentru a le păstra fixate.",
-                "Your manually-placed lessons are HARD only under the Google (OR-Tools) algorithm. " +
-                "The selected Legacy algorithm ignored them — choose Google to keep them fixed."),
 
             // ---- Schedule view & editor ----
             ["schedule.viewBy"] = ("Vizualizare după", "View by"),
@@ -439,14 +437,14 @@ namespace ScheduleMaker.Web.Services
             ["block.allDay"] = ("toată ziua", "all day"),
             ["block.hintTeacher"] = (
                 "Dă clic pe o celulă liberă, fără niciun post-it selectat, ca să blochezi ora " +
-                "pentru acest profesor. Orele blocate sunt respectate de ambii algoritmi.",
+                "pentru acest profesor. Orele blocate sunt respectate la generare.",
                 "Click an empty cell with no post-it selected to block that hour for this teacher. " +
-                "Blocked hours are honoured by both algorithms."),
+                "Blocked hours are honoured by the solver."),
             ["block.hintClass"] = (
                 "Dă clic pe o celulă liberă, fără niciun post-it selectat, ca să blochezi ora " +
-                "pentru această clasă. Orele blocate sunt respectate de ambii algoritmi.",
+                "pentru această clasă. Orele blocate sunt respectate la generare.",
                 "Click an empty cell with no post-it selected to block that hour for this class. " +
-                "Blocked hours are honoured by both algorithms."),
+                "Blocked hours are honoured by the solver."),
             ["schedule.cantTakePre"] = ("Celulele colorate în roșu nu pot primi", "Cells shaded red can't take"),
             ["schedule.cantTakePost"] = (".", "."),
             ["schedule.noTeachers"] = ("Nu există profesori de afișat.", "No teachers to show."),

@@ -30,6 +30,20 @@
         </div>
     </div>
     <p class="list-warn">@Prefs.T("data.currentSource", Prefs.T(DataService.Source.TextKey, DataService.Source.Args))</p>
+
+    @* The import's own findings, kept with the profile. Shown here rather than on the Generate page
+       because they describe the workbook that was imported, not the catalog as it stands after any
+       edits — generation warns about the catalog it actually has. *@
+    @if (DataService.ImportWarnings.Count > 0)
+    {
+        <p class="list-warn">@Prefs.T("data.importWarnings", DataService.ImportWarnings.Count)</p>
+        <ul class="list-warn">
+            @foreach (var warning in DataService.ImportWarnings)
+            {
+                <li>@warning</li>
+            }
+        </ul>
+    }
 </div>
 
 <div class="panel">

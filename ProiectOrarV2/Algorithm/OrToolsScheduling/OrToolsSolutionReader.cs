@@ -1,6 +1,6 @@
 using Google.OrTools.Sat;
 using ProiectOrarV2.Algorithm.Classrooms;
-using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
+using ProiectOrarV2.Algorithm.Scheduling;
 using ProiectOrarV2.Algorithm.Models;
 
 namespace ProiectOrarV2.Algorithm.OrToolsScheduling
@@ -40,15 +40,45 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                             ClassSubject = classSubject,
                             Day = day,
                             Hour = period,
-                            // The one room authority both engines stamp their lessons with, so
-                            // exports look identical whichever produced the timetable.
-                            Classroom = ClassroomHelper.ResolveLabel(classSubject)
+                            Classroom = ResolveChosenRoom(solver, model, classSubject, placement.DayIndex, period)
                         });
                     }
                 }
             }
 
             return timeSlots;
+        }
+
+        /// <summary>
+        /// The room this lesson was actually put in. A lesson whose catalog row names one room is
+        /// stamped with it; one that names several is taught in <b>one</b> of them, chosen by the
+        /// solver, so the claim that came back true is the answer. Falling back to
+        /// <see cref="ClassroomHelper.ResolveLabel"/> covers a lesson the catalog gives no room,
+        /// which is also what the web editor's <c>Place</c> stamps.
+        /// </summary>
+        private static string ResolveChosenRoom(
+            CpSolver solver, OrToolsScheduleModel model, ClassSubject classSubject, int dayIndex, int period)
+        {
+            var rooms = ClassroomHelper.GetOccupiedRooms(classSubject);
+            if (rooms.Count <= 1)
+            {
+                return ClassroomHelper.ResolveLabel(classSubject);
+            }
+
+            string owner = string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId)
+                ? $"c{classSubject.ClassId}"
+                : $"s{classSubject.SharedLessonGroupId}";
+
+            foreach (string room in rooms)
+            {
+                var key = new RoomClaimKey(room.ToUpperInvariant(), dayIndex, period, owner);
+                if (model.RoomClaims.TryGetValue(key, out var claim) && solver.Value(claim) != 0)
+                {
+                    return room;
+                }
+            }
+
+            return ClassroomHelper.ResolveLabel(classSubject);
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿namespace ProiectOrarV2.Algorithm.Models
+namespace ProiectOrarV2.Algorithm.Models
 {
     /// <summary>
     /// Represents a class/grade (e.g., "10A", "11B")
@@ -20,8 +20,8 @@
         // the only bound is then the school day itself (SchoolSettings.LastStartingHour).
         public int? MaxHoursPerDay { get; set; }
 
-        // Periods this class may not be taught in at all, with the reason. HARD under both engines
-        // (enforced via TeacherRestrictionHelper); Period is a class-local index, not a clock hour.
+        // Periods this class may not be taught in at all, with the reason. HARD (enforced via
+        // TeacherRestrictionHelper); Period is a class-local index, not a clock hour.
         public List<ClassBlockedSlot> BlockedSlots { get; set; } = new List<ClassBlockedSlot>();
 
         // Navigation property - which subjects this class has

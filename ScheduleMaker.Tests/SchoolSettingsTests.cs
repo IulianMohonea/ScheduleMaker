@@ -4,13 +4,14 @@ using Xunit;
 namespace ScheduleMaker.Tests;
 
 /// <summary>
-/// The school day: one timeline for every class, with fixed ends, plus the label-only wall-clock
-/// formatting that must never feed a constraint.
+/// The school day: one period axis for every class, with fixed ends, the two shift windows on it,
+/// and the label-only wall-clock formatting that must never feed a constraint.
 /// <para>
-/// There used to be two shift start hours here, which is why a period index and a clock hour had to
-/// be told apart everywhere. They now differ by a constant — <see cref="SchoolSettings.StartingHour"/>
-/// — and <see cref="Class.IsMorningShift"/> no longer decides when a class starts, which is what lets
-/// an afternoon class begin at 09:30 when the school needs it to.
+/// A shift is a <b>window</b>, not a second origin: period 4 is 11:30 for everyone, and an afternoon
+/// class's day simply may not begin before it. There were two origins once — an afternoon class's
+/// period 0 meant 11:00 while a morning class's meant 07:00 — which is why a period index and a clock
+/// hour had to be told apart everywhere. They differ by a constant now
+/// (<see cref="SchoolSettings.StartingHour"/>), whichever shift a class is on.
 /// </para>
 /// </summary>
 public class SchoolSettingsTests
@@ -60,30 +61,66 @@ public class SchoolSettingsTests
     // --- The scheduling window ---------------------------------------------------------------
 
     [Fact]
-    public void GetScheduleWindowPeriods_IsTheWholeDayWhenAClassSetsNoLimit()
+    public void AMorningClassGetsTheWholeDay()
     {
         var settings = Settings();
 
         // Domain.Class leaves MaxHoursPerDay null, which is the default for imported classes too.
+        var window = settings.GetDayWindow(Domain.Class(1, "5A"));
+
+        Assert.Equal(0, window.FirstPeriod);
+        Assert.Equal(12, window.EndPeriodExclusive);
         Assert.Equal(12, settings.GetScheduleWindowPeriods(Domain.Class(1, "5A")));
-        Assert.Equal(12, settings.GetScheduleWindowPeriods(Domain.Class(2, "9A", morningShift: false)));
     }
 
     [Fact]
-    public void GetScheduleWindowPeriods_HonoursAClassOwnLimitWhenItHasOne()
+    public void AnAfternoonClassStartsAtItsShiftsHour()
     {
         var settings = Settings();
 
-        Assert.Equal(6, settings.GetScheduleWindowPeriods(Domain.Class(1, "5A", maxHoursPerDay: 6)));
+        // 11:30 with the Unirea numbers: period 4 of the shared axis, same axis as everyone else.
+        var window = settings.GetDayWindow(Domain.Class(2, "9A", morningShift: false));
+
+        Assert.Equal(4, window.FirstPeriod);
+        Assert.Equal(12, window.EndPeriodExclusive);
+        Assert.Equal(8, window.PeriodCount);
+        Assert.Equal("11:30", settings.FormatPeriodStart(Domain.Class(2, "9A", morningShift: false), window.FirstPeriod));
     }
 
     [Fact]
-    public void GetScheduleWindowPeriods_NeverReachesPastTheDaysLastHour()
+    public void AClassOwnLimitShortensItsWindowFromItsShiftsHour()
     {
         var settings = Settings();
 
-        // A limit longer than the day cannot push a lesson past LastStartingHour.
-        Assert.Equal(12, settings.GetScheduleWindowPeriods(Domain.Class(1, "5A", maxHoursPerDay: 20)));
+        Assert.Equal(new ClassDayWindow(0, 6), settings.GetDayWindow(Domain.Class(1, "5A", maxHoursPerDay: 6)));
+        Assert.Equal(
+            new ClassDayWindow(4, 10),
+            settings.GetDayWindow(Domain.Class(2, "9A", morningShift: false, maxHoursPerDay: 6)));
+    }
+
+    [Fact]
+    public void NoWindowReachesPastTheDaysLastHour()
+    {
+        var settings = Settings();
+
+        // Neither a limit longer than the day nor a shift can push a lesson past LastStartingHour.
+        Assert.Equal(new ClassDayWindow(0, 12), settings.GetDayWindow(Domain.Class(1, "5A", maxHoursPerDay: 20)));
+        Assert.Equal(
+            new ClassDayWindow(4, 12),
+            settings.GetDayWindow(Domain.Class(2, "9A", morningShift: false, maxHoursPerDay: 20)));
+    }
+
+    [Fact]
+    public void AnAfternoonShiftLaterThanTheDayIsClampedIntoIt()
+    {
+        var settings = Settings(startingHour: 8, lastStartingHour: 13);
+        settings.AfternoonStartingHour = 20;
+
+        // Absurd input, but it must still leave the class an hour to be taught in.
+        var window = settings.GetDayWindow(Domain.Class(1, "9A", morningShift: false));
+
+        Assert.Equal(5, window.FirstPeriod);
+        Assert.Equal(1, window.PeriodCount);
     }
 
     [Fact]
@@ -94,6 +131,57 @@ public class SchoolSettingsTests
         Assert.Equal(6, settings.PeriodsPerDay);
         Assert.Equal(6, settings.GetScheduleWindowPeriods(Domain.Class(1, "5A")));
         Assert.Equal(4, settings.GetScheduleWindowPeriods(Domain.Class(1, "5A", maxHoursPerDay: 4)));
+    }
+
+    // --- Which shift a class is on -----------------------------------------------------------
+
+    [Fact]
+    public void TheAfternoonGradesRuleIsTheSchoolsOwn()
+    {
+        var settings = new SchoolSettings();
+
+        // Unirea: grades 5–8 and 11–12 in the morning, 9–10 in the afternoon, every section alike.
+        foreach (string morning in new[] { "5A", "6B", "7A", "8B", "11A", "11F", "12A", "12F" })
+        {
+            Assert.True(settings.IsMorningShiftClass(morning), morning);
+        }
+
+        foreach (string afternoon in new[] { "9A", "9G", "10A", "10D" })
+        {
+            Assert.False(settings.IsMorningShiftClass(afternoon), afternoon);
+        }
+    }
+
+    [Fact]
+    public void AClassWhoseNameHasNoGradeIsATreatedAsMorning()
+    {
+        var settings = new SchoolSettings();
+
+        Assert.True(settings.IsMorningShiftClass("Pregatitoare"));
+        Assert.True(settings.IsMorningShiftClass(null));
+    }
+
+    [Fact]
+    public void EmptyAfternoonGradesMeanOneMorningShift()
+    {
+        var settings = Settings();
+        settings.AfternoonGrades = Array.Empty<int>();
+
+        Assert.True(settings.IsMorningShiftClass("9A"));
+        Assert.True(settings.IsMorningShiftClass("10A"));
+    }
+
+    // --- A pin outranks the shift ------------------------------------------------------------
+
+    [Fact]
+    public void APinEarlierThanTheShiftWidensTheWindowToReachIt()
+    {
+        var window = new ClassDayWindow(4, 12);
+
+        Assert.Equal(new ClassDayWindow(1, 12), window.Widened(1));
+        // A pin inside the window changes nothing, and one past its end extends it.
+        Assert.Equal(new ClassDayWindow(4, 12), window.Widened(6));
+        Assert.Equal(new ClassDayWindow(4, 12), window.Widened(11));
     }
 
     // --- Wall-clock labels (cosmetic only) ---------------------------------------------------

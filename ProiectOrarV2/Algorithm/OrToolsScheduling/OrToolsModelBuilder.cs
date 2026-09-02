@@ -1,33 +1,47 @@
 using Google.OrTools.Sat;
 using ProiectOrarV2.Algorithm.Classrooms;
-using ProiectOrarV2.Algorithm.ConstraintScheduling.Helpers;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.ScheduleGrading;
+using ProiectOrarV2.Algorithm.Scheduling;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
 
 namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 {
     /// <summary>
-    /// Translates the scheduling domain into a CP-SAT model that reproduces every legacy
-    /// hard constraint and optimizes the same objective as <c>ScheduleGrader</c>.
+    /// Translates the scheduling domain into a CP-SAT model. Every rule
+    /// <c>Schedule.GetConflicts</c> validates after the fact is a structural constraint here, plus
+    /// the objective the validator has no opinion about (teacher gaps, late hard subjects, late day
+    /// starts).
     ///
-    /// Variables are block-start booleans <c>s[block, day, startPeriod]</c>. A block of
-    /// length L placed at startPeriod occupies the L consecutive cells startPeriod..+L-1,
-    /// which natively encodes MinConsecutiveHours and co-placement of synchronized groups.
+    /// Variables are block-start booleans <c>s[block, day, startPeriod]</c>. A block of length L
+    /// placed at startPeriod occupies the L consecutive cells startPeriod..+L-1, which natively
+    /// encodes MinConsecutiveHours and the co-placement of a synchronized group.
     ///
-    /// Class occupancy is counted per "unit": lessons in the same class that share a
-    /// ParallelGroupId (co-teaching / language splits) collapse to one occupied cell, so a
-    /// co-taught hour still counts as a single timetable hour for the class.
+    /// <para><b>The two exemptions.</b> The validator lets one class cell hold several lessons that
+    /// share a <c>ParallelGroupId</c>, and one teacher hold several classes that share a
+    /// <c>SharedLessonGroupId</c>. Both appear here as occupancy <i>units</i>: the covering
+    /// variables of one unit are OR-ed into a single indicator before being counted, so a split or
+    /// combined lesson costs one hour rather than two — and anything else still collides.</para>
+    ///
+    /// <para><b>Classrooms.</b> One room holds one class at a time, and that is a hard constraint:
+    /// per (room, clock period) at most one <i>claim</i>, where a claim belongs to a room
+    /// <i>owner</i> — the combined lesson a lesson belongs to, else its class — so that whoever
+    /// <see cref="ClassroomHelper.MayShareRoom"/> allows to share a room raises one claim between
+    /// them. A lesson whose catalog row names several rooms needs <b>one</b> of them
+    /// (<c>placement ⇒ claim(r₁) ∨ claim(r₂) …</c>), and the room it ends up in is stamped on the
+    /// slot; that choice is the only give in the rule. Same rule as
+    /// <c>Schedule.GetConflicts</c>.</para>
     /// </summary>
     internal static class OrToolsModelBuilder
     {
         public static OrToolsScheduleModel Build(
             List<Class> classes,
             List<ClassSubject> classSubjects,
-            List<OrToolsBlock> blocks,
+            List<ScheduleBlock> blocks,
             ClassDailyLoadPlan dailyLoadPlan,
+            ClassDayWindows windows,
             TeacherRestrictionHelper restrictions,
             SchoolSettings settings,
             IReadOnlyList<FixedAssignment> fixedAssignments)
@@ -38,24 +52,19 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             var days = ClassDailyLoadPlan.SchoolDays;
             int dayCount = days.Length;
 
-            // Every class starts at the same hour, so a class's local period index *is* its offset
-            // into the shared clock timeline a teacher and a room are booked on — the two axes only
-            // differ by SchoolSettings.StartingHour. (They did not always: with a morning and an
-            // afternoon shift, one class's period 6 and another's period 0 were both 13:00, and this
-            // is where that was reconciled. Keeping the shared timeline explicit costs nothing and
-            // is what the teacher and room constraints below are indexed by.)
-            int clockPeriodCount = classes.Count == 0
-                ? 0
-                : classes.Max(settings.GetScheduleWindowPeriods);
+            // One period axis for the whole school: period p is the same clock hour for every
+            // class, whichever shift it is on, so a teacher's and a room's bookings are directly
+            // comparable. A shift moves only *where in this axis* a class's day may sit — its
+            // ClassDayWindow — never what a period means. (It used to move the origin: an afternoon
+            // class's period 0 meant 11:00 while a morning class's meant 07:00, and every check had
+            // to know which axis it was on.)
+            int clockPeriodCount = settings.PeriodsPerDay;
 
-            // Each class is treated as occupying its home room for its whole day, so two classes
-            // that share a home room (typically a morning class and the afternoon class that
-            // reuses the room) may not both be in it at the same clock hour.
-            var homeRoomByClass = ComputeHomeRooms(classes, classSubjects);
-
-            // Coverage accumulators keyed by timetable cell.
+            // Coverage accumulators keyed by timetable cell. The unit key on each term is the
+            // exemption that cell's counter honours: ParallelGroupId for a class, SharedLessonGroupId
+            // for a teacher (see the class doc).
             var classCellTerms = new Dictionary<(int ClassId, int Day, int Period), List<(string UnitKey, BoolVar Variable)>>();
-            var teacherCellTerms = new Dictionary<(int TeacherId, int Day, int Period), List<BoolVar>>();
+            var teacherCellTerms = new Dictionary<(int TeacherId, int Day, int Period), List<(string UnitKey, BoolVar Variable)>>();
             var teacherDays = new HashSet<(int TeacherId, int Day)>();
             var subjectDayTerms = new Dictionary<(int ClassSubjectId, int Day), List<(BoolVar Variable, int Length)>>();
 
@@ -63,22 +72,19 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             // this class-subject at this exact cell. Used to enforce HARD pins from OrarFix.
             var classSubjectCellTerms = new Dictionary<(int ClassSubjectId, int Day, int Period), List<BoolVar>>();
 
-            // Room occupancy keyed by (room, day, absolute clock period): one shared timeline per
-            // physical room, so any two classes that would be in it at the same time collide. Two
-            // kinds of claim land here — a class holds its home room for every hour it is taught,
-            // and a lesson holds every *other* room its assignment declares (the labs, the language
-            // rooms). Rooms are upper-cased into the key because the catalog's spelling is not
-            // authoritative; ClassroomHelper compares them the same way.
-            var roomCellTerms = new Dictionary<(string Room, int Day, int ClockPeriod), List<BoolVar>>();
-
             // One claim variable per (room, cell, *room owner*), where the owner is the combined
             // lesson a lesson belongs to or else its class — exactly who ClassroomHelper says may
             // share a room. Everything that owner puts in that room at that hour raises this one
-            // claim, so a class's own parallel groups and the classes of one combined lesson never
+            // claim, so a class's own split groups and the classes of one combined lesson never
             // collide with each other, while two different owners do. The claim is only ever forced
             // *up* (placement ⇒ claim) and appears only in "≤ 1" sums, so it can never rule out a
-            // placement the room rule allows.
-            var roomClaimVars = new Dictionary<(string Room, int Day, int ClockPeriod, string Owner), BoolVar>();
+            // placement the room rule allows. Rooms are upper-cased into the key because the
+            // catalog's spelling is not authoritative; ClassroomHelper compares them the same way.
+            var roomClaimVars = new Dictionary<RoomClaimKey, BoolVar>();
+
+            // Kept so a solved model can say which room a multi-room lesson ended up in: the
+            // reader stamps that on the slot, and the validator reads the stamp.
+            result.RoomClaims = roomClaimVars;
 
             var objectiveVars = new List<LinearExpr>();
             var objectiveCoeffs = new List<long>();
@@ -93,7 +99,9 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 {
                     var day = days[dayIndex];
 
-                    for (int startPeriod = 0; startPeriod + block.Length <= block.MaxPeriodExclusive; startPeriod++)
+                    for (int startPeriod = block.MinPeriodInclusive;
+                        startPeriod + block.Length <= block.MaxPeriodExclusive;
+                        startPeriod++)
                     {
                         if (!IsPlacementFeasible(block, day, startPeriod, restrictions))
                         {
@@ -111,15 +119,18 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 
                             foreach (int classId in block.ClassIds)
                             {
+                                // Same parallel group in the same class ⇒ one timetable hour.
                                 string unitKey = block.ParallelKeyForClass(classId) ?? $"B{blockIndex}";
-                                AddCell(classCellTerms, (classId, dayIndex, period), unitKey, variable);
+                                AddUnitTerm(classCellTerms, (classId, dayIndex, period), unitKey, variable);
                             }
 
                             foreach (int teacherId in block.TeacherIds)
                             {
                                 // The period index *is* the clock period: one day, one first hour for
-                                // every class, so a teacher's lessons are already comparable.
-                                Add(teacherCellTerms, (teacherId, dayIndex, period), variable);
+                                // every class, so a teacher's lessons are already comparable. Same
+                                // combined lesson ⇒ one hour of this teacher's time.
+                                string unitKey = block.SharedKeyForTeacher(teacherId) ?? $"B{blockIndex}";
+                                AddUnitTerm(teacherCellTerms, (teacherId, dayIndex, period), unitKey, variable);
                                 teacherDays.Add((teacherId, dayIndex));
                             }
 
@@ -127,23 +138,25 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                             {
                                 Add(classSubjectCellTerms, (classSubject.Id, dayIndex, period), variable);
 
-                                // Every room this lesson declares beyond its class's home room: the
-                                // lab or the language room it is actually taught in, which another
-                                // class may declare too. The home room is skipped because the class
-                                // occupancy variable in section 2 already claims it — claiming it
-                                // here as well would make the class collide with its own lesson.
-                                homeRoomByClass.TryGetValue(classSubject.ClassId, out string? lessonHomeRoom);
-                                foreach (string room in ClassroomHelper.GetOccupiedRooms(classSubject))
-                                {
-                                    if (ClassroomHelper.RoomEquals(room, lessonHomeRoom))
-                                    {
-                                        continue;
-                                    }
+                                // The rooms this lesson could be in, on the clock timeline. Nothing
+                                // is claimed for a lesson the catalog gives no room — the app must
+                                // not invent one. With several rooms the lesson needs just one of
+                                // them, which is how a class whose usual room is taken still gets
+                                // its hour; with one room, that room.
+                                var candidates = ClassroomHelper.GetOccupiedRooms(classSubject)
+                                    .Select(room => GetRoomClaim(model, roomClaimVars, new RoomClaimKey(
+                                        RoomKey(room), dayIndex, period, RoomOwnerKey(classSubject))))
+                                    .ToList();
 
-                                    var claim = GetRoomClaim(
-                                        model, roomCellTerms, roomClaimVars,
-                                        RoomKey(room), dayIndex, period, RoomOwnerKey(classSubject));
-                                    model.AddImplication(variable, claim);
+                                if (candidates.Count == 1)
+                                {
+                                    model.AddImplication(variable, candidates[0]);
+                                }
+                                else if (candidates.Count > 1)
+                                {
+                                    var literals = new List<ILiteral> { variable.Not() };
+                                    literals.AddRange(candidates);
+                                    model.AddBoolOr(literals);
                                 }
                             }
 
@@ -165,9 +178,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 
                 if (blockVars.Count == 0)
                 {
-                    var sample = block.ClassSubjects[0];
-                    result.BuildErrors.Add(
-                        $"Teacher {sample.Teacher.Name} has no available slot to place {sample.Subject.Name} for class {sample.Class.Name} after restrictions.");
+                    result.BuildErrors.Add(DescribeEmptyDomain(block, days, restrictions, settings));
                     continue;
                 }
 
@@ -200,7 +211,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                     result.BuildErrors.Add(
                         $"Fixed lesson {pin.ClassSubject.Class.Name}/{pin.ClassSubject.Subject.Name} ({pin.ClassSubject.Teacher.Name}) " +
                         $"cannot be placed at {pin.Day} {pin.ClockHour}:00 — no feasible placement " +
-                        "(teacher restriction, class window, or consecutive-hour rule).");
+                        "(teacher restriction, blocked hour, class window, or consecutive-hour rule).");
                 }
             }
 
@@ -212,55 +223,58 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             // --- 2. Class occupancy: one unit per cell, exact daily load, no holes. ---
             foreach (var classEntity in classes)
             {
-                int periodCount = settings.GetScheduleWindowPeriods(classEntity);
-                homeRoomByClass.TryGetValue(classEntity.Id, out string? homeRoom);
+                // Only the periods the class's shift (and its own daily limit) allow: an afternoon
+                // class has no cells before 11:30, so it has no occupancy variables there either.
+                var window = windows.For(classEntity);
 
                 for (int dayIndex = 0; dayIndex < dayCount; dayIndex++)
                 {
-                    var occupancy = new BoolVar[periodCount];
+                    var occupancy = new Dictionary<int, BoolVar>();
 
-                    for (int period = 0; period < periodCount; period++)
+                    foreach (int period in window.Periods())
                     {
                         var occupancyVar = model.NewBoolVar($"occ_c{classEntity.Id}_d{dayIndex}_p{period}");
                         classCellTerms.TryGetValue((classEntity.Id, dayIndex, period), out var terms);
-                        BindOccupancy(model, occupancyVar, terms, classEntity.Id, dayIndex, period);
+                        BindUnitSum(model, occupancyVar, terms, $"unit_c{classEntity.Id}_d{dayIndex}_p{period}");
                         occupancy[period] = occupancyVar;
-
-                        // The class holds its home room whenever it has a lesson, on the shared
-                        // cross-shift clock timeline.
-                        if (!string.IsNullOrEmpty(homeRoom))
-                        {
-                            Add(roomCellTerms, (RoomKey(homeRoom), dayIndex, period), occupancyVar);
-                        }
                     }
 
                     int targetHours = dailyLoadPlan.GetTargetHours(classEntity.Id, days[dayIndex]);
-                    model.Add(LinearExpr.Sum(occupancy) == targetHours);
+                    model.Add(LinearExpr.Sum(occupancy.Values) == targetHours);
 
-                    // Every class may begin later than the day's first hour when its shared room is
-                    // still busy, but its lessons must stay one contiguous run (no internal gaps).
-                    // "edge[p] = a lesson starts at p" with at most one edge forbids a second run;
-                    // minimizing the start index keeps the day as early as the rooms allow.
+                    // A class's lessons are one contiguous run, and BOTH ends of its shift are
+                    // hard: a morning class starts at 07:30 or 08:30 and never later, an afternoon
+                    // one at 11:30 or later. Between those bounds the start is free and merely
+                    // priced (LateDayStartPenaltyPerPeriod), so an afternoon class sits at 11:30
+                    // unless the rooms and teachers leave nothing earlier — "or 13:30 if needed".
                     //
-                    // This used to be the *afternoon* rule, with morning classes pinned to a prefix
-                    // starting at period 0. There is one shift now, so pinning would put every class
-                    // in the building at 07:30 and no two of them could share a room — the floating
-                    // start is what makes a second class in the same room possible at all, and which
-                    // classes end up late is decided by the rooms rather than by a shift flag.
-                    AddFloatingDayStart(model, occupancy, objectiveVars, objectiveCoeffs, $"c{classEntity.Id}_d{dayIndex}");
+                    // Hours somebody blocked for this class are skipped rather than counted as gaps
+                    // (nothing may be scheduled into them, so a block mid-day would otherwise make
+                    // the day unschedulable), so "the shift's first hour" means the first one free.
+                    // Schedule.GetClassScheduleHoleConflicts skips them the same way.
+                    var availablePeriods = window.Periods()
+                        .Where(period => !classEntity.BlockedSlots.Any(slot => slot.Blocks(days[dayIndex], period)))
+                        .ToList();
+
+                    AddContiguousDay(
+                        model, occupancy, availablePeriods, window.FirstPeriod,
+                        settings.GetLatestStartPeriod(classEntity),
+                        objectiveVars, objectiveCoeffs, $"c{classEntity.Id}_d{dayIndex}");
                 }
             }
 
-            // --- 2b. Shared classroom: at most one class in a room at any clock hour. ---
-            // Covers both claim kinds gathered above: home rooms (a morning class and the afternoon
-            // class that reuses its room) and the extra rooms lessons declare (one German group in
-            // room 41 at a time, one class in the lab at a time). Two classes taught *together* are
-            // one block placement and therefore one term, so a combined lesson is never a clash.
-            foreach (var entry in roomCellTerms)
+            // --- 2b. Shared classroom: one room, one class, HARD. ---
+            // At most one claim per (room, clock period). One class's split groups and the classes of
+            // one combined lesson raise a single claim between them, so they share the room; anything
+            // else may not. The give is in the claim, not in this sum: a lesson whose catalog row
+            // names several rooms only needs one of them (section 1), so a class whose usual room is
+            // busy can still be taught — provided the workbook says where.
+            foreach (var cell in roomClaimVars.GroupBy(entry => (entry.Key.Room, entry.Key.Day, entry.Key.ClockPeriod)))
             {
-                if (entry.Value.Count > 1)
+                var claims = cell.Select(entry => (LinearExpr)entry.Value).ToList();
+                if (claims.Count > 1)
                 {
-                    model.Add(LinearExpr.Sum(entry.Value) <= 1);
+                    model.Add(LinearExpr.Sum(claims) <= 1);
                 }
             }
 
@@ -293,7 +307,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                     {
                         var busyVar = model.NewBoolVar($"busy_t{teacherId}_d{dayIndex}_p{period}");
                         teacherCellTerms.TryGetValue((teacherId, dayIndex, period), out var terms);
-                        BindToSum(model, busyVar, terms);
+                        BindUnitSum(model, busyVar, terms, $"unit_t{teacherId}_d{dayIndex}_p{period}");
                         busy[period] = busyVar;
                     }
 
@@ -307,7 +321,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 }
             }
 
-            // --- 5. Objective: minimize teacher gaps + hard-subject-late penalty. ---
+            // --- 5. Objective: teacher gaps + hard-subject-late + late day starts + room overlaps. ---
             if (objectiveVars.Count > 0)
             {
                 model.Minimize(LinearExpr.WeightedSum(objectiveVars, objectiveCoeffs));
@@ -317,7 +331,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
         }
 
         private static bool IsPlacementFeasible(
-            OrToolsBlock block,
+            ScheduleBlock block,
             DayOfWeek day,
             int startPeriod,
             TeacherRestrictionHelper restrictions)
@@ -337,20 +351,84 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             return true;
         }
 
-        // Sets occupancy = "is this class cell used", collapsing lessons that share a
-        // ParallelGroupId into a single unit. occupancy is boolean, so the implied
-        // unit-sum <= 1 also enforces the class no-double-booking rule.
-        private static void BindOccupancy(
+        /// <summary>
+        /// Why a block has nowhere to go, in the words of whatever ruled its slots out — a day too
+        /// short for the consecutive run it needs, or the restrictions and blocked hours that took
+        /// every cell. "Teacher X has no available slot" was the old message for all of these, which
+        /// sent the reader looking at the wrong catalog page.
+        /// </summary>
+        private static string DescribeEmptyDomain(
+            ScheduleBlock block,
+            DayOfWeek[] days,
+            TeacherRestrictionHelper restrictions,
+            SchoolSettings settings)
+        {
+            var sample = block.ClassSubjects[0];
+            string lesson = $"{sample.Class.Name}/{sample.Subject.Name} ({sample.Teacher.Name})";
+
+            if (block.Length > block.Window.PeriodCount)
+            {
+                string when = block.Window.PeriodCount <= 0
+                    ? "its classes' shifts leave it no hour in common"
+                    : $"the hours its classes have in common are only {block.Window.PeriodCount} period(s) long " +
+                      $"({settings.FormatClockHour(settings.StartingHour + block.MinPeriodInclusive)}–" +
+                      $"{settings.FormatClockHour(settings.StartingHour + block.MaxPeriodExclusive)})";
+
+                return $"{lesson} needs {block.Length} consecutive hour(s), but {when}.";
+            }
+
+            var reasons = new List<string>();
+            foreach (var day in days)
+            {
+                if (reasons.Count >= 3)
+                {
+                    break;
+                }
+
+                for (int startPeriod = block.MinPeriodInclusive;
+                    startPeriod + block.Length <= block.MaxPeriodExclusive;
+                    startPeriod++)
+                {
+                    for (int offset = 0; offset < block.Length && reasons.Count < 3; offset++)
+                    {
+                        foreach (var classSubject in block.ClassSubjects)
+                        {
+                            string? reason = restrictions.GetRestrictionViolation(
+                                classSubject, day, startPeriod + offset);
+
+                            if (reason != null && !reasons.Contains(reason))
+                            {
+                                reasons.Add(reason);
+                            }
+                        }
+                    }
+                }
+            }
+
+            string blockedBy = reasons.Count == 0
+                ? "no reason recorded"
+                : string.Join("; ", reasons);
+
+            return $"{lesson} has no free slot left for a {block.Length}-hour run — every one is " +
+                $"taken by a restriction or a blocked hour ({blockedBy}).";
+        }
+
+        /// <summary>
+        /// Binds <paramref name="target"/> to the number of <i>units</i> covering a cell: the terms
+        /// are grouped by unit key, each group OR-ed into one indicator, and the indicators summed.
+        /// Because the target is a boolean, that sum is also forced to ≤ 1 — which is exactly the
+        /// "no double-booking, except for the exempt groups" rule for both a class cell (parallel
+        /// groups) and a teacher's hour (combined lessons).
+        /// </summary>
+        private static void BindUnitSum(
             CpModel model,
-            BoolVar occupancy,
+            BoolVar target,
             List<(string UnitKey, BoolVar Variable)>? terms,
-            int classId,
-            int dayIndex,
-            int period)
+            string namePrefix)
         {
             if (terms == null || terms.Count == 0)
             {
-                model.Add(occupancy == 0);
+                model.Add(target == 0);
                 return;
             }
 
@@ -365,8 +443,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                     continue;
                 }
 
-                // unitOccupied = OR(unitVars): co-teachers in the same cell count once.
-                var unitOccupied = model.NewBoolVar($"unit_{classId}_{dayIndex}_{period}_{unit.Key}");
+                // unitOccupied = OR(unitVars): everything in one unit counts once.
+                var unitOccupied = model.NewBoolVar($"{namePrefix}_{unit.Key}");
                 foreach (var unitVar in unitVars)
                 {
                     model.Add(LinearExpr.WeightedSum(
@@ -385,8 +463,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 unitIndicators.Add(unitOccupied);
             }
 
-            // occupancy == sum(unitIndicators); boolean occupancy forces the sum to <= 1.
-            var args = new List<LinearExpr>(unitIndicators) { occupancy };
+            // target == sum(unitIndicators); a boolean target forces the sum to <= 1.
+            var args = new List<LinearExpr>(unitIndicators) { target };
             var coeffs = new List<long>();
             for (int index = 0; index < unitIndicators.Count; index++)
             {
@@ -397,89 +475,82 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             model.Add(LinearExpr.WeightedSum(args, coeffs) == 0);
         }
 
-        // Lets a class day begin after the shift's first period while keeping its lessons in a
-        // single contiguous run, and biases the start as early as the room constraint allows.
-        private static void AddFloatingDayStart(
+        /// <summary>
+        /// Keeps a class's lessons in one contiguous run inside its window, and prices how late that
+        /// run begins so it sits at the shift's first free hour unless something forces it later.
+        /// </summary>
+        /// <param name="availablePeriods">
+        /// The periods that could hold a lesson, in order — the class's window minus its blocked
+        /// hours. Contiguity is required along <i>this</i> sequence, so a blocked hour neither counts
+        /// as a gap nor forces the run to reach it, and the shift's first hour means the first hour
+        /// of it that is actually free.
+        /// </param>
+        /// <param name="latestStartPeriod">
+        /// The last period the run may begin at — the morning shift's 08:30 bound, or the end of the
+        /// window for an afternoon class. Hard: a rising edge past it is forced to 0.
+        /// </param>
+        private static void AddContiguousDay(
             CpModel model,
-            BoolVar[] occupancy,
+            IReadOnlyDictionary<int, BoolVar> occupancy,
+            IReadOnlyList<int> availablePeriods,
+            int shiftFirstPeriod,
+            int latestStartPeriod,
             List<LinearExpr> objectiveVars,
             List<long> objectiveCoeffs,
             string namePrefix)
         {
-            int periodCount = occupancy.Length;
-            var edges = new List<LinearExpr>(periodCount);
 
-            for (int period = 0; period < periodCount; period++)
+            var edges = new List<LinearExpr>(availablePeriods.Count);
+
+            for (int index = 0; index < availablePeriods.Count; index++)
             {
+                int period = availablePeriods[index];
                 var edge = model.NewBoolVar($"start_{namePrefix}_p{period}");
 
-                // edge is forced on at every rising edge of occupancy:
-                // edge >= occupancy[p] - occupancy[p-1] (and >= occupancy[0] when p == 0).
-                if (period == 0)
+                // edge is forced on at every rising edge along the available sequence:
+                // edge >= occ[available[i]] - occ[available[i-1]] (and >= occ[available[0]] at i == 0).
+                if (index == 0)
                 {
                     model.Add(LinearExpr.WeightedSum(
-                        new LinearExpr[] { occupancy[0], edge }, new long[] { 1, -1 }) <= 0);
+                        new LinearExpr[] { occupancy[period], edge }, new long[] { 1, -1 }) <= 0);
                 }
                 else
                 {
                     model.Add(LinearExpr.WeightedSum(
-                        new LinearExpr[] { occupancy[period], occupancy[period - 1], edge },
+                        new LinearExpr[] { occupancy[period], occupancy[availablePeriods[index - 1]], edge },
                         new long[] { 1, -1, -1 }) <= 0);
                 }
 
                 edges.Add(edge);
 
-                // Later run-starts cost more, so the day starts as early as feasible.
-                if (period > 0)
+                // Past the shift's latest start there is no legal beginning at all: a morning class
+                // may not open its day in the afternoon because a room was busy.
+                if (period > latestStartPeriod)
+                {
+                    model.Add(edge == 0);
+                }
+
+                // Later run-starts cost more, and cost more than any room overlap they could save
+                // (see LateDayStartPenaltyPerPeriod), so a class begins at its shift's hour unless a
+                // HARD constraint leaves it nowhere else. Measured from the shift's own first period,
+                // not from 07:30 — an afternoon class beginning at 11:30 is on time, not four
+                // periods late.
+                if (index > 0)
                 {
                     objectiveVars.Add(edge);
-                    objectiveCoeffs.Add((long)period * ScheduleGradingSettings.AfternoonLateStartPenaltyPerPeriod);
+                    objectiveCoeffs.Add(
+                        (long)(period - shiftFirstPeriod) * ScheduleGradingSettings.LateDayStartPenaltyPerPeriod);
                 }
             }
 
-            // At most one run start => occupied cells form a single contiguous block (no holes).
-            model.Add(LinearExpr.Sum(edges) <= 1);
-        }
-
-        // Each class's home room is the room its lessons use most (weighted by weekly hours),
-        // derived from the import's PreferredClassroom. This mirrors the exporter's home-room
-        // choice so the displayed room-centric layout matches the scheduled occupancy.
-        private static Dictionary<int, string> ComputeHomeRooms(List<Class> classes, List<ClassSubject> classSubjects)
-        {
-            var subjectsByClass = classSubjects
-                .GroupBy(classSubject => classSubject.ClassId)
-                .ToDictionary(group => group.Key, group => group.ToList());
-
-            var homeRooms = new Dictionary<int, string>();
-            foreach (var classEntity in classes)
+            if (edges.Count > 0)
             {
-                if (!subjectsByClass.TryGetValue(classEntity.Id, out var subjects))
-                {
-                    homeRooms[classEntity.Id] = string.Empty;
-                    continue;
-                }
-
-                var roomWeights = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                foreach (var classSubject in subjects)
-                {
-                    foreach (var room in SplitRooms(classSubject.PreferredClassroom))
-                    {
-                        roomWeights[room] = roomWeights.GetValueOrDefault(room) + Math.Max(1, classSubject.NumberOfHoursPerWeek);
-                    }
-                }
-
-                homeRooms[classEntity.Id] = roomWeights.Count == 0
-                    ? string.Empty
-                    : roomWeights.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).First().Key;
+                // At most one run start => occupied cells form a single contiguous block (no holes).
+                model.Add(LinearExpr.Sum(edges) <= 1);
             }
-
-            return homeRooms;
         }
 
-        private static IEnumerable<string> SplitRooms(string? rooms) => ClassroomHelper.SplitRooms(rooms);
-
-        // One shared spelling for a room, so the home-room claims and the per-lesson claims land
-        // on the same key.
+        // One shared spelling for a room, so every claim for it lands on the same key.
         private static string RoomKey(string room) => room.ToUpperInvariant();
 
         private static void AddTeacherGapTerms(
@@ -505,7 +576,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 
             for (int period = 0; period < periodCount; period++)
             {
-                // gap = 1 when the period is free but a lesson exists both before and after.
+                // gap = 1 when the period is free but a lesson exists both before and after. Summing
+                // these is TeacherScheduleHoleScorer's count of hole *hours* exactly.
                 var gap = model.NewBoolVar($"gap_t{teacherId}_d{dayIndex}_p{period}");
                 model.Add(LinearExpr.WeightedSum(
                     new LinearExpr[] { gap, busy[period], busyBefore[period], busyAfter[period] },
@@ -516,7 +588,9 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             }
         }
 
-        private static long HardSubjectLatePenalty(OrToolsBlock block, int period)
+        // Mirrors HardSubjectLateScorer: one penalty per member lesson per covered late period,
+        // which is one penalty per TimeSlot the reader will emit.
+        private static long HardSubjectLatePenalty(ScheduleBlock block, int period)
         {
             if (period < ScheduleGradingSettings.HardSubjectLateStartHour)
             {
@@ -527,34 +601,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 (period - ScheduleGradingSettings.HardSubjectLateStartHour + 1) *
                 ScheduleGradingSettings.HardSubjectLatePenaltyPerPeriod;
 
-            return block.ClassSubjects.Count(IsHardSubject) * penaltyPerSubject;
-        }
-
-        private static bool IsHardSubject(ClassSubject classSubject)
-        {
-            return ScheduleGradingSettings.HardSubjectNameParts.Any(namePart =>
-                classSubject.Subject.Name.Contains(namePart, StringComparison.OrdinalIgnoreCase));
-        }
-
-        // Binds target == sum(terms); also forces sum <= 1 because target is boolean.
-        private static void BindToSum(CpModel model, BoolVar target, List<BoolVar>? terms)
-        {
-            var args = new List<LinearExpr>();
-            var coeffs = new List<long>();
-
-            if (terms != null)
-            {
-                foreach (var term in terms)
-                {
-                    args.Add(term);
-                    coeffs.Add(1);
-                }
-            }
-
-            args.Add(target);
-            coeffs.Add(-1);
-
-            model.Add(LinearExpr.WeightedSum(args, coeffs) == 0);
+            return block.ClassSubjects.Count(
+                classSubject => ScheduleGradingSettings.IsHardSubject(classSubject.Subject.Name)) * penaltyPerSubject;
         }
 
         private static void Add<TKey>(Dictionary<TKey, List<BoolVar>> map, TKey key, BoolVar variable)
@@ -569,26 +617,17 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             list.Add(variable);
         }
 
-        // The room claim of one owner at one cell, created (and added to the room's "≤ 1" sum) the
-        // first time that owner needs it.
+        // The room claim of one owner at one cell, created the first time that owner needs it.
         private static BoolVar GetRoomClaim(
-            CpModel model,
-            Dictionary<(string Room, int Day, int ClockPeriod), List<BoolVar>> roomCellTerms,
-            Dictionary<(string Room, int Day, int ClockPeriod, string Owner), BoolVar> roomClaimVars,
-            string room,
-            int dayIndex,
-            int period,
-            string owner)
+            CpModel model, Dictionary<RoomClaimKey, BoolVar> roomClaimVars, RoomClaimKey key)
         {
-            var key = (room, dayIndex, period, owner);
             if (roomClaimVars.TryGetValue(key, out var claim))
             {
                 return claim;
             }
 
-            claim = model.NewBoolVar($"room_{room}_d{dayIndex}_p{period}_{owner}");
+            claim = model.NewBoolVar($"room_{key.Room}_d{key.Day}_p{key.ClockPeriod}_{key.Owner}");
             roomClaimVars[key] = claim;
-            Add(roomCellTerms, (room, dayIndex, period), claim);
             return claim;
         }
 
@@ -601,7 +640,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 : $"s{classSubject.SharedLessonGroupId}";
         }
 
-        private static void AddCell<TKey>(
+        private static void AddUnitTerm<TKey>(
             Dictionary<TKey, List<(string UnitKey, BoolVar Variable)>> map,
             TKey key,
             string unitKey,

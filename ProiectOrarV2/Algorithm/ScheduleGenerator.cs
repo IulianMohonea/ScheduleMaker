@@ -1,31 +1,47 @@
-using ProiectOrarV2.Algorithm.ConstraintScheduling;
+using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
+using ProiectOrarV2.Algorithm.OrToolsScheduling;
 
 namespace ProiectOrarV2.Algorithm
 {
     /// <summary>
-    /// Generates schedules from class and subject data
+    /// Generates schedules from a catalog: a thin front for
+    /// <see cref="OrToolsScheduleAlgorithm"/> that remembers the data and lets a caller ask for the
+    /// whole school or a subset of its classes.
     /// </summary>
+    /// <remarks>
+    /// This used to pick between two engines through an <c>IScheduleAlgorithm</c> seam. There is one
+    /// engine now, so the seam is gone and the concrete type is exposed — which is what the callers
+    /// wanted anyway: they all had to downcast to hand over
+    /// <see cref="OrToolsScheduleAlgorithm.FixedAssignments"/>.
+    /// </remarks>
     public class ScheduleGenerator
     {
         private readonly GetData _data;
-        private readonly IScheduleAlgorithm _algorithm;
+        private readonly OrToolsScheduleAlgorithm _algorithm;
 
         public ScheduleGenerator(GetData data)
-            : this(data, new EarlyFirstScheduleAlgorithm())
+            : this(data, new OrToolsScheduleAlgorithm())
         {
         }
 
-        public ScheduleGenerator(GetData data, IScheduleAlgorithm algorithm)
+        public ScheduleGenerator(GetData data, OrToolsScheduleAlgorithm algorithm)
         {
             _data = data;
             _algorithm = algorithm;
         }
 
-        /// <summary>
-        /// Generates a complete schedule for all classes
-        /// </summary>
-        /// <returns>A schedule with all classes scheduled</returns>
+        /// <summary>The engine, so a caller can set the HARD pins or the time budget.</summary>
+        public OrToolsScheduleAlgorithm Algorithm => _algorithm;
+
+        /// <summary>The pre-placed lessons the solver must keep. Empty means fully automatic.</summary>
+        public IReadOnlyList<FixedAssignment> FixedAssignments
+        {
+            get => _algorithm.FixedAssignments;
+            set => _algorithm.FixedAssignments = value;
+        }
+
+        /// <summary>Generates a complete schedule for all classes.</summary>
         public Schedule GenerateSchedule()
         {
             return _algorithm.Generate(_data.Classes, _data.ClassSubjects);
@@ -41,11 +57,7 @@ namespace ProiectOrarV2.Algorithm
             return GenerateBestSchedulesForClasses(_data.Classes, maximumSchedules, candidatePoolSize);
         }
 
-        /// <summary>
-        /// Generates a schedule for a specific class only
-        /// </summary>
-        /// <param name="classEntity">The class to schedule</param>
-        /// <returns>A schedule with only that class scheduled</returns>
+        /// <summary>Generates a schedule for one class only.</summary>
         public Schedule GenerateScheduleForClass(Class classEntity)
         {
             return _algorithm.Generate(new[] { classEntity }, _data.ClassSubjects);
@@ -61,11 +73,7 @@ namespace ProiectOrarV2.Algorithm
             return GenerateBestSchedulesForClasses(new[] { classEntity }, maximumSchedules, candidatePoolSize);
         }
 
-        /// <summary>
-        /// Generates a schedule for specific classes
-        /// </summary>
-        /// <param name="classes">The classes to schedule</param>
-        /// <returns>A schedule with the specified classes scheduled</returns>
+        /// <summary>Generates a schedule for specific classes.</summary>
         public Schedule GenerateScheduleForClasses(IEnumerable<Class> classes)
         {
             return _algorithm.Generate(classes, _data.ClassSubjects);
@@ -81,9 +89,7 @@ namespace ProiectOrarV2.Algorithm
             return _algorithm.GenerateBestMany(classes, _data.ClassSubjects, maximumSchedules, candidatePoolSize);
         }
 
-        /// <summary>
-        /// Gets the data used by this generator
-        /// </summary>
+        /// <summary>The data used by this generator.</summary>
         public GetData Data => _data;
     }
 }
