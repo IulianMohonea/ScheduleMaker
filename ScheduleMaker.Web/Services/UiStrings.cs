@@ -119,6 +119,9 @@ namespace ScheduleMaker.Web.Services
             ["label.period"] = ("Nr. oră", "Period"),
             ["label.time"] = ("Interval", "Time"),
             ["label.room"] = ("Sala", "Room"),
+            ["label.roomOptional"] = ("Sala (opțional)", "Room (optional)"),
+            ["label.roomPlaceholder"] = ("ex. 14 sau 14, 16", "e.g. 14 or 14, 16"),
+            ["label.noRoom"] = ("fără sală", "no room"),
 
             ["shift.morning"] = ("Dimineață", "Morning"),
             ["shift.afternoon"] = ("După-amiază", "Afternoon"),

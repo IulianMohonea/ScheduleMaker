@@ -105,6 +105,41 @@ public class SchoolDataServiceTests : IDisposable
     }
 
     [Fact]
+    public void AnAssignmentKeepsTheRoomItWasAddedWith()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+        var subject = _host.Data.AddSubject("MAT", 2, 1, true);
+        var classEntity = _host.Data.AddClass("9A", "Test", true, 6);
+
+        // Typed with stray padding, and as a two-room list — the shape the Sali column uses when a
+        // subject's groups run at once in two rooms. Stored verbatim apart from the trim.
+        _host.Data.AddAssignment(teacher.Id, classEntity.Id, subject.Id, 4, "  14, 16 ");
+
+        Assert.Equal("14, 16", Assert.Single(_host.Data.Data.ClassSubjects).PreferredClassroom);
+        Assert.Equal(
+            "14, 16",
+            Assert.Single(_host.Repository.LoadProfile(_host.Data.ActiveProfileId).ClassSubjects)
+                .PreferredClassroom);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void AnAssignmentWithNoRoomStoresNullRatherThanBlank(string? room)
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+        var subject = _host.Data.AddSubject("MAT", 2, 1, true);
+        var classEntity = _host.Data.AddClass("9A", "Test", true, 6);
+
+        _host.Data.AddAssignment(teacher.Id, classEntity.Id, subject.Id, 4, room);
+
+        // Null is how the catalog says "nowhere stated" — ClassroomHelper books nothing for such a
+        // lesson, and a surviving "   " would read as a room name in an export.
+        Assert.Null(Assert.Single(_host.Data.Data.ClassSubjects).PreferredClassroom);
+    }
+
+    [Fact]
     public void RemovingAClassCascadesToItsAssignments()
     {
         var teacher = _host.Data.AddTeacher("POP ANA");

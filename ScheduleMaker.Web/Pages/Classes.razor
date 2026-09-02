@@ -69,6 +69,7 @@
                         <tr>
                             <th>@Prefs.T("label.subject")</th>
                             <th>@Prefs.T("label.teacher")</th>
+                            <th>@Prefs.T("label.room")</th>
                             <th>@Prefs.T("label.hoursPerWeek")</th>
                         </tr>
                     </thead>
@@ -78,6 +79,9 @@
                             <tr>
                                 <td>@cs.Subject.Name</td>
                                 <td>@cs.Teacher.Name</td>
+                                @* The catalog's own room, not ClassroomHelper's resolved label — see
+                                   the same column on the Teachers page. *@
+                                <td>@DescribeRoom(cs.PreferredClassroom)</td>
                                 <td>@cs.NumberOfHoursPerWeek</td>
                             </tr>
                         }
@@ -115,4 +119,8 @@
     /// <summary>A daily limit as it reads in a list: the number, or that there isn't one.</summary>
     private string DescribeLimit(int? maxHoursPerDay) =>
         maxHoursPerDay?.ToString(Prefs.Culture) ?? Prefs.T("label.noLimit");
+
+    /// <summary>A room as it reads in a list: what the catalog says, or that it says nothing.</summary>
+    private string DescribeRoom(string? classroom) =>
+        string.IsNullOrWhiteSpace(classroom) ? Prefs.T("label.noRoom") : classroom;
 }

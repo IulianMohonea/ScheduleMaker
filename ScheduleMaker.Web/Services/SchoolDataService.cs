@@ -954,8 +954,17 @@ namespace ScheduleMaker.Web.Services
         /// Links a teacher to a class + subject for a number of weekly hours. The new
         /// <see cref="ClassSubject"/> is registered in every navigation collection so the
         /// Classes and Subjects pages immediately reflect it. Returns null if any id is unknown.
+        /// <para>
+        /// <paramref name="classroom"/> is the room the lesson is taught in — the hand-typed twin of
+        /// the workbook's <c>Sali</c> column, and the same shape: one room, or several separated by
+        /// <c>,</c> when the subject's groups run at once in more than one. Blank is not the same as
+        /// a room, and is stored as null: <c>ClassroomHelper</c> books nothing for a lesson whose
+        /// catalog does not say where it is, so no room clash can refuse it and every export prints
+        /// a synthetic placeholder label instead.
+        /// </para>
         /// </summary>
-        public ClassSubject? AddAssignment(int teacherId, int classId, int subjectId, int hoursPerWeek)
+        public ClassSubject? AddAssignment(
+            int teacherId, int classId, int subjectId, int hoursPerWeek, string? classroom = null)
         {
             ClassSubject assignment;
             lock (_gate)
@@ -980,6 +989,7 @@ namespace ScheduleMaker.Web.Services
                     Class = classEntity,
                     Subject = subject,
                     NumberOfHoursPerWeek = Math.Max(1, hoursPerWeek),
+                    PreferredClassroom = NormalizeRoom(classroom),
                 };
 
                 _data.ClassSubjects.Add(assignment);
@@ -1080,6 +1090,18 @@ namespace ScheduleMaker.Web.Services
 
                 return a.NumberOfHoursPerWeek.CompareTo(b.NumberOfHoursPerWeek);
             });
+        }
+
+        /// <summary>
+        /// A hand-typed room list as the catalog stores one: trimmed, and null when blank. Null and
+        /// "" mean the same thing to <c>ClassroomHelper</c> — no room — but only null says so the
+        /// way the importer does, and a stray "   " would otherwise read as a room name in exports.
+        /// The separators are left as typed; <c>ClassroomHelper.SplitRooms</c> is what parses them.
+        /// </summary>
+        private static string? NormalizeRoom(string? classroom)
+        {
+            string trimmed = classroom?.Trim() ?? string.Empty;
+            return trimmed.Length == 0 ? null : trimmed;
         }
 
         private static int NextId(IEnumerable<int> existingIds)

@@ -47,6 +47,7 @@
                         <tr>
                             <th>@Prefs.T("label.class")</th>
                             <th>@Prefs.T("label.subject")</th>
+                            <th>@Prefs.T("label.room")</th>
                             <th>@Prefs.T("label.hoursPerWeek")</th>
                             <th></th>
                         </tr>
@@ -57,6 +58,10 @@
                             <tr>
                                 <td>@cs.Class.Name</td>
                                 <td>@cs.Subject.Name</td>
+                                @* The room as the catalog holds it, not ClassroomHelper's resolved
+                                   label: a lesson with no room booked occupies nothing, and printing
+                                   the synthetic "Room 512" placeholder here would read as a real one. *@
+                                <td>@DescribeRoom(cs.PreferredClassroom)</td>
                                 <td>@cs.NumberOfHoursPerWeek</td>
                                 <td><button class="danger" @onclick="() => RemoveAssignment(cs.Id)">@Prefs.T("common.remove")</button></td>
                             </tr>
@@ -83,6 +88,10 @@
                             <option value="@subject.Id">@subject.Name</option>
                         }
                     </select>
+                </div>
+                <div class="field">
+                    <label>@Prefs.T("label.roomOptional")</label>
+                    <input @bind="draft.Classroom" placeholder="@Prefs.T("label.roomPlaceholder")" />
                 </div>
                 <div class="field" style="min-width:120px;">
                     <label>@Prefs.T("label.hoursPerWeek")</label>
@@ -140,16 +149,24 @@
             return;
         }
 
-        DataService.AddAssignment(teacherId, draft.ClassId, draft.SubjectId, draft.Hours);
+        DataService.AddAssignment(teacherId, draft.ClassId, draft.SubjectId, draft.Hours, draft.Classroom);
         draft.Hours = 1;
+
+        // The room is deliberately *not* cleared: adding several subjects for one class usually
+        // means the same home room, and re-typing it every row is the tedious part.
     }
 
     private void RemoveAssignment(int assignmentId) => DataService.RemoveAssignment(assignmentId);
+
+    /// <summary>A room as it reads in a list: what the catalog says, or that it says nothing.</summary>
+    private string DescribeRoom(string? classroom) =>
+        string.IsNullOrWhiteSpace(classroom) ? Prefs.T("label.noRoom") : classroom;
 
     private sealed class AssignmentDraft
     {
         public int ClassId { get; set; }
         public int SubjectId { get; set; }
         public int Hours { get; set; } = 1;
+        public string Classroom { get; set; } = string.Empty;
     }
 }
