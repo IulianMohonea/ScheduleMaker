@@ -441,6 +441,7 @@ namespace ScheduleMaker.Web.Services
             Day = s.Day,
             Hour = s.Hour,
             Classroom = s.Classroom,
+            HardPinned = s.HardPinned,
         };
 
         // --- Hour settings ----------------------------------------------------------------
@@ -652,6 +653,7 @@ namespace ScheduleMaker.Web.Services
                     Day = (DayOfWeek)s.Day,
                     Hour = s.Hour,
                     Classroom = s.Classroom ?? string.Empty,
+                    HardPinned = s.HardPinned,
                 });
             }
 
@@ -666,6 +668,7 @@ namespace ScheduleMaker.Web.Services
             Day = (int)ts.Day,
             Hour = ts.Hour,
             Classroom = ts.Classroom,
+            HardPinned = ts.HardPinned,
         };
 
         // --- Data sources ----------------------------------------------------------------
@@ -973,6 +976,54 @@ namespace ScheduleMaker.Web.Services
                     return;
                 }
 
+                _repo.SaveClassBlocks(_activeProfileId, classEntity);
+            }
+        }
+
+        /// <summary>
+        /// Mark (or unmark) the restriction covering this teacher's clock hour as hard-pinned, so the
+        /// editor asks before lifting it. <b>The block itself is unaffected</b> — it is HARD either
+        /// way; see <see cref="TeacherRestriction.HardPinned"/>. A restriction spanning several hours
+        /// is pinned whole, the same way <see cref="UnblockTeacherHour"/> lifts it whole.
+        /// </summary>
+        public void SetTeacherBlockPin(int teacherId, DayOfWeek day, int clockHour, bool hardPinned)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var teacher = _data!.Teachers.FirstOrDefault(t => t.Id == teacherId);
+                var covering = teacher?.Restrictions.Where(rule => rule.Blocks(day, clockHour)).ToList();
+                if (teacher is null || covering is null || covering.Count == 0)
+                {
+                    return;
+                }
+
+                foreach (var rule in covering)
+                {
+                    rule.HardPinned = hardPinned;
+                }
+
+                _repo.SaveTeacherConstraints(_activeProfileId, teacher);
+            }
+        }
+
+        /// <summary>
+        /// Mark (or unmark) this class's blocked period as hard-pinned. <b>The block itself is
+        /// unaffected</b> — see <see cref="ClassBlockedSlot.HardPinned"/>.
+        /// </summary>
+        public void SetClassBlockPin(int classId, DayOfWeek day, int period, bool hardPinned)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var classEntity = _data!.Classes.FirstOrDefault(c => c.Id == classId);
+                var block = classEntity?.BlockedSlots.FirstOrDefault(slot => slot.Blocks(day, period));
+                if (classEntity is null || block is null)
+                {
+                    return;
+                }
+
+                block.HardPinned = hardPinned;
                 _repo.SaveClassBlocks(_activeProfileId, classEntity);
             }
         }

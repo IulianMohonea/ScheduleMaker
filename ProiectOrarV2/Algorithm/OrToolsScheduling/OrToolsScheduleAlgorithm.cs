@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Google.OrTools.Sat;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
@@ -38,6 +38,20 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
         /// problem), so they are worth a slice of the budget, not a multiple of it.
         /// </summary>
         public int TotalTimeLimitSeconds { get; set; } = 120;
+
+        /// <summary>
+        /// The whole budget for working out <b>why</b> a run was refused — the solves that clear the
+        /// pins or narrow them down (<c>DiagnosePins</c>). Spent only on a run that has already
+        /// failed, where the alternative is an error message nobody can act on.
+        /// </summary>
+        public int DiagnosisTimeLimitSeconds { get; set; } = 180;
+
+        /// <summary>
+        /// Where the diagnosis narrates each solve it makes (subset size, status, seconds), for
+        /// whoever is watching a run from a console. Null — the default, and what the web app
+        /// leaves it at — means silence.
+        /// </summary>
+        public Action<string>? DiagnosisTrace { get; set; }
 
         /// <summary>Parallel workers CP-SAT may use for one solve.</summary>
         public int SearchWorkers { get; set; } = 8;
@@ -94,7 +108,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             // no timetable at all, and saying which one is far more useful than a solve that ends in
             // INFEASIBLE.
             var blockingProblems = ScheduleFeasibilityChecker.FindBlockingProblems(
-                selectedClasses, selectedClassSubjects, settings, windows);
+                selectedClasses, selectedClassSubjects, settings, windows, FixedAssignments);
             if (blockingProblems.Count > 0)
             {
                 return new List<Schedule> { BuildInvalidSchedule(selectedClassSubjects, blockingProblems) };
@@ -117,6 +131,10 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             var schedules = new List<Schedule>();
             var elapsed = Stopwatch.StartNew();
             CpSolverStatus lastStatus = CpSolverStatus.Unknown;
+
+            // Kept past the loop only so a refused first solve can be asked which assumptions —
+            // which pins — it used to prove infeasibility.
+            CpSolver? lastSolver = null;
 
             for (int index = 0; index < maximumSchedules; index++)
             {
@@ -141,6 +159,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                         $"max_time_in_seconds:{solveSeconds};num_search_workers:{Math.Max(1, SearchWorkers)}"
                 };
 
+                lastSolver = solver;
                 lastStatus = solver.Solve(model.Model);
                 if (lastStatus != CpSolverStatus.Optimal && lastStatus != CpSolverStatus.Feasible)
                 {
@@ -171,16 +190,26 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
 
             if (schedules.Count == 0)
             {
-                var errors = new List<string> { DescribeFailedSolve(lastStatus) };
+                var errors = new List<string>();
+                var pinVerdict = PinVerdict.NoPins;
 
-                // A room can be short of cells without any single count proving it, so name the
-                // rooms under most pressure: with one class per room enforced, that is nearly always
-                // where an INFEASIBLE comes from, and the numbers say which workbook rows to fix.
                 if (lastStatus == CpSolverStatus.Infeasible)
                 {
-                    errors.AddRange(ScheduleFeasibilityChecker.DescribeRoomPressure(
-                        selectedClasses, selectedClassSubjects, settings));
+                    var diagnosis = DiagnosePins(lastSolver, model, settings);
+                    pinVerdict = diagnosis.Verdict;
+                    errors.AddRange(diagnosis.Lines);
+
+                    // Only worth guessing at rooms when the pins have been cleared of it: with one
+                    // class per room enforced that is the next likeliest cause, but it is a ranking,
+                    // not a proof, and it would bury a list that names lessons.
+                    if (pinVerdict is PinVerdict.NoPins or PinVerdict.PinsInnocent)
+                    {
+                        errors.AddRange(ScheduleFeasibilityChecker.DescribeRoomPressure(
+                            selectedClasses, selectedClassSubjects, settings));
+                    }
                 }
+
+                errors.Insert(0, DescribeFailedSolve(lastStatus, FixedAssignments.Count, pinVerdict));
 
                 return new List<Schedule> { BuildInvalidSchedule(selectedClassSubjects, errors) };
             }
@@ -192,8 +221,345 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             return ScheduleCandidateSelector.SelectForExport(schedules, maximumSchedules);
         }
 
-        private static string DescribeFailedSolve(CpSolverStatus status)
+        /// <summary>What a refused run was able to establish about its own pins.</summary>
+        private enum PinVerdict
         {
+            /// <summary>The run had none, so they cannot be the cause.</summary>
+            NoPins,
+
+            /// <summary>Named: the lessons listed cannot all be kept.</summary>
+            PinsNamed,
+
+            /// <summary>Cleared: there is no timetable even with nothing kept.</summary>
+            PinsInnocent,
+
+            /// <summary>The budget ran out before either could be shown.</summary>
+            Undecided,
+        }
+
+        /// <summary>
+        /// Why a refused run was refused, as far as its pins are concerned. Two questions, in the
+        /// order that makes the answer useful:
+        /// <list type="number">
+        /// <item>
+        /// <b>Are the pins to blame at all?</b> Solve the same model once with <i>no</i> assumptions.
+        /// Still infeasible means the catalog cannot be scheduled however the board is arranged, and
+        /// the pins are a red herring — worth saying outright, because "1012 fixed lessons" is where
+        /// anybody would look first.
+        /// </item>
+        /// <item>
+        /// <b>Which pins?</b> If it becomes solvable once they are lifted, the conflict really is
+        /// among them, so halve the assumption set repeatedly, keeping whichever half is still
+        /// infeasible. A conflict that lives in one half falls out in a handful of solves; one that
+        /// straddles stops early with whatever reduction was reached. CP-SAT's own
+        /// <c>SufficientAssumptionsForInfeasibility</c> is the starting point, but it is a
+        /// <i>sufficient</i> set and on a fully pinned board it is routinely the whole board, which
+        /// says nothing.
+        /// </item>
+        /// </list>
+        /// Every solve here runs on the failure path only, where nothing is left to delay but the
+        /// error message, and the whole diagnosis is capped by <see cref="DiagnosisTimeLimitSeconds"/>.
+        /// </summary>
+        private (PinVerdict Verdict, List<string> Lines) DiagnosePins(
+            CpSolver? lastSolver, OrToolsScheduleModel model, SchoolSettings settings)
+        {
+            if (model.PinAssumptions.Count == 0)
+            {
+                return (PinVerdict.NoPins, new List<string>());
+            }
+
+            var proto = model.Model.Model;
+            var assumed = proto.Assumptions.ToList();
+            var elapsed = Stopwatch.StartNew();
+
+            int SecondsLeft() =>
+                Math.Max(1, DiagnosisTimeLimitSeconds - (int)elapsed.Elapsed.TotalSeconds);
+
+            CpSolverStatus SolveWith(IEnumerable<int> literals, int secondsCap)
+            {
+                var chosen = literals.ToList();
+                proto.Assumptions.Clear();
+                proto.Assumptions.AddRange(chosen);
+
+                // Only the STATUS matters here — is this subset still impossible — so two things
+                // differ from an ordinary solve. The full worker count: proving impossibility on a
+                // nearly fixed timetable took the parallel search seconds where a single worker
+                // needed longer than any sensible cap (reading a core back is the one thing a
+                // parallel search is worse at, and the narrowing never does that). And
+                // stop_after_first_solution: without it a solvable subset keeps improving the
+                // objective until the cap, and the first question alone — is the catalog solvable
+                // with nothing kept? — ate the whole budget coming back "Feasible".
+                var solver = new CpSolver
+                {
+                    StringParameters =
+                        $"max_time_in_seconds:{Math.Min(secondsCap, SecondsLeft())};" +
+                        $"num_search_workers:{Math.Max(1, SearchWorkers)};" +
+                        "stop_after_first_solution:true",
+                };
+
+                var solveClock = Stopwatch.StartNew();
+                var status = solver.Solve(model.Model);
+                DiagnosisTrace?.Invoke(
+                    $"diagnosis: {chosen.Count} pin(s) assumed -> {status} in {solveClock.Elapsed.TotalSeconds:F1}s");
+                return status;
+            }
+
+            try
+            {
+                // The decisive question gets whatever budget there is: proving the catalog solvable
+                // means finding a whole timetable, which is the slow direction.
+                var withoutPins = SolveWith(Array.Empty<int>(), DiagnosisTimeLimitSeconds);
+                if (withoutPins == CpSolverStatus.Infeasible)
+                {
+                    return (PinVerdict.PinsInnocent, new List<string>
+                    {
+                        "The fixed lessons are not the cause: the same catalog has no timetable even " +
+                        "with none of them kept, so clearing the board will not help. Something in the " +
+                        "catalog itself rules every arrangement out.",
+                    });
+                }
+
+                if (withoutPins != CpSolverStatus.Optimal && withoutPins != CpSolverStatus.Feasible)
+                {
+                    return (PinVerdict.Undecided, new List<string>
+                    {
+                        "Whether the fixed lessons are to blame could not be established: solving the " +
+                        "same catalog with none of them kept ran out of time rather than answering. " +
+                        "Generate again without keeping the current timetable — if that succeeds, the " +
+                        "pins were the cause.",
+                    });
+                }
+
+                // Solvable once the pins are lifted, so the conflict is among them. Start from the
+                // solver's own core when it gave a useful one, else from every pin.
+                var core = ReadCore(lastSolver, model);
+                if (core.Count == 0 || core.Count == model.PinAssumptions.Count)
+                {
+                    core = model.PinAssumptions.ToList();
+                }
+
+                // Each narrowing solve is capped like an ordinary one: the ones that matter — a
+                // subset that is still impossible — end in presolve, and a subset that turns out
+                // solvable (or merely undecided in the time) is simply not kept, so a short cap only
+                // costs precision, never correctness.
+                core = Narrow(
+                    core,
+                    literals => SolveWith(literals, TimeLimitSeconds),
+                    () => elapsed.Elapsed.TotalSeconds < DiagnosisTimeLimitSeconds);
+                return (PinVerdict.PinsNamed, DescribePins(core, model.PinAssumptions.Count, settings));
+            }
+            finally
+            {
+                proto.Assumptions.Clear();
+                proto.Assumptions.AddRange(assumed);
+            }
+        }
+
+        /// <summary>
+        /// Shrink a set of pins that is impossible together to something a person can read, without
+        /// ever returning a set that is not still impossible. Three passes, each stopped by the
+        /// budget: <b>halving</b> (keep whichever half is impossible on its own — a conflict that
+        /// lives in one half falls out in ~10 solves); then a <b>per-class deletion</b> pass over what
+        /// is left (drop one class's pins; if the rest is still impossible that class was never
+        /// involved — this is what finds a conflict spread over a few classes, which halving cannot);
+        /// then, once it is small, a <b>per-lesson</b> pass of the same kind. A subset that turns out
+        /// solvable, or merely undecided in the time, is just not kept.
+        /// </summary>
+        private static List<PinAssumption> Narrow(
+            List<PinAssumption> core,
+            Func<IEnumerable<int>, CpSolverStatus> solveWith,
+            Func<bool> hasBudget)
+        {
+            bool StillImpossible(List<PinAssumption> subset) =>
+                subset.Count > 0
+                && solveWith(subset.Select(pin => pin.Literal.Index)) == CpSolverStatus.Infeasible;
+
+            while (core.Count > 1 && hasBudget())
+            {
+                var first = core.Take(core.Count / 2).ToList();
+                if (StillImpossible(first))
+                {
+                    core = first;
+                    continue;
+                }
+
+                var second = core.Skip(core.Count / 2).ToList();
+                if (StillImpossible(second))
+                {
+                    core = second;
+                    continue;
+                }
+
+                // It needs lessons from both halves; splitting further would only lose the conflict.
+                break;
+            }
+
+            // One class at a time: the natural unit, because a kept board is whole days of whole
+            // classes and a conflict is a few classes' worth of them.
+            foreach (var classGroup in core
+                .GroupBy(pin => pin.Pin.ClassSubject.ClassId)
+                .Select(group => group.ToList())
+                .ToList())
+            {
+                if (!hasBudget() || core.Count <= classGroup.Count)
+                {
+                    break;
+                }
+
+                var without = core.Except(classGroup).ToList();
+                if (StillImpossible(without))
+                {
+                    core = without;
+                }
+            }
+
+            // One lesson at a time, only once the set is small enough for that to finish.
+            const int perLessonLimit = 60;
+            if (core.Count <= perLessonLimit)
+            {
+                foreach (var pin in core.ToList())
+                {
+                    if (!hasBudget() || core.Count <= 1)
+                    {
+                        break;
+                    }
+
+                    var without = core.Where(candidate => !ReferenceEquals(candidate, pin)).ToList();
+                    if (StillImpossible(without))
+                    {
+                        core = without;
+                    }
+                }
+            }
+
+            return core;
+        }
+
+        /// <summary>The core CP-SAT returned, mapped back to pins. Empty when it named none.</summary>
+        private static List<PinAssumption> ReadCore(CpSolver? solver, OrToolsScheduleModel model)
+        {
+            var core = new List<PinAssumption>();
+            if (solver is null)
+            {
+                return core;
+            }
+
+            var byLiteralIndex = new Dictionary<int, PinAssumption>();
+            foreach (var assumption in model.PinAssumptions)
+            {
+                byLiteralIndex[assumption.Literal.Index] = assumption;
+            }
+
+            foreach (int literalIndex in solver.SufficientAssumptionsForInfeasibility())
+            {
+                if (byLiteralIndex.TryGetValue(literalIndex, out var assumption))
+                {
+                    core.Add(assumption);
+                }
+            }
+
+            return core;
+        }
+
+        /// <summary>
+        /// The pins CP-SAT itself blamed, in words. Every pin's cell constraint is enforced by a
+        /// literal the model assumes (<c>OrToolsModelBuilder</c> section 1b), so an infeasible solve
+        /// can return a subset of those assumptions that is already enough to prove it — the lessons
+        /// that cannot all be kept. Empty when the run had no pins, when the proof did not need any
+        /// of them (the catalog is over-subscribed on its own), or when the solver returned no core.
+        /// </summary>
+        /// <remarks>
+        /// This is the whole reason the pins are assumptions rather than plain constraints. A board
+        /// kept from a previous run is a thousand of them; "no timetable satisfies these constraints"
+        /// is unusable at that scale, while "these three hours cannot all stay" is a list of things
+        /// to delete. The core is a <i>sufficient</i> set, not the smallest one, so it can name more
+        /// lessons than strictly have to move — freeing any one of them is the place to start.
+        /// </remarks>
+        private static List<string> DescribePins(
+            List<PinAssumption> core, int pinnedCount, SchoolSettings settings)
+        {
+            const int listed = 12;
+            var lines = new List<string>
+            {
+                core.Count == pinnedCount
+                    ? $"The conflict could not be narrowed below the whole board ({core.Count} fixed " +
+                      "lessons) inside the diagnosis budget — the lessons below are only the first of " +
+                      "them. Generate without keeping the current timetable, then keep the board again " +
+                      "from that run:"
+                    : $"These {core.Count} fixed lesson(s) are impossible together — no timetable keeps " +
+                      "them all, though each is fine on its own. Delete any one of them from the board " +
+                      "and generate again:",
+            };
+
+            lines.AddRange(core
+                .OrderBy(assumption => assumption.Pin.ClassSubject.Class.Name, StringComparer.Ordinal)
+                .ThenBy(assumption => assumption.Pin.Day)
+                .ThenBy(assumption => assumption.Pin.Period)
+                .Take(listed)
+                .Select(assumption =>
+                {
+                    var pin = assumption.Pin;
+                    return $"{pin.ClassSubject.Class.Name}/{pin.ClassSubject.Subject.Name} " +
+                        $"({pin.ClassSubject.Teacher.Name}) — {pin.Day}, period {pin.Period + 1} " +
+                        $"({settings.FormatClockHour(pin.ClockHour)})";
+                }));
+
+            if (core.Count > listed)
+            {
+                lines.Add($"…and {core.Count - listed} more.");
+            }
+
+            return lines;
+        }
+
+        /// <param name="pinsNamed">
+        /// Whether the solver handed back the pins it used to prove infeasibility. When it did, the
+        /// message has nothing left to speculate about: the list that follows is the answer.
+        /// </param>
+        private static string DescribeFailedSolve(CpSolverStatus status, int pinnedCount, PinVerdict verdict)
+        {
+            if (status == CpSolverStatus.Infeasible && verdict == PinVerdict.PinsNamed)
+            {
+                return
+                    $"OR-Tools proved that no timetable satisfies these constraints. This run kept " +
+                    $"{pinnedCount} lesson(s) fixed — the timetable on the board plus any OrarFix pins " +
+                    "— and lifting them all makes the catalog solvable again, so the conflict is among " +
+                    "them. The ones below are what is left after narrowing it down.";
+            }
+
+            if (status == CpSolverStatus.Infeasible && verdict == PinVerdict.PinsInnocent)
+            {
+                return
+                    $"OR-Tools proved that no timetable satisfies these constraints, and the " +
+                    $"{pinnedCount} fixed lesson(s) this run kept are NOT the reason — the same " +
+                    "catalog has no timetable with none of them kept either. Clearing the board will " +
+                    "not help; something in the catalog rules out every arrangement. The usual cause " +
+                    "is classrooms: one room holds one class at a time, and every hour of a class " +
+                    "names that class's own room unless the workbook says otherwise, so two classes " +
+                    "sharing a room ask for more of it than a day has. Any room under real pressure " +
+                    "is listed below.";
+            }
+
+            // A run given pins is nearly always refused because of them, and no room count can show
+            // it: the pins are individually placeable, they simply leave the solver no room to
+            // re-arrange around whatever changed since they were made. Say that first, because the
+            // classroom advice below is useless to someone whose real problem is a frozen board.
+            if (status == CpSolverStatus.Infeasible && pinnedCount > 0)
+            {
+                return
+                    $"OR-Tools proved that no timetable satisfies these constraints, and this run was given " +
+                    $"{pinnedCount} fixed lesson(s) — the timetable kept on the board plus any OrarFix pins. " +
+                    "That is the first thing to suspect: a fixed lesson cannot move, so if anything has " +
+                    "changed since the kept timetable was produced — an hour blocked, a teacher restricted, " +
+                    "an assignment's weekly hours or its room edited, a class or subject deleted — freeing " +
+                    "the one lesson that no longer fits needs others to move as well, and they are fixed " +
+                    "too. Generate again without keeping the current timetable (or clear it with Fresh " +
+                    "schedule); if it succeeds, the pins were the cause. Failing that, the usual cause is " +
+                    "classrooms: one room holds one class at a time, and every hour of a class names that " +
+                    "class's own room unless the workbook says otherwise, so two classes sharing a room ask " +
+                    "for more of it than a day has. Any room under real pressure is listed below.";
+            }
+
             return status == CpSolverStatus.Infeasible
                 ? "OR-Tools proved that no timetable satisfies these constraints. Something rules out " +
                   "every arrangement rather than merely making one hard to find. The usual cause is " +

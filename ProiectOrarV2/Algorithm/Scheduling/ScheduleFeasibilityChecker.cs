@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Classrooms;
+﻿using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
@@ -29,11 +29,18 @@ namespace ProiectOrarV2.Algorithm.Scheduling
         /// The day windows the run will use — the shift windows, widened by any pin. Omit it and the
         /// settings' own windows are used, which is right for a catalog nobody has pinned into.
         /// </param>
+        /// <param name="pins">
+        /// The HARD pins the run will be given — an OrarFix workbook's, and every lesson the web
+        /// editor's board is keeping. They are counted against the same plan the model enforces, so
+        /// a board that no longer fits the catalog it was made from is named here instead of coming
+        /// back as a bare <c>INFEASIBLE</c>.
+        /// </param>
         public static List<string> FindBlockingProblems(
             IEnumerable<Class> classes,
             IEnumerable<ClassSubject> classSubjects,
             SchoolSettings settings,
-            ClassDayWindows? windows = null)
+            ClassDayWindows? windows = null,
+            IEnumerable<FixedAssignment>? pins = null)
         {
             var selectedClasses = classes.ToList();
             var selectedClassSubjects = classSubjects.ToList();
@@ -46,13 +53,72 @@ namespace ProiectOrarV2.Algorithm.Scheduling
             problems.AddRange(FindClassDayProblems(selectedClasses, selectedClassSubjects, settings, windows));
             problems.AddRange(FindClassroomCapacityProblems(
                 selectedClasses, selectedClassSubjects, settings, windows));
+            problems.AddRange(FindPinProblems(selectedClasses, selectedClassSubjects, windows, pins));
 
             return problems;
         }
 
-        // A teacher's week: the hours their assignments need (a combined lesson counted once,
-        // because teaching three classes together is one hour of their time) against the cells
-        // their restrictions and their classes' blocked hours leave them.
+        // What the pins alone already make impossible. A pin is HARD, so more pinned hours than a
+        // day plans for — or than an assignment has in the week — is a contradiction the model can
+        // only report as INFEASIBLE. It is the ordinary way a kept timetable goes wrong: the board
+        // was produced under a catalog that has since lost hours, and every hour of it is being
+        // asked for anyway.
+        private static IEnumerable<string> FindPinProblems(
+            List<Class> classes,
+            List<ClassSubject> classSubjects,
+            ClassDayWindows windows,
+            IEnumerable<FixedAssignment>? pins)
+        {
+            var pinned = pins?.ToList() ?? new List<FixedAssignment>();
+            if (pinned.Count == 0)
+            {
+                yield break;
+            }
+
+            var plan = new ClassDailyLoadPlan(classes, classSubjects, windows);
+
+            // Counted as the model counts a class's day: distinct cells.
+            foreach (var perClass in pinned
+                .GroupBy(pin => pin.ClassSubject.Class)
+                .OrderBy(group => group.Key.Name, StringComparer.Ordinal))
+            {
+                foreach (var perDay in perClass
+                    .GroupBy(pin => pin.Day)
+                    .OrderBy(group => group.Key))
+                {
+                    int pinnedCells = perDay.Select(pin => pin.Period).Distinct().Count();
+                    int targetHours = plan.GetTargetHours(perClass.Key.Id, perDay.Key);
+                    if (pinnedCells <= targetHours)
+                    {
+                        continue;
+                    }
+
+                    yield return
+                        $"Class {perClass.Key.Name} has {pinnedCells} hour(s) pinned on {perDay.Key} but its day " +
+                        $"holds {targetHours}. Fixed lessons cannot be dropped to make room, so there is no " +
+                        "timetable: the pinned hours are from a timetable made before this catalog lost hours. " +
+                        "Generate without keeping the current timetable, or take those hours off the board.";
+                }
+            }
+
+            foreach (var perAssignment in pinned
+                .GroupBy(pin => pin.ClassSubject)
+                .Where(group => group.Select(pin => (pin.Day, pin.Period)).Distinct().Count()
+                    > group.Key.NumberOfHoursPerWeek)
+                .OrderBy(group => group.Key.Class.Name, StringComparer.Ordinal)
+                .ThenBy(group => group.Key.Subject.Name, StringComparer.Ordinal))
+            {
+                int pinnedHours = perAssignment.Select(pin => (pin.Day, pin.Period)).Distinct().Count();
+                yield return
+                    $"{perAssignment.Key.Class.Name}/{perAssignment.Key.Subject.Name} " +
+                    $"({perAssignment.Key.Teacher.Name}) has {pinnedHours} hour(s) pinned but the catalog gives " +
+                    $"it {perAssignment.Key.NumberOfHoursPerWeek} a week. Free the extra hours, or generate " +
+                    "without keeping the current timetable.";
+            }
+        }
+
+        // A teacher's week: the hours their assignments need against the cells their restrictions
+        // and their classes' blocked hours leave them.
         private static IEnumerable<string> FindTeacherCapacityProblems(
             List<ClassSubject> classSubjects, TeacherRestrictionHelper restrictions)
         {
@@ -185,9 +251,7 @@ namespace ProiectOrarV2.Algorithm.Scheduling
 
         // A room's week, a room's day, and a POOL of rooms' week, against what the catalog asks.
         // One room holds one class at a time (hard), so each of these counts is a proof: more hours
-        // than the cells they can go in, and no timetable exists. Lessons that may share a room (one
-        // class's split groups, one combined lesson's classes) count once — the same "who owns the
-        // room" rule the model claims rooms with.
+        // than the cells they can go in, and no timetable exists.
         private static IEnumerable<string> FindClassroomCapacityProblems(
             List<Class> classes, List<ClassSubject> classSubjects, SchoolSettings settings,
             ClassDayWindows windows)
@@ -283,38 +347,24 @@ namespace ProiectOrarV2.Algorithm.Scheduling
         /// <summary>One thing that needs a room for some hours, and the rooms it may use.</summary>
         private readonly record struct RoomUnit(IReadOnlyList<string> Rooms, int Hours, string ClassName);
 
-        // One unit per thing that occupies a room for an hour at a time: a combined lesson is one
-        // however many classes sit in it, and a class's split groups are one hour, not two.
+        // One unit per assignment: every hour of every lesson occupies a room of its own for that
+        // hour. (Combined lessons and split groups used to be merged here; those exemptions are gone.)
         private static List<RoomUnit> BuildRoomUnits(List<ClassSubject> classSubjects)
         {
             var units = new List<RoomUnit>();
 
-            foreach (var group in classSubjects.GroupBy(RoomOwnerKey))
+            foreach (var classSubject in classSubjects)
             {
-                bool isCombinedLesson = group.Key.StartsWith("s", StringComparison.Ordinal);
+                var rooms = ClassroomHelper.GetOccupiedRooms(classSubject)
+                    .OrderBy(room => room, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
 
-                foreach (var unit in group.GroupBy(classSubject => isCombinedLesson
-                    ? "Combined"
-                    : string.IsNullOrWhiteSpace(classSubject.ParallelGroupId)
-                        ? $"ClassSubject:{classSubject.Id}"
-                        : $"Parallel:{classSubject.ParallelGroupId}"))
+                if (rooms.Count == 0)
                 {
-                    var rooms = unit
-                        .SelectMany(ClassroomHelper.GetOccupiedRooms)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .OrderBy(room => room, StringComparer.OrdinalIgnoreCase)
-                        .ToList();
-
-                    if (rooms.Count == 0)
-                    {
-                        continue;   // the catalog does not say where it is, so it books nothing
-                    }
-
-                    units.Add(new RoomUnit(
-                        rooms,
-                        unit.Max(classSubject => classSubject.NumberOfHoursPerWeek),
-                        unit.First().Class.Name));
+                    continue;   // the catalog does not say where it is, so it books nothing
                 }
+
+                units.Add(new RoomUnit(rooms, classSubject.NumberOfHoursPerWeek, classSubject.Class.Name));
             }
 
             return units;
@@ -413,24 +463,11 @@ namespace ProiectOrarV2.Algorithm.Scheduling
                     .Select(entry => $"{entry.Key} {entry.Value}h"));
         }
 
-        // A teacher teaching several classes as one combined lesson spends one hour, not one per
-        // class — the exemption Schedule.GetConflicts makes for a teacher booked twice at one hour.
+        // Every hour of every assignment is an hour of its teacher's time. (A combined lesson used
+        // to count once for all its classes; that exemption is gone.)
         private static int CountTeacherTimetableHours(IEnumerable<ClassSubject> classSubjects)
         {
-            return classSubjects
-                .GroupBy(classSubject => string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId)
-                    ? $"ClassSubject:{classSubject.Id}"
-                    : $"Shared:{classSubject.SharedLessonGroupId}")
-                .Sum(group => group.Max(classSubject => classSubject.NumberOfHoursPerWeek));
-        }
-
-        // Who holds a room: the combined lesson a lesson belongs to, else its class. Mirrors
-        // ClassroomHelper.MayShareRoom, and the model's room-claim owner.
-        private static string RoomOwnerKey(ClassSubject classSubject)
-        {
-            return string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId)
-                ? $"c{classSubject.ClassId}"
-                : $"s{classSubject.SharedLessonGroupId}";
+            return classSubjects.Sum(classSubject => classSubject.NumberOfHoursPerWeek);
         }
     }
 }

@@ -63,11 +63,16 @@ The web app reads the same `settings.OrarFixExcelPath` (null under both built-in
 
 ## 3. Manual pins from the web editor
 
-The web app's second source of pins: everything the user **hand-placed** on the drag-and-drop board in `/schedule` is converted by `ScheduleGenerationService.BuildManualPins` into HARD `FixedAssignment`s before generation. Hand-placed means `TimeSlot.Id != 0` — `Place` and `MoveSlot` stamp an id, a generated slot has none — so a regeneration is free to move what it produced instead of re-pinning its own output.
+The web app's second source of pins: **everything on the drag-and-drop board in `/schedule`** is converted by `ScheduleGenerationService.BuildBoardPins` into HARD `FixedAssignment`s before generation — the lessons a previous run produced as much as the ones a person placed. A run therefore fills only the hours that were taken off the board, which is what makes "generate, throw away the Tuesday I don't like, generate again" keep the rest of the week. The Generate page's *Keep the current timetable* checkbox (on by default) is the switch; with it off only the **hard-pinned** lessons are pinned, which is how a fresh timetable is asked for.
 
-- Matching is **by class/subject/teacher name, not id** — deliberately, because generation builds its own `GetData` from the workbook, whose ids differ from the web profile's (see [WEB_APP.md § 6.2](WEB_APP.md#62-schedulegenerationservice--bridge-to-the-engine)). Unmatched lessons produce a warning and are skipped.
+- Matching is **by class/subject/teacher name, not id** — deliberately, because a schedule can outlive the ids of the catalog it was built from (see [WEB_APP.md § 6.2](WEB_APP.md#62-schedulegenerationservice--bridge-to-the-engine)). Unmatched lessons produce a warning and are skipped.
 - The slot's `TimeSlot.Hour` (class-local period) is reused as the pin period; `settings.GetClockHour` supplies the message-facing clock hour.
-- Every matched pin is HARD. (There used to be a warning here for the engine that ignored pins; that engine is gone, so the only way a hand-placed lesson is not kept is the unmatched-name warning above, or a build error saying the slot cannot hold it.)
+- **`TimeSlot.HardPinned` marks a promise about a cell, and that decides what happens when the catalog no longer fits it.** A **hard-pinned** lesson is HARD whatever has changed since: if it can no longer be placed the model refuses the run and names it, which is the whole point of pinning. An **unpinned** lesson is nobody's promise, so `BuildBoardPins` releases it with a warning rather than failing the run — when its hour has since been blocked (`TeacherRestrictionHelper.CanTeach`, the same authority the model asks), when it now falls outside the school day, or when its assignment no longer has that many weekly hours. The weekly cap applies to both, hard-pinned lessons claiming the hours first; pinning more hours than an assignment has is an `INFEASIBLE` with nothing to read.
+- **The flag replaced `TimeSlot.Id != 0`** ("a person placed this"), which was invisible on the board, unliftable once a lesson had been placed by hand, and unsettable on an hour the solver had got right. It is now a pushpin in the tile's top-left corner that a click toggles (`ScheduleStateService.SetHardPinned`), and deleting a pinned hour asks first. `TimeSlot.Id` is nothing but an id.
+- **A pin is opt-in and nothing else sets it.** `Place` stamps `HardPinned = false` and `MoveSlot` leaves the flag exactly as it found it, so a promise is always somebody's click and a move carries an existing one to the new cell. Pinning on placement — which both the id marker and the first cut of this flag did — turned every hour anybody dropped into a cell the next run could not move, and most hand-placed hours are a first draft. The practical consequence: **an unpinned hand-placed hour is kept by a run that keeps the board and re-placed by a run asked for a fresh timetable.** If it has to survive the fresh run too, pin it.
+- **A pin outlives the run that honours it.** `OrToolsSolutionReader` builds every lesson of its answer from scratch, so `ScheduleGenerationService.RestoreHardPins` re-flags the cells that were hard-pinned into the run (matched by assignment id, day and period — precisely where the `FixedAssignment` forced them). Without it a pin would bind exactly one run and the next would be free to move that hour. **OrarFix pins are deliberately left unflagged**: they live in their workbook and are re-read every run, so a board pin on one would be a pin the board cannot lift.
+- `BoardPins.HardPins` / `HardPinnedCount` and the derived `KeptCount` split what was pinned, and the Generate page prints both (`generate.hardPinned`, `generate.keptHard`).
+- **When the pins make a run impossible, the solver names them.** Each pin's cell constraint is enforced by a literal the model assumes, so an `INFEASIBLE` solve returns the subset of pins that proves it and the failure message lists those lessons — class, subject, teacher, day and hour — instead of a paragraph about classrooms ([ORTOOLS_ALGORITHM § 3.3](ORTOOLS_ALGORITHM.md#33-constraints-in-build-order)). They are impossible *together*: deleting any one of them from the board is enough. Counting proofs still run first (`ScheduleFeasibilityChecker.FindPinProblems`), so the two cover different things — arithmetic that cannot work at all, and arrangements that cannot.
 
 ## 4. End-to-end proof — `--verify-orarfix-selftest`
 
@@ -142,6 +147,14 @@ Monday morning") goes as a unit — its tooltip names the range that will clear,
 before the click. The read-only overview grid shows blocked cells as a marker with the reason as its
 tooltip; the Classroom perspective shows none, because a classroom is derived, not an entity.
 
+The tile's other corner holds a **pushpin** (`TeacherRestriction.HardPinned` /
+`ClassBlockedSlot.HardPinned`, written by `SchoolDataService.SetTeacherBlockPin` /
+`SetClassBlockPin`). It means **less here than on a lesson, deliberately**: a block is already HARD
+and already outlives every run, so all the pin buys is that the `×` puts a confirmation up instead
+of lifting the block — a guard on a decision somebody meant, not a constraint. Neither the solver,
+the validator nor the editor's `CanPlace` reads it. A multi-hour restriction is pinned whole, the
+same way the `×` lifts it whole.
+
 Two gestures that deliberately do **not** offer to block: a cell that already holds a lesson (remove
 the lesson first), and a cell that is already blocked (the `×` is the way out).
 
@@ -185,7 +198,7 @@ catalog fact, and no export writes back.
 | `Algorithm/FixedSchedule/FixedAssignment.cs` / `FixedScheduleResult.cs` | The pin + result container (`Assignments`, `Warnings`) |
 | `Algorithm/FixedSchedule/OrarFixChoice.cs` / `OrarFixSelector.cs` | Console prompt + `OrarFixExcelPath` wiring |
 | `Algorithm/OrToolsScheduling/OrToolsModelBuilder.cs` | Constraint (1b) — where pins become HARD |
-| `ScheduleMaker.Web/Services/ScheduleGenerationService.cs` | `BuildManualPins` — web-editor placements → pins by name |
+| `ScheduleMaker.Web/Services/ScheduleGenerationService.cs` | `BuildBoardPins` — the editor's board → pins by name |
 | `Algorithm/Models/ClassBlockedSlot.cs` | A class-level blocked period |
 | `Algorithm/Models/TeacherRestriction.cs` | A teacher-level blocked clock-hour window |
 | `Algorithm/TeacherRestrictions/TeacherRestrictionHelper.cs` | Where **both** kinds of block become HARD, for every engine at once |

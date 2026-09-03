@@ -10,7 +10,7 @@
 
 **ScheduleMaker** generates weekly timetables ("orar" in Romanian) for a Romanian high school: given classes, teachers, subjects, weekly-hour requirements and teacher restrictions, it produces a Monday–Friday schedule with no class or teacher double-bookings, exact weekly hours per assignment, balanced daily loads, and no holes in a class's day — then grades candidate schedules and exports the best ones to Excel.
 
-The real dataset is **Colegiul Național Unirea**-shaped: grades 5–12, two waves of classes sharing the same classrooms across one 07:30–18:30 day, split second-language groups (French/German), and pinned "fixed hours" (OrarFix).
+The real dataset is **Colegiul Național Unirea**-shaped: grades 5–12, two waves of classes sharing the same classrooms across one 07:30–18:30 day, and pinned "fixed hours" (OrarFix).
 
 ### 1.2 The two applications
 
@@ -102,10 +102,17 @@ ClassSubject
 ```
 TimeSlot
 ├── Id, ClassId/Class, ClassSubjectId/ClassSubject
+│     ← Id is AN ID AND NOTHING MORE. It used to double as the pin marker
+│       (0 = the solver's, non-zero = hand-placed); HardPinned does that now.
 ├── Day: DayOfWeek
 ├── Hour: int   ← zero-based CLASS-LOCAL PERIOD INDEX (0 = the class's first lesson)
-└── Classroom: string   ← DISPLAY/export stamp (`ClassroomHelper.ResolveLabel`), never the
-                            occupancy fact — that is read off the assignment; see § 2.5
+├── Classroom: string   ← DISPLAY/export stamp (`ClassroomHelper.ResolveLabel`), never the
+│                           occupancy fact — that is read off the assignment; see § 2.5
+└── HardPinned: bool   ← a promise about this cell: the next run must keep the hour
+                          exactly here. OPT-IN — the pushpin on a board tile is the only
+                          thing that sets it (placing an hour does not, and a move only
+                          carries an existing pin along). Read by BuildBoardPins. See
+                          FIXED_HOURS § 3.
 ```
 
 #### Schedule
@@ -139,17 +146,17 @@ Schedule
 
 ### 2.3 Grouping labels — three distinct semantics
 
-These make the language-split ("FR/GER") and combined-lesson ("MUZ/DES") cases work; they are set only by the Excel importer:
+**Retired.** These three labels (and `DisplayAlias`) used to make the language-split (`FR/GER`) and combined-lesson (`MUZ/DES`) cases work: a parallel group let two assignments occupy one cell of one class, a shared-lesson group let one teacher hold several classes in one hour and share their room, a synchronized group made `ScheduleBlockFactory` place several assignments as one block. All of it was removed from the engine, the validator, the pre-flight, the room helper and the importer in one change — every assignment is now an ordinary lesson that takes one class cell, one teacher hour and one room — after the exemptions proved to hide real errors (a lesson's own hours stacked in one cell, ORTOOLS_ALGORITHM § 3.2) and to make the school's honest timetable unsolvable in practice. The fields stay on `ClassSubject`, the DB entity and the bundle so old profiles keep loading, but **nothing writes them and nothing reads them** — like `ScheduledHours`.
 
-| Label | Meaning | Enforced by |
+| Label | Was | Now |
 |---|---|---|
-| `ParallelGroupId` | Two assignments occupy **one timetable cell of the same class** (the class splits into two groups) | `GetConflicts` tolerates the class double-booking; OR-Tools counts the cell once via occupancy "units" |
-| `SharedLessonGroupId` | Several class assignments are **one combined lesson** with the same teacher/room | `GetConflicts` tolerates the teacher double-booking **and the shared classroom**; capacity checks count the group once |
-| `SynchronizedScheduleGroupId` | "Place all of these at the same time" | **The only label `ScheduleBlockFactory` groups on** — it is what actually forces co-placement. Mismatched weekly hours inside a group throw. |
+| `ParallelGroupId` | two assignments in one class cell | inert |
+| `SharedLessonGroupId` | one teacher, several classes, one room, one hour | inert |
+| `SynchronizedScheduleGroupId` | several assignments placed at once | inert |
 
 ### 2.4 Validation — `Schedule.GetConflicts`
 
-The single validation authority (used by the engine and the web app). Checks: teacher double-booking (by **clock hour**, exempting shared-lesson groups), class double-booking (by period, exempting parallel groups), **classroom double-booking** (by clock hour — see § 2.5), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
+The single validation authority (used by the engine and the web app). Checks: teacher double-booking (by **clock hour**, no exemptions), class double-booking (by period, no exemptions — two lessons of one class in one cell are a conflict whatever labels they carry), **classroom double-booking** (by clock hour — see § 2.5), exact weekly hours per required assignment, subject daily limit, class daily limit (distinct cells, so a parallel split counts once), and teacher restrictions — which, since `TeacherRestrictionHelper.GetRestrictionViolation` checks the
 class's `BlockedSlots` first, also covers a lesson sitting on a blocked class period. Sets `IsValid`
 as a side effect.
 
@@ -172,10 +179,9 @@ it, so they cannot disagree.
 - **Rooms are booked on the clock timeline**, like teachers and unlike classes: a room belongs to no
   class, so one class's period index means nothing to it. (With one shared first hour the two axes
   differ only by `StartingHour` — see § 2.2.)
-- **Who may share a room at one hour**: lessons of the same class (its parallel groups are one
-  timetable cell) and the classes of one combined lesson (`SharedLessonGroupId` *means* same teacher,
-  same room). Anything else in the same room at the same clock hour is a conflict — with one
-  exception, below.
+- **Who may share a room at one hour**: lessons of the same class, and nobody else. (The
+  combined-lesson exemption is retired, § 2.3.) Anything else in the same room at the same clock hour
+  is a conflict — with one exception, below.
 - **A class's own room is not an enforceable booking** (`ComputeBaseRooms` / `GetVisitedRooms`). The
   `Sali` column names a class's **base room** on nearly every row it has, including the hours the
   class is really in the gym or a lab, so the value records where the cell is *printed* as much as
@@ -183,7 +189,7 @@ it, so they cannot disagree.
   `Date_Reale.xlsx` ask for 61–68 hours of a 60-hour week and **no timetable exists** — every one of
   the nine paired rooms is over. So the authority splits a lesson's rooms in two:
   - **one room, one class, hard** — whichever class's usual room it is. The only exceptions are
-    `MayShareRoom`'s two (lessons of the same class, the classes of one combined lesson).
+    `MayShareRoom`'s one (lessons of the same class).
   - **the escape is a different room**: an assignment naming several rooms is taught in one of them
     per hour, the solver picks, and the choice is stamped on the slot. So a room's ceiling is the
     hours of the lessons that name it *and nothing else* — 5 × `PeriodsPerDay` = 60 a week.
@@ -398,16 +404,16 @@ See [EXCEL_IMPORT_EXPORT.md](EXCEL_IMPORT_EXPORT.md) — the Legacy format (over
 
 | File | What it pins down |
 |---|---|
-| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), the **shift** by grade (from `AfternoonGrades`), subject defaults (and that **no** daily limit is derived), parallel splits for `/`-codes only, the language chunk boundaries and label set, both coverage warnings |
+| `ExcelImportTests` | The two required sheets, header row 4 / data row 5, the rooms column found by header (so both the 3- and 4-column layouts import), the **shift** by grade (from `AfternoonGrades`), subject defaults (and that **no** daily limit is derived), that **no grouping label** is written for any code, grade or teacher count, both coverage warnings |
 | `ExcelReaderTests` | `ExcelScheduleDataReader` against a real .xlsx: non-blank trimmed cells, used range, addresses; `GetData`'s file entry point |
 | `SchoolSettingsTests` | The one-timeline day and its fixed ends, the scheduling window with and without a per-class limit (never past the last hour), and that the ringing-minute label moves no constraint |
-| `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, **classroom clashes** (room lists, combined lessons, a lesson with no room), the group exemptions, required hours, daily limits, restrictions vs `UnavailableHours` |
+| `ScheduleConflictTests` | `Schedule.GetConflicts` — teacher clashes on the **clock** timeline, class clashes on the **period** timeline, **classroom clashes** (room lists, two classes under a combined-lesson label, a lesson with no room), that the retired group labels exempt nothing, required hours, daily limits, restrictions vs `UnavailableHours` |
 | `FixedScheduleReaderTests` | OrarFix cells → pins at the class-local period, and every warn-and-skip path |
 | `ProfileRepositoryTests`, `SchoolDataServiceTests`, `ProfileBundleTests` | The web store: round-tripping the catalog (grouping fields included), write-through edits, `CloneDataForGeneration`'s isolation, bundle round trip and its typed refusals, and the **stale `en-US` export language repaired on load** (run state *and* snapshots) |
 | `UnireaCsvExportTests` | The "Orar Unirea" layout both writers share: the room-centric class grid, a lesson **outside its column's room marked on the subject code** (`ISTsport`; the room the hour was *placed* in, so a two-room row prints `CHI` for its room-15 hour and `CHIlabC` for its lab one; `FR14 / FR16` only when the stamp names no single room; nothing when the workbook named no room), blocked hours in both writers, the CSV rectangle and its BOM |
 | `ExcelExportTests` | The legacy format's class-sheet cell — the room **leads** it (`Sala: 12⏎MAT⏎POP ANA`), a lesson with no room starts at its subject — that the sheets are **labelled in Romanian with no language asked** (`Clasa 9A`, `Ora`, `Luni`… and `LUNI` in the Unirea title) while an explicit `en-US` still exports English, and that **every written value of every sheet is centred both ways** in both workbook formats, numbers included — including the bytes the web app's workbook download streams |
-| `ScheduleStateServiceTests` | The manual editor's **classroom rule** — a room held by another class refuses the drop (naming the room and that class), the same room an hour later does not, a move is refused without disturbing the lesson, a lesson never blocks itself out of its own room, and a hand-placed lesson is stamped with the room the engines would give it |
-| `ScheduleGenerationServiceTests` | Only the empty-catalog guard — the one branch that returns before an engine is touched |
+| `ScheduleStateServiceTests` | The manual editor's **classroom rule** — a room held by another class refuses the drop (naming the room and that class), the same room an hour later does not, a move is refused without disturbing the lesson, a lesson never blocks itself out of its own room, and a hand-placed lesson is stamped with the room the engines would give it — plus **`HardPinned`**: neither placing nor moving pins an hour, a pin can be set and lifted without the hour leaving its cell, a move carries one along, and it survives a reload from the profile |
+| `ScheduleGenerationServiceTests` | The empty-catalog guard (the one branch that returns before an engine is touched), **`BuildBoardPins`** (what the board keeps, what a fresh run keeps, what is released once blocked, what the weekly cap drops) and **`RestoreHardPins`** (a pin is still a pin on the timetable the run produces) |
 
 **No test runs a scheduling engine, and none should be added that does.** The suite exists so a change can be checked without solving; a solve takes minutes and fails for unrelated reasons. The assembly runs sequentially (`DisableTestParallelization`) because `RuntimeSchoolSettings` is process-wide statics.
 

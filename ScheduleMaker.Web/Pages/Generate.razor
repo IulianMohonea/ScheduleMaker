@@ -34,6 +34,14 @@
             </select>
         </div>
 
+        @* Every hour still on the board is pinned, so a run fills only what was taken off it -
+           the "keep what I like, redo the rest" gesture. Off means a fresh timetable, with only
+           the hand-placed lessons pinned. *@
+        <div class="field checkbox-field">
+            <input id="keepBoard" type="checkbox" @bind="_keepBoardLessons" />
+            <label for="keepBoard">@Prefs.T("generate.keepBoard")</label>
+        </div>
+
         <div class="field checkbox-field">
             <input id="export" type="checkbox" @bind="_exportToExcel" />
             <label for="export">@Prefs.T("generate.exportToExcel")</label>
@@ -52,6 +60,8 @@
             SchoolSettings.FormatTime(DataService.Settings.LastStartingHour, DataService.Settings.StartingMinute),
             DataService.Settings.PeriodsPerDay)
     </p>
+
+    <p class="list-warn">@Prefs.T("generate.keepBoardHint")</p>
 </div>
 
 @if (_result is not null)
@@ -96,8 +106,12 @@
                     <div class="value">@result.FixedLessonCount</div>
                 </div>
                 <div class="cell">
-                    <div class="label">@Prefs.T("generate.manualHard")</div>
-                    <div class="value">@result.ManualFixedCount</div>
+                    <div class="label">@Prefs.T("generate.hardPinned")</div>
+                    <div class="value">@result.HardPinnedFixedCount</div>
+                </div>
+                <div class="cell">
+                    <div class="label">@Prefs.T("generate.keptHard")</div>
+                    <div class="value">@result.KeptFixedCount</div>
                 </div>
             </div>
         }
@@ -213,6 +227,11 @@
     private ExcelFormat _excelFormat = ExcelFormat.Legacy;
     private bool _exportToExcel;
 
+    // Keep what is already on the board: on by default, because a run is nearly always the next
+    // step of a timetable being worked on rather than a first one. Unchecking it is how a fresh
+    // timetable is asked for.
+    private bool _keepBoardLessons = true;
+
     private bool _isRunning;
     private ScheduleGenerationResult? _result;
 
@@ -237,7 +256,8 @@
 
         // Generation (especially OR-Tools) can take seconds; keep the UI responsive.
         _result = await Task.Run(() =>
-            GenerationService.Generate(data, settings, _profile, _excelFormat, _exportToExcel));
+            GenerationService.Generate(
+                data, settings, _profile, _excelFormat, _exportToExcel, _keepBoardLessons));
 
         // Remember the choices for this profile, even if generation failed.
         DataService.SaveGenerateSelections(_profile, _excelFormat);

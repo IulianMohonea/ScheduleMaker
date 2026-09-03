@@ -1,4 +1,4 @@
-namespace ProiectOrarV2.Algorithm.Models
+﻿namespace ProiectOrarV2.Algorithm.Models
 {
     /// <summary>
     /// Represents the assignment of a subject to a class with a specific teacher
@@ -21,18 +21,17 @@ namespace ProiectOrarV2.Algorithm.Models
         // How many hours per week this subject needs for this class
         public int NumberOfHoursPerWeek { get; set; }
 
-        // Optional label used when two assignments represent the same timetable cell
-        // for one class, such as French/German language splits.
+        // LEGACY — the grouping labels of the retired exemptions (a class's split language groups
+        // sharing one cell, one teacher's combined lesson for several classes, a grade's synchronized
+        // language hour). Written by nothing and read by nothing: the Excel import no longer derives
+        // them and the engine, the validator and the pre-flight treat every assignment as an ordinary
+        // lesson. Kept only so saved profiles and bundles keep round-tripping (like ScheduledHours).
         public string? ParallelGroupId { get; set; }
 
-        // Optional label used when multiple class assignments are one combined lesson
-        // with the same teacher and classroom.
         public string? SharedLessonGroupId { get; set; }
 
-        // Optional label used by the scheduler to place several assignments at once.
         public string? SynchronizedScheduleGroupId { get; set; }
 
-        // Optional display alias for timetable cells.
         public string? DisplayAlias { get; set; }
 
         // Optional preferred classroom or room list from imported data.

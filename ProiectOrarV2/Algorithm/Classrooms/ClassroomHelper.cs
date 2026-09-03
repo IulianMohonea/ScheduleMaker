@@ -32,9 +32,9 @@ namespace ProiectOrarV2.Algorithm.Classrooms
     /// <para>
     /// <b>One room, one class — always.</b> Two classes may never hold the same room at the same clock
     /// hour, whether it is either one's usual room or a room they have both come to. The only
-    /// exceptions are the two <see cref="MayShareRoom"/> states: lessons of the same class, and the
-    /// classes of one combined lesson. It is a <b>hard</b> rule in the model, a conflict in
-    /// <see cref="GetRoomClashes"/> and a refused drop in the editor.
+    /// exception is <see cref="MayShareRoom"/>'s one state: lessons of the same class. It is a
+    /// <b>hard</b> rule in the model, a conflict in <see cref="GetRoomClashes"/> and a refused drop
+    /// in the editor.
     /// </para>
     /// <para>
     /// <b>The way out is a different room.</b> An assignment whose <c>Sali</c> lists several rooms
@@ -66,11 +66,6 @@ namespace ProiectOrarV2.Algorithm.Classrooms
             if (!string.IsNullOrWhiteSpace(classSubject.PreferredClassroom))
             {
                 return classSubject.PreferredClassroom;
-            }
-
-            if (!string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId))
-            {
-                return $"Room {classSubject.SharedLessonGroupId}";
             }
 
             int roomBase = (classSubject.ClassId * 100) + classSubject.SubjectId;
@@ -200,23 +195,13 @@ namespace ProiectOrarV2.Algorithm.Classrooms
 
 
         /// <summary>
-        /// Whether two assignments may hold the same room at the same time. Two of them may when
-        /// they are the same class (its own parallel groups are one timetable cell, and a second
-        /// lesson for one class is already a class conflict) or when they are one combined lesson
-        /// taught to several classes together — the very case
-        /// <see cref="ClassSubject.SharedLessonGroupId"/> exists to mark, which is "same teacher,
-        /// same classroom" by definition.
+        /// Whether two assignments may hold the same room at the same time: only when they are the
+        /// same class (a second lesson for one class in one hour is already a class conflict, so this
+        /// never lets a room be double-booked). The combined-lesson exemption — one teacher, several
+        /// classes, one room — was retired with the other grouping exemptions.
         /// </summary>
-        public static bool MayShareRoom(ClassSubject first, ClassSubject second)
-        {
-            if (first.ClassId == second.ClassId)
-            {
-                return true;
-            }
-
-            return !string.IsNullOrWhiteSpace(first.SharedLessonGroupId)
-                && string.Equals(first.SharedLessonGroupId, second.SharedLessonGroupId, StringComparison.Ordinal);
-        }
+        public static bool MayShareRoom(ClassSubject first, ClassSubject second) =>
+            first.ClassId == second.ClassId;
 
         /// <summary>
         /// The lesson already sitting in one of <paramref name="candidate"/>'s rooms at that day and
@@ -224,8 +209,10 @@ namespace ProiectOrarV2.Algorithm.Classrooms
         /// timeline, like teachers and unlike classes: a room belongs to no class, so a period index
         /// of one class means nothing to it.
         /// </summary>
-        /// <param name="ignoreTimeSlotId">
-        /// A slot to leave out — the lesson being moved, so it does not read as blocking itself.
+        /// <param name="ignore">
+        /// A slot to leave out — the lesson being moved, so it does not read as blocking itself. The
+        /// slot <b>itself</b>, not its id: a generated lesson carries <c>Id</c> 0 (the marker meaning
+        /// no person placed it), so an id names no one lesson on a timetable the solver produced.
         /// </param>
         /// <param name="room">
         /// One room to ask about, when the lesson is being put somewhere specific: the answer is then
@@ -245,7 +232,7 @@ namespace ProiectOrarV2.Algorithm.Classrooms
             DayOfWeek day,
             int clockHour,
             SchoolSettings settings,
-            int? ignoreTimeSlotId = null,
+            TimeSlot? ignore = null,
             string? room = null)
         {
             var rooms = CandidateRooms(candidate, room);
@@ -254,7 +241,7 @@ namespace ProiectOrarV2.Algorithm.Classrooms
                 return null;
             }
 
-            var taken = FindTakenRooms(placed, candidate, rooms, day, clockHour, settings, ignoreTimeSlotId);
+            var taken = FindTakenRooms(placed, candidate, rooms, day, clockHour, settings, ignore);
 
             // Every room this lesson could use is occupied: only then is there nowhere to put it.
             if (taken.Count < rooms.Count)
@@ -284,7 +271,7 @@ namespace ProiectOrarV2.Algorithm.Classrooms
             DayOfWeek day,
             int clockHour,
             SchoolSettings settings,
-            int? ignoreTimeSlotId = null,
+            TimeSlot? ignore = null,
             string? preferred = null)
         {
             var rooms = GetOccupiedRooms(candidate);
@@ -293,7 +280,7 @@ namespace ProiectOrarV2.Algorithm.Classrooms
                 return null;
             }
 
-            var taken = FindTakenRooms(placed, candidate, rooms, day, clockHour, settings, ignoreTimeSlotId);
+            var taken = FindTakenRooms(placed, candidate, rooms, day, clockHour, settings, ignore);
 
             // A room a person picked outranks catalog order — that is the whole point of picking one.
             string? wanted = rooms.FirstOrDefault(candidateRoom => RoomEquals(candidateRoom, preferred));
@@ -338,13 +325,13 @@ namespace ProiectOrarV2.Algorithm.Classrooms
             DayOfWeek day,
             int clockHour,
             SchoolSettings settings,
-            int? ignoreTimeSlotId)
+            TimeSlot? ignore)
         {
             var taken = new Dictionary<string, RoomOccupant>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var timeSlot in placed)
             {
-                if (timeSlot.Id == ignoreTimeSlotId ||
+                if (ReferenceEquals(timeSlot, ignore) ||
                     timeSlot.Day != day ||
                     settings.GetClockHour(timeSlot.Class, timeSlot.Hour) != clockHour ||
                     MayShareRoom(candidate, timeSlot.ClassSubject))

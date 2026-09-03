@@ -1,4 +1,4 @@
-using Google.OrTools.Sat;
+﻿using Google.OrTools.Sat;
 using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Scheduling;
 using ProiectOrarV2.Algorithm.Models;
@@ -65,9 +65,7 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 return ClassroomHelper.ResolveLabel(classSubject);
             }
 
-            string owner = string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId)
-                ? $"c{classSubject.ClassId}"
-                : $"s{classSubject.SharedLessonGroupId}";
+            string owner = $"c{classSubject.ClassId}";
 
             foreach (string room in rooms)
             {

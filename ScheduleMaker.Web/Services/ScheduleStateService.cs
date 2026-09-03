@@ -87,9 +87,11 @@ namespace ScheduleMaker.Web.Services
         /// cells before the user drops/clicks. Works even before a schedule exists (only the
         /// shift rule applies then).
         /// </summary>
-        /// <param name="ignoreTimeSlotId">
+        /// <param name="ignore">
         /// A slot to leave out of the busy checks — the lesson being moved, so the cell it is
-        /// currently sitting in doesn't read as occupied by itself.
+        /// currently sitting in doesn't read as occupied by itself. The slot <b>itself</b>, not its
+        /// id: every generated lesson carries <c>Id</c> 0, so an id here excused all of them at once
+        /// and a move was checked against the hand-placed lessons only.
         /// </param>
         /// <param name="room">
         /// The room the lesson is to go in, when a person picked one of the several its assignment
@@ -105,7 +107,7 @@ namespace ScheduleMaker.Web.Services
         /// </returns>
         public (bool Ok, string? Error, string[]? ErrorArgs) CanPlace(
             ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings,
-            int? ignoreTimeSlotId = null, string? room = null)
+            TimeSlot? ignore = null, string? room = null)
         {
             // The whole school day, deliberately — not the class's shift window. A shift is the
             // solver's default (an afternoon class starts at 11:30 unless told otherwise), and a
@@ -145,7 +147,7 @@ namespace ScheduleMaker.Web.Services
             if (slots is not null)
             {
                 bool teacherBusy = slots.Any(ts =>
-                    ts.Id != ignoreTimeSlotId &&
+                    !ReferenceEquals(ts, ignore) &&
                     ts.ClassSubject.TeacherId == classSubject.TeacherId &&
                     ts.Day == day &&
                     settings.GetClockHour(ts.Class, ts.Hour) == clockHour);
@@ -155,7 +157,7 @@ namespace ScheduleMaker.Web.Services
                 }
 
                 bool classBusy = slots.Any(ts =>
-                    ts.Id != ignoreTimeSlotId &&
+                    !ReferenceEquals(ts, ignore) &&
                     ts.ClassId == classSubject.ClassId && ts.Day == day && ts.Hour == period);
                 if (classBusy)
                 {
@@ -170,7 +172,7 @@ namespace ScheduleMaker.Web.Services
                 // them is taken — one free room is all it needs — unless a specific room was asked
                 // for, when that one being taken is the refusal.
                 var occupant = ClassroomHelper.FindOccupant(
-                    slots, classSubject, day, clockHour, settings, ignoreTimeSlotId, room);
+                    slots, classSubject, day, clockHour, settings, ignore, room);
                 if (occupant is not null)
                 {
                     return (false, "place.err.classroomBusy", new[]
@@ -214,6 +216,12 @@ namespace ScheduleMaker.Web.Services
                 ClassSubject = classSubject,
                 Day = day,
                 Hour = period,
+                // NOT pinned. A hard pin is an explicit gesture - the pushpin on the tile - never a
+                // side effect of putting an hour somewhere: most hand-placed hours are a first draft,
+                // and pinning them all made every one of them a promise the next run could not move.
+                // Placing by hand used to pin (`Id != 0` did, and then HardPinned did), so a board
+                // built before this change carries pins only where somebody asked for them.
+                HardPinned = false,
                 // One concrete room, the way the solver stamps the claim it chose — so a hand-placed
                 // lesson lands in the classroom perspective and the room-centric exports exactly like
                 // a generated one, and occupies one room rather than every room it might have used.
@@ -237,10 +245,11 @@ namespace ScheduleMaker.Web.Services
         /// </para>
         /// </summary>
         public (bool Ok, string? Error, string[]? ErrorArgs) MoveSlot(
-            int timeSlotId, DayOfWeek day, int clockHour, SchoolSettings settings)
+            TimeSlot slot, DayOfWeek day, int clockHour, SchoolSettings settings)
         {
-            var slot = Current?.TimeSlots.FirstOrDefault(ts => ts.Id == timeSlotId);
-            if (slot is null)
+            // The lesson is addressed by reference, not by id: a generated one carries Id 0, so an
+            // id would name every lesson the solver produced rather than the one being dragged.
+            if (Current is null || !Current.TimeSlots.Contains(slot))
             {
                 return (false, "place.err.noSchedule", null);
             }
@@ -252,7 +261,7 @@ namespace ScheduleMaker.Web.Services
                 return (true, null, null);
             }
 
-            var check = CanPlace(slot.ClassSubject, day, clockHour, settings, timeSlotId);
+            var check = CanPlace(slot.ClassSubject, day, clockHour, settings, slot);
             if (!check.Ok)
             {
                 return check;
@@ -261,14 +270,11 @@ namespace ScheduleMaker.Web.Services
             slot.Day = day;
             slot.Hour = period;
             slot.Classroom = RoomStamp(
-                slot.ClassSubject, day, clockHour, settings, timeSlotId, PlacedRoom(slot));
+                slot.ClassSubject, day, clockHour, settings, slot, PlacedRoom(slot));
 
-            // Dragging a generated lesson somewhere is placing it by hand, so it earns an id and
-            // becomes a pin the next generation keeps (see ScheduleGenerationService.BuildManualPins).
-            if (slot.Id == 0)
-            {
-                slot.Id = NextSlotId();
-            }
+            // `HardPinned` is deliberately left alone: a move neither pins nor releases. An unpinned
+            // hour stays unpinned wherever it is dragged, and a pinned one keeps its pin at the new
+            // cell — you moved the promise, you did not withdraw it.
 
             _dataService.PersistSchedule(Current, Settings, Label);
             return (true, null, null);
@@ -286,10 +292,9 @@ namespace ScheduleMaker.Web.Services
         /// here holds for the timetable being edited, not for the next one generated.
         /// </remarks>
         public (bool Ok, string? Error, string[]? ErrorArgs) SetSlotRoom(
-            int timeSlotId, string room, SchoolSettings settings)
+            TimeSlot slot, string room, SchoolSettings settings)
         {
-            var slot = Current?.TimeSlots.FirstOrDefault(ts => ts.Id == timeSlotId);
-            if (slot is null)
+            if (Current is null || !Current.TimeSlots.Contains(slot))
             {
                 return (false, "place.err.noSchedule", null);
             }
@@ -301,7 +306,7 @@ namespace ScheduleMaker.Web.Services
 
             int clockHour = settings.GetClockHour(slot.Class, slot.Hour);
             var occupant = ClassroomHelper.FindOccupant(
-                Current!.TimeSlots, slot.ClassSubject, slot.Day, clockHour, settings, timeSlotId, room);
+                Current.TimeSlots, slot.ClassSubject, slot.Day, clockHour, settings, slot, room);
             if (occupant is not null)
             {
                 return (false, "place.err.classroomBusy", new[]
@@ -335,16 +340,17 @@ namespace ScheduleMaker.Web.Services
         // back as a conflict from Schedule.GetConflicts.
         private string RoomStamp(
             ClassSubject classSubject, DayOfWeek day, int clockHour, SchoolSettings settings,
-            int? ignoreTimeSlotId, string? preferred)
+            TimeSlot? ignore, string? preferred)
         {
             var slots = Current?.TimeSlots ?? (IEnumerable<TimeSlot>)Array.Empty<TimeSlot>();
             return ClassroomHelper.ChooseFreeRoom(
-                    slots, classSubject, day, clockHour, settings, ignoreTimeSlotId, preferred)
+                    slots, classSubject, day, clockHour, settings, ignore, preferred)
                 ?? ClassroomHelper.ResolveLabel(classSubject);
         }
 
-        // Ids mark a lesson as hand-placed; a generated one carries 0. Max()+1 over a generated
-        // schedule therefore starts at 1, which is what tells the two apart on the next run.
+        // A plain identity, nothing more: HardPinned is what says who chose a cell. Ids used to carry
+        // that meaning (0 = the solution reader's), which is why a generated schedule is still all
+        // zeroes and Max()+1 over one starts at 1.
         private int NextSlotId()
         {
             return Current is null || Current.TimeSlots.Count == 0
@@ -352,14 +358,39 @@ namespace ScheduleMaker.Web.Services
                 : Current.TimeSlots.Max(timeSlot => timeSlot.Id) + 1;
         }
 
-        public void RemoveSlot(int timeSlotId)
+        /// <summary>
+        /// Pin an hour already on the board as HARD, or release it again — the slot <b>itself</b>, not
+        /// its id, for the reason <see cref="RemoveSlot"/> gives.
+        /// </summary>
+        /// <remarks>
+        /// This is the only way to pin an hour the solver placed, and the only way to release one a
+        /// person did. Nothing else about the lesson changes: it stays in the same cell, in the same
+        /// room, and it is still on the board either way — the flag decides what the <i>next</i> run
+        /// is allowed to do with it, and whether the editor asks before deleting it.
+        /// </remarks>
+        public void SetHardPinned(TimeSlot slot, bool hardPinned)
         {
-            if (Current is null)
+            if (Current is null || !Current.TimeSlots.Contains(slot) || slot.HardPinned == hardPinned)
             {
                 return;
             }
 
-            Current.TimeSlots.RemoveAll(ts => ts.Id == timeSlotId);
+            slot.HardPinned = hardPinned;
+            _dataService.PersistSchedule(Current, Settings, Label);
+        }
+
+        /// <summary>
+        /// Take one lesson off the board — the slot <b>itself</b>, not its id. Removing by id deleted
+        /// every generated lesson at once, because the solution reader leaves them all at <c>Id</c> 0
+        /// (see <see cref="NextSlotId"/>): one click on a generated timetable emptied the board.
+        /// </summary>
+        public void RemoveSlot(TimeSlot slot)
+        {
+            if (Current is null || !Current.TimeSlots.Remove(slot))
+            {
+                return;
+            }
+
             _dataService.PersistSchedule(Current, Settings, Label);
         }
     }

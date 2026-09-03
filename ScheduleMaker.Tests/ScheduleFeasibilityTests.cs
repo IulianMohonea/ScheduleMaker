@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.FixedSchedule;
+﻿using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.ScheduleGrading;
 using ProiectOrarV2.Algorithm.Scheduling;
@@ -53,8 +53,10 @@ public class ScheduleFeasibilityTests
     }
 
     [Fact]
-    public void ACombinedLessonCostsItsTeacherOneHourNotOnePerClass()
+    public void ACombinedLessonLabelNoLongerLetsATeacherCountTwoClassesAsOneHour()
     {
+        // The combined-lesson exemption is retired: eight hours to each of two classes are sixteen
+        // hours of this teacher's week, whatever label the rows carry — and Friday has twelve.
         var teacher = Domain.Teacher(1, "POP ANA");
         foreach (var day in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday })
         {
@@ -65,11 +67,12 @@ public class ScheduleFeasibilityTests
         var second = Domain.Class(2, "9B");
         var subject = Domain.Subject(1, "GER");
 
-        // The same lesson taught to both classes at once — one hour of this teacher's Friday.
         Domain.Assignment(1, first, subject, teacher, hoursPerWeek: 8, sharedLessonGroupId: "GER_9");
         Domain.Assignment(2, second, subject, teacher, hoursPerWeek: 8, sharedLessonGroupId: "GER_9");
 
-        Assert.Empty(FindProblems(first, second));
+        string problem = Assert.Single(FindProblems(first, second));
+        Assert.Contains("Teacher POP ANA does not have enough available hours after restrictions", problem);
+        Assert.Contains("Required: 16 hour(s)", problem);
     }
 
     [Fact]
@@ -243,14 +246,14 @@ public class ScheduleFeasibilityTests
     }
 
     [Fact]
-    public void LessonsThatMayShareARoomAreCountedOnce()
+    public void EveryHourOfEveryLessonIsAnHourOfItsRoom()
     {
         var classes = new List<Class>();
         int assignmentId = 1;
 
-        // Five classes, each based in its own room, each visiting room 41 for twelve hours — exactly
-        // the week — where those hours are two split groups taught side by side. Counted naively
-        // that is 120 hours; counted the way ClassroomHelper shares rooms it is exactly 60.
+        // Five classes, each based in its own room, each sending two language lessons of twelve
+        // hours to room 41. With the split-group exemption retired those are 120 hours of one room's
+        // 60-hour week — a proof, not a squeeze.
         for (int index = 1; index <= 5; index++)
         {
             var classEntity = Domain.Class(index, $"9{(char)('A' + index - 1)}");
@@ -270,9 +273,9 @@ public class ScheduleFeasibilityTests
             classes.Add(classEntity);
         }
 
-        Assert.DoesNotContain(
+        Assert.Contains(
             FindProblems(classes.ToArray()),
-            problem => problem.Contains("Classroom", StringComparison.Ordinal));
+            problem => problem.Contains("Classroom 41 is needed for 120 hour(s) a week"));
     }
 
     [Fact]
@@ -345,5 +348,78 @@ public class ScheduleFeasibilityTests
             classes,
             classes.SelectMany(classEntity => classEntity.ClassSubjects),
             Settings);
+    }
+
+    // --- Pins ---------------------------------------------------------------------------------
+    // The web editor keeps a whole timetable by pinning it, so the pins can outnumber what the
+    // catalog still asks for the moment anything is edited under them. A pin cannot be dropped to
+    // make room, so that is a proof of impossibility like any other here — and much more useful
+    // said in words than left to come back as INFEASIBLE.
+
+    private static List<string> FindProblems(IEnumerable<FixedAssignment> pins, params Class[] classes)
+    {
+        return ScheduleFeasibilityChecker.FindBlockingProblems(
+            classes,
+            classes.SelectMany(classEntity => classEntity.ClassSubjects),
+            Settings,
+            windows: null,
+            pins: pins);
+    }
+
+    private static FixedAssignment Pin(ClassSubject assignment, DayOfWeek day, int period) =>
+        new(assignment, day, period, Settings.GetClockHour(assignment.Class, period));
+
+    [Fact]
+    public void PinsThatFitTheDayAreNotReported()
+    {
+        var classEntity = Domain.Class(1, "9A");
+        var mathematics = Domain.Assignment(
+            1, classEntity, Domain.Subject(1, "MAT"), Domain.Teacher(1, "POP ANA"), hoursPerWeek: 5);
+
+        // 5 hours a week => one an day: Monday plans one, and one is pinned.
+        Assert.Empty(FindProblems(new[] { Pin(mathematics, DayOfWeek.Monday, 0) }, classEntity));
+    }
+
+    [Fact]
+    public void MorePinnedHoursThanAClassesDayHoldsIsReported()
+    {
+        var classEntity = Domain.Class(1, "9A");
+        var mathematics = Domain.Assignment(
+            1, classEntity, Domain.Subject(1, "MAT"), Domain.Teacher(1, "POP ANA"), hoursPerWeek: 5);
+
+        // The board still has three of Monday's hours, but the catalog has since been cut to one a
+        // day. Nothing can give: the pins are HARD and the day's load is exact.
+        var problems = FindProblems(
+            new[]
+            {
+                Pin(mathematics, DayOfWeek.Monday, 0),
+                Pin(mathematics, DayOfWeek.Monday, 1),
+                Pin(mathematics, DayOfWeek.Monday, 2),
+            },
+            classEntity);
+
+        string problem = Assert.Single(problems);
+        Assert.Contains("Class 9A has 3 hour(s) pinned on Monday but its day holds 1", problem);
+        Assert.Contains("without keeping the current timetable", problem);
+    }
+
+    [Fact]
+    public void MorePinnedHoursThanAnAssignmentHasIsReported()
+    {
+        var classEntity = Domain.Class(1, "9A");
+        var mathematics = Domain.Assignment(
+            1, classEntity, Domain.Subject(1, "MAT"), Domain.Teacher(1, "POP ANA"), hoursPerWeek: 5);
+        var romanian = Domain.Assignment(
+            2, classEntity, Domain.Subject(2, "ROM"), Domain.Teacher(2, "ION DAN"), hoursPerWeek: 1);
+
+        // Romanian was cut to one hour a week after the timetable that pinned two was made. The day
+        // counts are fine — one hour on each of two days — so only the weekly total gives it away.
+        var problems = FindProblems(
+            new[] { Pin(romanian, DayOfWeek.Monday, 0), Pin(romanian, DayOfWeek.Tuesday, 0) },
+            classEntity);
+
+        string problem = Assert.Single(problems);
+        Assert.Contains("9A/ROM (ION DAN) has 2 hour(s) pinned but the catalog gives it 1 a week", problem);
+        Assert.NotNull(mathematics);
     }
 }

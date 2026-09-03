@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Models;
+﻿using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.Scheduling
@@ -64,17 +64,12 @@ namespace ProiectOrarV2.Algorithm.Scheduling
         }
 
         /// <summary>
-        /// The timetable hours a set of assignments needs — <b>parallel groups counted once</b>,
-        /// because a class's split groups share one cell. The same rule
-        /// <c>Schedule.GetConflicts</c> counts a class's occupied cells with.
+        /// The timetable hours a set of assignments needs: every hour of every assignment is a cell
+        /// of its own. (Parallel groups used to be counted once here; that exemption is retired.)
         /// </summary>
         public static int CountTimetableHours(IEnumerable<ClassSubject> classSubjects)
         {
-            return classSubjects
-                .GroupBy(classSubject => string.IsNullOrWhiteSpace(classSubject.ParallelGroupId)
-                    ? $"ClassSubject:{classSubject.Id}"
-                    : $"Parallel:{classSubject.ParallelGroupId}")
-                .Sum(group => group.Max(classSubject => classSubject.NumberOfHoursPerWeek));
+            return classSubjects.Sum(classSubject => classSubject.NumberOfHoursPerWeek);
         }
 
         private void AddClassTargets(Class classEntity, int weeklyHours)

@@ -1041,8 +1041,9 @@ table.timetable.master {
     top: 6px;
     transform: none;
     font-size: 0.82rem;
-    /* Symmetric so the name stays centred in the tile while clearing the × in the corner. */
-    padding: 0 24px;
+    /* Symmetric so the name stays centred in the tile while clearing BOTH corner buttons: the ×
+       (22px) and the wider pin (24px), so this is the pin's width plus a hair. */
+    padding: 0 26px;
 }
 
 .postit.placed .pi-alt {
@@ -1080,6 +1081,66 @@ table.timetable.master {
 .pi-remove:hover {
     color: var(--bad);
     background: var(--bad-bg);
+}
+
+/* The pin toggle: the mirror of the × in the opposite corner, so a tile reads "pinned here, gone
+   there". Same z-index reasoning as .pi-remove — pi-main is absolutely positioned and comes later
+   in the markup, so without one the lesson's name would paint over the button and swallow the
+   click.
+
+   Both states have to carry across a full week's grid, and they are doing different jobs. OFF has
+   to be *discoverable*: a hard pin is now opt-in, so a pin nobody has noticed is a feature nobody
+   uses — it is quiet but plainly there, on a dashed ring that reads as an empty slot waiting to be
+   filled. ON has to be *unmistakable*: a filled accent chip, which is a shape change and not just a
+   colour change, so a pinned hour is legible at a glance and to anyone who cannot separate the two
+   hues. */
+.pi-pin {
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 1px dashed var(--lesson-edge);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-on-lesson);
+    opacity: 0.75;
+    cursor: pointer;
+    padding: 0;
+}
+
+.pi-pin:hover {
+    opacity: 1;
+    border-style: solid;
+    background: var(--drop-hover);
+}
+
+/* Filled, so "pinned" is a shape and not only a hue. White on a solid accent, the same way
+   .cell-error is white on --bad-solid: the ink is fixed *because* the fill is a token, and a
+   colour that flipped with the theme would go unreadable on it. */
+.pi-pin.on {
+    color: #fff;
+    background: var(--accent);
+    border: 1px solid var(--accent-hover);
+    opacity: 1;
+    box-shadow: 0 1px 2px var(--shadow);
+}
+
+.pi-pin.on:hover {
+    background: var(--accent-hover);
+}
+
+/* The glyph takes the button's colour, which is what lets one drawing serve the on state, the off
+   state and both themes. */
+.pi-pin-glyph {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    pointer-events: none;
 }
 
 /* The room chooser, on a palette post-it whose assignment names several rooms and on a placed
@@ -1197,6 +1258,8 @@ table.timetable.board .drop-cell.invalid:hover {
     cursor: default;
 }
 
+/* A blocked tile carries both corner buttons too, so the badge clears the pin's width on each side
+   rather than only on the × side — with 4px on the left it ran under the pin. */
 .postit.blocked .pi-main {
     top: 4px;
     transform: none;
@@ -1205,7 +1268,15 @@ table.timetable.board .drop-cell.invalid:hover {
     letter-spacing: 0.04em;
     color: var(--blocked-ink);
     text-align: left;
-    padding: 0 24px 0 4px;
+    padding: 0 26px;
+}
+
+/* A block is deliberately colourless, so its pin takes the block's own ink instead of a lesson's.
+   `:not(.on)` is load-bearing: this selector is three classes to `.pi-pin.on`'s two, so without it
+   a pinned block kept grey ink on the accent chip and the fill read as a smudge. */
+.postit.blocked .pi-pin:not(.on) {
+    color: var(--blocked-ink);
+    border-color: var(--blocked-border);
 }
 
 .postit.blocked .pi-alt {
@@ -1254,6 +1325,42 @@ table.timetable.board .drop-cell.blocked:hover {
 }
 
 .block-editor button {
+    flex: 1;
+    padding: 2px 4px;
+    font-size: 0.68rem;
+}
+
+/* "You pinned this — delete it anyway?", in the cell the × was clicked in. Same geometry as the
+   block form above (a tile clips its own overflow, so neither can live inside one) and a step above
+   it in the stack, since the two are never open together but the cell error bubble may be. */
+.pin-confirm {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    top: 2px;
+    z-index: 7;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px;
+    border: 1px solid var(--bad-border);
+    border-radius: 4px;
+    background: var(--panel);
+    box-shadow: 0 2px 6px var(--shadow-strong);
+}
+
+.pin-confirm-text {
+    font-size: 0.68rem;
+    line-height: 1.2;
+    color: var(--text);
+}
+
+.pin-confirm .block-actions {
+    display: flex;
+    gap: 3px;
+}
+
+.pin-confirm button {
     flex: 1;
     padding: 2px 4px;
     font-size: 0.68rem;

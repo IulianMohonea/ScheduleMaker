@@ -1,4 +1,4 @@
-# The scheduling engine — Google OR-Tools CP-SAT
+﻿# The scheduling engine — Google OR-Tools CP-SAT
 
 > **Purpose**: how the one engine builds a timetable. It is a CP-SAT model in which every rule
 > `Schedule.GetConflicts` validates is a structural constraint, plus an objective the validator has
@@ -26,26 +26,19 @@ ClassDayWindows → ScheduleFeasibilityChecker → ScheduleBlockFactory → OrTo
 
 ### 1.1 `ScheduleBlock` / `ScheduleBlockFactory`
 
-A **block** is the unit of placement: one or more `ClassSubject`s placed together for `Length`
-consecutive periods on one day.
+A **block** is the unit of placement: one `ClassSubject`'s run of `Length` consecutive periods on
+one day.
 
-- Grouping key: `Synchronized:{SynchronizedScheduleGroupId}` when present, else
-  `ClassSubject:{Id}`. **`ParallelGroupId` and `SharedLessonGroupId` do NOT create blocks** — they
-  are the two *exemptions* `Schedule.GetConflicts` makes, and the model encodes them as occupancy
-  **units** instead ([§ 3.3](#33-constraints-in-build-order)). Merging them into blocks would force
-  co-placement where the validator merely permits it.
-- Weekly hours are chopped into runs of `blockLength = max(1, max(MinConsecutiveHours))` across the
-  group's subjects, the last run taking the remainder — this is how `MinConsecutiveHours` (2 for
-  sport) becomes a double period.
-- Each block carries `MaxPeriodExclusive` = `min` over its member classes of
-  `SchoolSettings.GetScheduleWindowPeriods(class)` — the school day unless a member class set its own
-  `MaxHoursPerDay`. A block spanning two classes cannot run past the earlier of their day ends.
-- Each block also carries the two unit keys the model needs: `ParallelKeyForClass(classId)` and
-  `SharedKeyForTeacher(teacherId)`. When a block's members disagree about a key it is null — no
-  exemption, which is the safe direction.
-- A synchronized group whose members disagree on weekly hours is a **build error**
-  (`"Synchronized group '…' must use the same weekly hours for every assignment."`): there is no run
-  length that satisfies both.
+- One assignment, one set of blocks; nothing ties two assignments together. (Assignments used to be
+  grouped by `SynchronizedScheduleGroupId` into blocks placed as one, while `ParallelGroupId` and
+  `SharedLessonGroupId` were occupancy *exemptions* — all three are retired, [§ 3.2](#32-occupancy-units--no-exemptions).)
+- Weekly hours are chopped into runs of `blockLength = max(1, MinConsecutiveHours)`, the last run
+  taking the remainder — this is how `MinConsecutiveHours` (2 for sport) becomes a double period.
+- Each block carries its class's window (`ClassDayWindows.For`, § 1.2) as
+  `MinPeriodInclusive`/`MaxPeriodExclusive` — the school day unless the class set its own
+  `MaxHoursPerDay`, widened by any pin.
+- `ScheduleBlockFactory.Build` still has an `out errors` parameter for its caller's sake; it is
+  always empty now, there being no grouping left for a catalog to disagree about.
 
 > This used to be two types — a `ScheduleBlock` the legacy search consumed and an `OrToolsBlock` the
 > model builder converted it into. One engine, one block.
@@ -61,8 +54,9 @@ Each class's **day window** on the shared period axis, worked out before anythin
   `SchoolSettings.AfternoonGrades` (`[9, 10]`).
 - then every window is **widened to hold each pin's period**. "Afternoon classes start at 11:30
   *unless* something is already there earlier for that class" — a pin is that something, and a floor
-  that refused it would turn a human instruction into an unsatisfiable model. (A *pin* is a lesson a
-  person placed, never one a previous solve produced — `TimeSlot.Id != 0`; see
+  that refused it would turn a human instruction into an unsatisfiable model. (Every
+  `FixedAssignment` handed to the engine widens a window; which board lessons become one is
+  `TimeSlot.HardPinned` plus the *Keep the current timetable* switch — see
   [WEB_APP.md § 6.2](WEB_APP.md#62-schedulegenerationservice--bridge-to-the-engine).)
 
 **Both ends are hard, the start is not fixed.** A morning class's day begins at period 0 or 1 (07:30
@@ -83,8 +77,7 @@ penalty (§ 3.3), and the pre-flight checks (§ 1.4).
 
 Spreads each class's weekly total evenly over Monday–Friday: `baseHours = weekly / 5`, the first
 `weekly % 5` days get +1, each day clamped to `GetScheduleWindowPeriods(class)`. The weekly total
-counts **parallel groups once** (`CountTimetableHours`: max of the group, not the sum), because a
-class's split groups share one cell. `GetTargetHours(classId, day)` is an **exact** daily
+is the plain sum of the class's assignment hours (`CountTimetableHours`). `GetTargetHours(classId, day)` is an **exact** daily
 requirement in the model — that is what keeps Friday from being left short — and
 `Schedule.GetDailyLoadConflicts` validates the same numbers afterwards.
 
@@ -94,18 +87,29 @@ is reported as one (§ 1.3).
 
 ### 1.4 `ScheduleFeasibilityChecker` — say what ran out, before solving
 
-Five pigeonhole counts, run before the model is built. None of them looks at interactions, so passing
+Seven pigeonhole counts, run before the model is built. None of them looks at interactions, so passing
 them all means nothing; failing one means **no timetable exists**, and naming the resource beats 30
 seconds of solving followed by `INFEASIBLE`.
 
 | Check | Fails when |
 |---|---|
-| Teacher | required timetable hours (a combined lesson counted **once** — one hour of that teacher's time) > `TeacherRestrictionHelper.CountAvailableSchoolSlots` |
+| Teacher | required hours (every hour of every assignment) > `TeacherRestrictionHelper.CountAvailableSchoolSlots` |
 | Assignment | `NumberOfHoursPerWeek` > available class slots, **or** > `availableDays × Subject.MaxHoursPerDay` (that second ceiling does not exist when the subject has no limit) |
 | Class week | weekly hours > what five day windows can hold — the message names the shift, since a class on the afternoon shift has 8 periods a day rather than 12 |
 | Class day | a day's target > the window's periods left after that class's **blocked hours** |
 | Classroom (week) | hours confined to a **pool** of rooms > `pool size × 5 × PeriodsPerDay`. With one room that is "this room is over its week"; with two labs offered as alternatives it is "these two together are", which no per-room count sees. Lessons that may share a room count once |
 | Classroom (day) | for a room a lesson has no choice about: hours it must hold on one day > `PeriodsPerDay` — sharper than the week, since a class can only move an hour out of the room if it has hours elsewhere at all |
+| Pins vs the day | **pinned** cells for one class on one day > that day's `ClassDailyLoadPlan` target. Cells, not pins: a class's split groups share one hour |
+| Pins vs the assignment | pinned cells for one assignment > its `NumberOfHoursPerWeek` |
+
+The two pin counts exist because the web editor keeps a timetable by **pinning all of it** (WEB_APP
+§ 6.2). The moment the catalog under it loses hours — an assignment cut, a subject deleted — the board
+asks for hours the plan no longer has, and a pin cannot be dropped to make room. Without these the
+only symptom is `INFEASIBLE`; with them the message names the class and the day and says to generate
+without keeping the current timetable. They only see what *counting* can prove: a kept timetable that
+merely leaves the solver no room to re-arrange (an hour blocked under it, a teacher restricted) still
+reaches the solver, which is why `DescribeFailedSolve` leads with the pin count whenever a refused run
+was given pins.
 
 The room checks are the ones that catch real data, because a room is the scarcest thing in a school
 and the workbook is imprecise about it. Two findings on `Date_Reale_v2.xlsx`, both fixed in the
@@ -179,7 +183,7 @@ One boolean per feasible block start: `s_b{block}_d{day}_p{start}`, created only
 window — `MinPeriodInclusive ≤ start` and `start + Length ≤ MaxPeriodExclusive`, the intersection of
 its member classes' day windows (§ 1.2) — **and** where every covered period is teachable by every
 member (`IsPlacementFeasible` → `TeacherRestrictionHelper.CanTeach`). This natively encodes
-`MinConsecutiveHours`, the co-placement of a synchronized group, and the shift.
+`MinConsecutiveHours` and the shift.
 
 The feasibility filter is also where **blocked hours** bite: a teacher's `Restrictions` and a class's
 `BlockedSlots` remove the covering variables outright, so a blocked cell is not something the
@@ -192,25 +196,57 @@ hours that took every cell (quoting up to three of them, in the words
 `TeacherRestrictionHelper.GetRestrictionViolation` uses). The old message blamed the teacher for all
 of these and sent the reader to the wrong catalog page.
 
-### 3.2 Occupancy units — the validator's two exemptions
+### 3.2 Occupancy units — no exemptions
 
-`Schedule.GetConflicts` lets one **class** cell hold several lessons that share a `ParallelGroupId`
-(`IsAllowedParallelLesson`), and one **teacher** hold several classes that share a
-`SharedLessonGroupId` (`IsAllowedSharedLesson`). Both appear in the model as *units*: the covering
-variables of one unit are OR-ed into a single indicator, and only the indicators are counted
-(`BindUnitSum`). Because the counter is a `BoolVar`, `Σ units == counter` also forces `Σ units ≤ 1` —
-that equality **is** the no-double-booking rule.
+Every block is its own *unit*. Per class cell and per teacher hour, the covering blocks are counted
+(`BindUnitSum`: each unit an indicator, the indicators summed into a `BoolVar` counter), and because
+the counter is a boolean, `Σ units == counter` also forces `Σ units ≤ 1` — that equality **is** the
+no-double-booking rule. Two lessons in one class cell collide; two classes in one teacher hour
+collide; whatever labels they carry.
 
-So a split lesson costs its class one hour rather than two, a combined lesson costs its teacher one
-hour rather than one per class, and anything else still collides. One helper, both axes.
+**What used to be here.** `Schedule.GetConflicts` used to exempt a class cell holding several lessons
+of one `ParallelGroupId` (the French and German halves of a split class) and a teacher holding
+several classes of one `SharedLessonGroupId` (one combined lesson), and the model merged such blocks
+into one unit; a `SynchronizedScheduleGroupId` made `ScheduleBlockFactory` place a grade's language
+lessons as one block. All three were retired in one change — model, validator, pre-flight, room
+helper and importer — and the labels are now inert (SCHEDULEMAKER_CONTEXT § 2.3). `BindUnitSum`
+survives because it is the cell counter, not because anything is merged.
+
+> ⚠️ **Why they went.** The parallel-group exemption let *different* lessons of a group share a cell
+> — and, on its own, let the first and second hour of **one** lesson share it too, since both carried
+> the group key. The solver did exactly that: the class's cell count still matched its daily plan
+> while it was taught an hour less, the validator — asking only "same group?" — agreed, and
+> `Date_Reale` came back with eleven such lessons (one 5-hour French in *two* cells). It surfaced when
+> the web editor started keeping a board as pins: "exactly one placement of this lesson covers this
+> cell" is the honest reading, the second stacked hour had no cell left, and the run was refused —
+> the CP-SAT assumption core narrowed it to the 25 pins of one class. Two repairs were tried (a
+> per-hour key, then a per-lesson-per-cell constraint) before the exemptions themselves were retired.
 
 ### 3.3 Constraints in build order
 
 1. **Exactly once per block**: `Σ starts == 1`.
-2. **HARD pins**: `Σ vars covering (classSubject, day, period) == 1`; an unplaceable pin is a build
-   error naming the lesson and the slot.
-3. **Class occupancy**: per class/day/period, covering variables are grouped into units by
-   `ParallelKeyForClass` and bound to an `occupancy` boolean (§ 3.2).
+2. **HARD pins**: `Σ vars covering (classSubject, day, period) == 1`, **enforced by a literal of its
+   own that the model then assumes** (`CpModel.AddAssumption`); an unplaceable pin is a build error
+   naming the lesson and the slot. Assuming every pin is the same model as forcing it, but an
+   infeasible solve can hand back `SufficientAssumptionsForInfeasibility()` — a subset of pins that
+   already proves it — which `OrToolsScheduleAlgorithm.DescribeInfeasiblePins` turns back into
+   "12E/IST (ATARCICOV ADRIAN) — Wednesday, period 2 (08:30)". That matters because the web editor
+   keeps a timetable by pinning **all** of it (WEB_APP § 6.2): with a thousand pins, "no timetable
+   satisfies these constraints" is unusable, while a list of four lessons is something to act on.
+   The core is a *sufficient* set, not a minimal one — on a fully pinned board CP-SAT routinely
+   returns **every** assumption, which says nothing — so `DiagnosePins` does the work itself, on the
+   failure path only and inside `DiagnosisTimeLimitSeconds` (60):
+
+   1. **Solve once with the assumptions cleared.** Still infeasible ⇒ the pins are innocent: the
+      catalog has no timetable however the board is arranged, and the message says so instead of
+      sending someone to delete lessons that were never the problem. Solvable ⇒ the conflict really
+      is among the pins. Neither (a timeout) ⇒ say that, and suggest the one-click experiment.
+   2. **Halve and keep the impossible half**, repeatedly, restoring `Assumptions` on the proto each
+      time. A conflict living in one half falls out in a handful of solves; one that straddles stops
+      early, and whatever set is reported is still genuinely impossible. Every solve here is
+      `num_search_workers:1` — a parallel search reports a core far less often.
+3. **Class occupancy**: per class/day/period, every covering block is a unit, bound to an
+   `occupancy` boolean (§ 3.2) — so two lessons of one class in one cell collide.
 4. **Exact daily load**: `Σ occupancy over the day == ClassDailyLoadPlan.GetTargetHours(class, day)`.
 5. **No holes, one run, inside both ends of the shift**: rising-edge variables over the class's
    **window** with `Σ edges ≤ 1` give one contiguous run; an edge past
@@ -233,10 +269,9 @@ hour rather than one per class, and anything else still collides. One helper, bo
 6. **Shared classroom**, in two halves. A lesson claims exactly the rooms
    `ClassroomHelper.GetOccupiedRooms` reports for it — the catalog's `Sali` column, nothing invented,
    nothing at all for a lesson the catalog gives no room. Each claim is one `BoolVar` per (room, cell,
-   **owner**), the owner being the combined lesson (`SharedLessonGroupId`) a lesson belongs to or else
-   its class — exactly `ClassroomHelper.MayShareRoom`. Every placement implies its owner's claim
-   (`placement ⇒ claim`), so a class's own split groups and the classes of one combined lesson raise a
-   single term and share the room, while two different owners cannot. Claims are only forced *up* and
+   **owner**), the owner being the class — exactly `ClassroomHelper.MayShareRoom`. Every placement
+   implies its owner's claim (`placement ⇒ claim`), so two lessons of one class raise a single term,
+   while two classes cannot share. Claims are only forced *up* and
    appear only in `≤ 1` sums, so they can never forbid what the room rule allows. What differs is how
    the claim is then treated:
    - **HARD**: `Σ claims ≤ 1` per (room, clock period). One room, one class — whichever class's
@@ -261,7 +296,7 @@ hour rather than one per class, and anything else still collides. One helper, bo
    **no constraint at all** when the subject has no limit, which is the default.
 8. **Teacher no-double-booking**: `busy` booleans on the shared day timeline (the period index, which
    with one first hour for every class *is* the clock period), bound by the same unit sum as class
-   occupancy, keyed by `SharedKeyForTeacher`.
+   occupancy — one unit per block, no exemptions.
 9. **Teacher gaps**: prefix/suffix max variables detect a free period sandwiched between lessons;
    each such period costs 1 in the objective, which is exactly `TeacherScheduleHoleScorer`'s count of
    hole *hours*.
@@ -355,8 +390,8 @@ structural twin. Anything you add to one belongs in the other.
 
 | Validator check | Where the model encodes it |
 |---|---|
-| Teacher double-booked at a clock hour (except one `SharedLessonGroupId`) | § 3.3 (8), unit-keyed by `SharedKeyForTeacher` |
-| Class double-booked in a period (except one `ParallelGroupId`) | § 3.3 (3), unit-keyed by `ParallelKeyForClass` |
+| Teacher double-booked at a clock hour | § 3.3 (8), one unit per block |
+| Class double-booked in a period | § 3.3 (3), one unit per block |
 | Room held by two classes at one clock hour (`ClassroomHelper.GetRoomClashes`) | § 3.3 (6), one claim per (room, cell, owner), `Σ ≤ 1` — and a multi-room lesson claims exactly the room it was placed in |
 | Weekly hours per assignment | § 3.3 (1) — blocks chop the weekly total, each placed exactly once |
 | `Subject.MaxHoursPerDay` | § 3.3 (7) |
@@ -370,11 +405,7 @@ structural twin. Anything you add to one belongs in the other.
 1. `Class.MaxHoursPerDay` narrows the *window*, not just the count — a class capped at 6 hours is
    confined to periods 0–5 and can never be the late class in a shared room. Imports derive no daily
    limits, so this only bites when someone sets one by hand.
-2. The room-claim **owner** is "shared group, else class". Two lessons of the *same class* where one
-   belongs to a combined lesson and the other does not raise two claims, so the model refuses to put
-   them in one room at one hour while the validator (same class ⇒ may share) would allow it. It takes
-   a class taught two ways in the same room in the same cell to notice, and the direction is safe.
-3. A lesson with a **choice of rooms** is the one place the two differ in shape rather than in
+2. A lesson with a **choice of rooms** is the one place the two differ in shape rather than in
    strictness: the model picks a room, the reader stamps it, and the validator reads the stamp. A
    *hand-placed* lesson is stamped with its whole list (`ResolveLabel`), so the validator treats it
    conservatively as occupying all of them.

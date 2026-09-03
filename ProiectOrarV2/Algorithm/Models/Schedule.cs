@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Classrooms;
+﻿using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Scheduling;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
@@ -64,7 +64,7 @@ namespace ProiectOrarV2.Algorithm.Models
             // hour). Comparing clock hours catches a teacher booked across overlapping shifts.
             var teacherConflicts = TimeSlots
                 .GroupBy(ts => new { ts.ClassSubject.TeacherId, ts.Day, ClockHour = settings.GetClockHour(ts.Class, ts.Hour) })
-                .Where(g => g.Count() > 1 && !IsAllowedSharedLesson(g.Select(timeSlot => timeSlot.ClassSubject)))
+                .Where(g => g.Count() > 1)
                 .ToList();
 
             foreach (var conflict in teacherConflicts)
@@ -76,7 +76,7 @@ namespace ProiectOrarV2.Algorithm.Models
             // Check for class conflicts (same class, same time)
             var classConflicts = TimeSlots
                 .GroupBy(ts => new { ts.ClassId, ts.Day, ts.Hour })
-                .Where(g => g.Count() > 1 && !IsAllowedParallelLesson(g.Select(timeSlot => timeSlot.ClassSubject)))
+                .Where(g => g.Count() > 1)
                 .ToList();
 
             foreach (var conflict in classConflicts)
@@ -87,8 +87,7 @@ namespace ProiectOrarV2.Algorithm.Models
 
             // Check for classroom conflicts (two classes in one room at one time). A room belongs to
             // no class, so — like a teacher — it is booked on the clock timeline. Which rooms a
-            // lesson takes up comes from the catalog, and a combined lesson taught to several
-            // classes at once counts as the one lesson it is: see ClassroomHelper.
+            // lesson takes up comes from the catalog: see ClassroomHelper.
             //
             // One room, one class: any two lessons that may not share it (see
             // ClassroomHelper.MayShareRoom) are a conflict, whether it is either one's usual room or
@@ -234,26 +233,6 @@ namespace ProiectOrarV2.Algorithm.Models
             yield return DayOfWeek.Wednesday;
             yield return DayOfWeek.Thursday;
             yield return DayOfWeek.Friday;
-        }
-
-        private static bool IsAllowedParallelLesson(IEnumerable<ClassSubject> classSubjects)
-        {
-            var groups = classSubjects
-                .Select(classSubject => classSubject.ParallelGroupId)
-                .Distinct()
-                .ToList();
-
-            return groups.Count == 1 && !string.IsNullOrWhiteSpace(groups[0]);
-        }
-
-        private static bool IsAllowedSharedLesson(IEnumerable<ClassSubject> classSubjects)
-        {
-            var groups = classSubjects
-                .Select(classSubject => classSubject.SharedLessonGroupId)
-                .Distinct()
-                .ToList();
-
-            return groups.Count == 1 && !string.IsNullOrWhiteSpace(groups[0]);
         }
 
         private static int CountTimetableHours(IEnumerable<TimeSlot> timeSlots)

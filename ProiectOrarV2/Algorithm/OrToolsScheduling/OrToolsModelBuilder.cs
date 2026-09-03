@@ -1,4 +1,4 @@
-using Google.OrTools.Sat;
+﻿using Google.OrTools.Sat;
 using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.FixedSchedule;
 using ProiectOrarV2.Algorithm.Models;
@@ -19,17 +19,15 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
     /// placed at startPeriod occupies the L consecutive cells startPeriod..+L-1, which natively
     /// encodes MinConsecutiveHours and the co-placement of a synchronized group.
     ///
-    /// <para><b>The two exemptions.</b> The validator lets one class cell hold several lessons that
-    /// share a <c>ParallelGroupId</c>, and one teacher hold several classes that share a
-    /// <c>SharedLessonGroupId</c>. Both appear here as occupancy <i>units</i>: the covering
-    /// variables of one unit are OR-ed into a single indicator before being counted, so a split or
-    /// combined lesson costs one hour rather than two — and anything else still collides.</para>
+    /// <para><b>No exemptions.</b> Every block is its own occupancy <i>unit</i>: one class cell,
+    /// one teacher hour, whatever it covers — and two units in one cell collide, whichever lessons
+    /// they are. (The parallel-group and combined-lesson exemptions that used to merge units were
+    /// retired; <c>BindUnitSum</c> is kept because it is the cell counter.)</para>
     ///
     /// <para><b>Classrooms.</b> One room holds one class at a time, and that is a hard constraint:
     /// per (room, clock period) at most one <i>claim</i>, where a claim belongs to a room
-    /// <i>owner</i> — the combined lesson a lesson belongs to, else its class — so that whoever
-    /// <see cref="ClassroomHelper.MayShareRoom"/> allows to share a room raises one claim between
-    /// them. A lesson whose catalog row names several rooms needs <b>one</b> of them
+    /// <i>owner</i> — the class — so that two lessons of one class (which cannot share a cell
+    /// anyway) never raise two. A lesson whose catalog row names several rooms needs <b>one</b> of them
     /// (<c>placement ⇒ claim(r₁) ∨ claim(r₂) …</c>), and the room it ends up in is stamped on the
     /// slot; that choice is the only give in the rule. Same rule as
     /// <c>Schedule.GetConflicts</c>.</para>
@@ -60,9 +58,8 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             // to know which axis it was on.)
             int clockPeriodCount = settings.PeriodsPerDay;
 
-            // Coverage accumulators keyed by timetable cell. The unit key on each term is the
-            // exemption that cell's counter honours: ParallelGroupId for a class, SharedLessonGroupId
-            // for a teacher (see the class doc).
+            // Coverage accumulators keyed by timetable cell. Every block is its own unit, so the unit
+            // key is the block's index (see the class doc).
             var classCellTerms = new Dictionary<(int ClassId, int Day, int Period), List<(string UnitKey, BoolVar Variable)>>();
             var teacherCellTerms = new Dictionary<(int TeacherId, int Day, int Period), List<(string UnitKey, BoolVar Variable)>>();
             var teacherDays = new HashSet<(int TeacherId, int Day)>();
@@ -117,19 +114,17 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                         {
                             int period = startPeriod + offset;
 
+                            string unitKey = $"B{blockIndex}";
+
                             foreach (int classId in block.ClassIds)
                             {
-                                // Same parallel group in the same class ⇒ one timetable hour.
-                                string unitKey = block.ParallelKeyForClass(classId) ?? $"B{blockIndex}";
                                 AddUnitTerm(classCellTerms, (classId, dayIndex, period), unitKey, variable);
                             }
 
                             foreach (int teacherId in block.TeacherIds)
                             {
                                 // The period index *is* the clock period: one day, one first hour for
-                                // every class, so a teacher's lessons are already comparable. Same
-                                // combined lesson ⇒ one hour of this teacher's time.
-                                string unitKey = block.SharedKeyForTeacher(teacherId) ?? $"B{blockIndex}";
+                                // every class, so a teacher's lessons are already comparable.
                                 AddUnitTerm(teacherCellTerms, (teacherId, dayIndex, period), unitKey, variable);
                                 teacherDays.Add((teacherId, dayIndex));
                             }
@@ -193,6 +188,13 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             // --- 1b. HARD pins: force each pinned class-subject to occupy its exact cell. ---
             // Forcing the sum of all placements covering the cell to 1 pins the lesson there;
             // "placed exactly once" + "<=1 unit per class cell" reconcile the remaining hours.
+            //
+            // Each of those constraints is enforced by a literal of its own, and every literal is
+            // added to the model as an ASSUMPTION. Assuming them all is the same model as forcing
+            // them — but an infeasible solve can then hand back the assumptions that suffice to
+            // prove it, which is the difference between "no timetable exists" and "these four fixed
+            // lessons cannot all be kept". A board kept from the last run is a thousand pins, so
+            // without that there is nothing to act on.
             foreach (var pin in fixedAssignments)
             {
                 int dayIndex = Array.IndexOf(days, pin.Day);
@@ -204,7 +206,11 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
                 if (classSubjectCellTerms.TryGetValue((pin.ClassSubject.Id, dayIndex, pin.Period), out var pinVars) &&
                     pinVars.Count > 0)
                 {
-                    model.Add(LinearExpr.Sum(pinVars) == 1);
+                    var kept = model.NewBoolVar(
+                        $"pin_cs{pin.ClassSubject.Id}_d{dayIndex}_p{pin.Period}");
+                    model.Add(LinearExpr.Sum(pinVars) == 1).OnlyEnforceIf(kept);
+                    model.AddAssumption(kept);
+                    result.PinAssumptions.Add(new PinAssumption(kept, pin));
                 }
                 else
                 {
@@ -631,14 +637,9 @@ namespace ProiectOrarV2.Algorithm.OrToolsScheduling
             return claim;
         }
 
-        // Who holds a room: the combined lesson a lesson belongs to, else its class. Mirrors
-        // ClassroomHelper.MayShareRoom — two lessons with the same owner share one claim.
-        private static string RoomOwnerKey(ClassSubject classSubject)
-        {
-            return string.IsNullOrWhiteSpace(classSubject.SharedLessonGroupId)
-                ? $"c{classSubject.ClassId}"
-                : $"s{classSubject.SharedLessonGroupId}";
-        }
+        // Who holds a room: the class. Mirrors ClassroomHelper.MayShareRoom — two lessons with the
+        // same owner share one claim, and only lessons of one class may.
+        private static string RoomOwnerKey(ClassSubject classSubject) => $"c{classSubject.ClassId}";
 
         private static void AddUnitTerm<TKey>(
             Dictionary<TKey, List<(string UnitKey, BoolVar Variable)>> map,

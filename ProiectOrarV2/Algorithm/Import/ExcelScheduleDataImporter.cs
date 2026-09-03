@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Models;
+﻿using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.Import
@@ -94,12 +94,6 @@ namespace ProiectOrarV2.Algorithm.Import
                     group => group.Key,
                     group => string.Join(", ", group.Select(row => row.Rooms).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct()),
                     StringComparer.OrdinalIgnoreCase);
-            var teacherRowsByClassSubject = teacherRows
-                .GroupBy(row => BuildClassSubjectKey(row.ClassName, row.SubjectCode), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(
-                    group => group.Key,
-                    group => group.ToList(),
-                    StringComparer.OrdinalIgnoreCase);
 
             int classSubjectId = 1;
             foreach (var row in teacherRows.OrderBy(row => GetClassSortKey(row.ClassName)).ThenBy(row => row.SubjectCode).ThenBy(row => row.TeacherName))
@@ -112,10 +106,10 @@ namespace ProiectOrarV2.Algorithm.Import
                 }
 
                 classRoomByClassSubject.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out string? rooms);
-                string key = BuildClassSubjectKey(row.ClassName, row.SubjectCode);
-                bool isParallelSplit = IsParallelSplit(row, teacherRowsByClassSubject);
-                var languageGroup = GetLanguageGroup(row.ClassName, row.SubjectCode, row.HoursPerWeek, teacher.Id);
 
+                // Every teacher row is one ordinary assignment. (This used to label the "/" codes as
+                // parallel splits and the second-language rows as synchronized/combined groups; those
+                // exemptions are retired and the labels are no longer written.)
                 var classSubject = new ClassSubject
                 {
                     Id = classSubjectId++,
@@ -123,10 +117,6 @@ namespace ProiectOrarV2.Algorithm.Import
                     SubjectId = subject.Id,
                     TeacherId = teacher.Id,
                     NumberOfHoursPerWeek = row.HoursPerWeek,
-                    ParallelGroupId = languageGroup != null ? $"LANG_CLASS_{row.ClassName}" : isParallelSplit ? key : null,
-                    SharedLessonGroupId = languageGroup?.SharedLessonGroupId,
-                    SynchronizedScheduleGroupId = languageGroup?.SynchronizedScheduleGroupId,
-                    DisplayAlias = languageGroup != null ? "Limba moderna 2" : null,
                     PreferredClassroom = rooms,
                     Class = classEntity,
                     Subject = subject,
@@ -243,95 +233,6 @@ namespace ProiectOrarV2.Algorithm.Import
             return $"{className.Trim()}|{subjectCode.Trim()}";
         }
 
-        private static bool IsParallelSplit(
-            TeacherSummaryRow row,
-            IReadOnlyDictionary<string, List<TeacherSummaryRow>> teacherRowsByClassSubject)
-        {
-            // Only genuinely split subjects are co-taught in the same hour: the school
-            // encodes these as combined codes ("FR/GER", "MUZ/DES"), one group per code.
-            // Single-code subjects such as MAT/INF/IST/ROM never run two teachers in parallel —
-            // when they list a second teacher it is an extra/auxiliary assignment that must
-            // occupy its own hour.
-            if (!IsCombinedSplitSubject(row.SubjectCode))
-            {
-                return false;
-            }
-
-            // This also used to require sum(teacherHours) > classHours && max(teacherHours) ==
-            // classHours, read off the class summary. With the weekly hours now derived from these
-            // very rows that comparison is vacuous, so a combined code taught by more than one
-            // teacher is the whole rule.
-            return teacherRowsByClassSubject.TryGetValue(BuildClassSubjectKey(row.ClassName, row.SubjectCode), out var rows) &&
-                rows.Count > 1;
-        }
-
-        private static LanguageGroup? GetLanguageGroup(string className, string subjectCode, int hoursPerWeek, int teacherId)
-        {
-            if (!IsSecondForeignLanguageSubject(subjectCode) ||
-                !TryParseClassName(className, out int grade, out char section) ||
-                !TryGetLanguageChunk(grade, section, out int chunk))
-            {
-                return null;
-            }
-
-            return new LanguageGroup(
-                $"LANG_SYNC_{grade}_{chunk}_{hoursPerWeek}H",
-                $"LANG_SHARED_T{teacherId}_{grade}_{chunk}_{hoursPerWeek}H");
-        }
-
-        // Combined codes ("FR/GER", "MUZ/DES") denote a class that splits into groups taught
-        // different subjects in the same hour — the only case where two teachers may overlap.
-        private static bool IsCombinedSplitSubject(string subjectCode)
-        {
-            return subjectCode.Contains('/');
-        }
-
-        private static bool IsSecondForeignLanguageSubject(string subjectCode)
-        {
-            return subjectCode.Equals("FR", StringComparison.OrdinalIgnoreCase) ||
-                subjectCode.Equals("GER", StringComparison.OrdinalIgnoreCase) ||
-                subjectCode.Equals("FR/GER", StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool TryGetLanguageChunk(int grade, char section, out int chunk)
-        {
-            char normalizedSection = char.ToUpperInvariant(section);
-            chunk = 0;
-
-            char lastSectionInFirstChunk = grade switch
-            {
-                9 => 'B',
-                10 => 'C',
-                11 => 'D',
-                12 => 'D',
-                _ => '\0'
-            };
-
-            if (lastSectionInFirstChunk == '\0')
-            {
-                return false;
-            }
-
-            chunk = normalizedSection <= lastSectionInFirstChunk ? 1 : 2;
-            return true;
-        }
-
-        private static bool TryParseClassName(string className, out int grade, out char section)
-        {
-            grade = 0;
-            section = '\0';
-
-            string trimmedClassName = className.Trim();
-            string digits = new string(trimmedClassName.TakeWhile(char.IsDigit).ToArray());
-            if (!int.TryParse(digits, out grade) || digits.Length >= trimmedClassName.Length)
-            {
-                return false;
-            }
-
-            section = trimmedClassName[digits.Length];
-            return char.IsLetter(section);
-        }
-
         private static int GetDefaultMinConsecutiveHours(string subjectCode)
         {
             return subjectCode.Equals("EDF", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
@@ -345,6 +246,5 @@ namespace ProiectOrarV2.Algorithm.Import
 
         private readonly record struct ClassSummaryRow(string ClassName, string SubjectCode, string Rooms);
         private readonly record struct TeacherSummaryRow(string TeacherName, string ClassName, string SubjectCode, int HoursPerWeek);
-        private readonly record struct LanguageGroup(string SynchronizedScheduleGroupId, string SharedLessonGroupId);
     }
 }

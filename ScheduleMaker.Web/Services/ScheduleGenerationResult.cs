@@ -24,8 +24,15 @@ namespace ScheduleMaker.Web.Services
 
         public int FixedLessonCount { get; set; }
 
-        // Lessons placed by hand in the Schedule editor and enforced as HARD pins.
-        public int ManualFixedCount { get; set; }
+        // Hours somebody hard-pinned on the Schedule editor's board. They bind this run whether or
+        // not the rest of the board was kept, and they are still pinned on the timetable it produces.
+        public int HardPinnedFixedCount { get; set; }
+
+        // Hours a previous run produced that were still on the board, nobody had pinned, and were
+        // kept as HARD pins anyway — so this run only filled the hours that had been taken off it.
+        // Zero when the run was asked for a fresh timetable
+        // (ScheduleGenerationService.Generate's keepBoardLessons).
+        public int KeptFixedCount { get; set; }
 
         public List<string> FixedLessonWarnings { get; set; } = new();
 

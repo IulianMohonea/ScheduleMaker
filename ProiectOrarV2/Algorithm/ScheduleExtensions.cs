@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Models;
+﻿using ProiectOrarV2.Algorithm.Models;
 
 namespace ProiectOrarV2.Algorithm
 {
@@ -115,15 +115,13 @@ namespace ProiectOrarV2.Algorithm
             var teacherConflict = schedule.TimeSlots.Any(ts =>
                 ts.ClassSubject.TeacherId == newSlot.ClassSubject.TeacherId &&
                 ts.Day == newSlot.Day &&
-                ts.Hour == newSlot.Hour &&
-                !IsSameSharedLesson(ts.ClassSubject, newSlot.ClassSubject));
+                ts.Hour == newSlot.Hour);
 
             // Check class conflict
             var classConflict = schedule.TimeSlots.Any(ts =>
                 ts.ClassId == newSlot.ClassId &&
                 ts.Day == newSlot.Day &&
-                ts.Hour == newSlot.Hour &&
-                !IsSameParallelLesson(ts.ClassSubject, newSlot.ClassSubject));
+                ts.Hour == newSlot.Hour);
 
             return teacherConflict || classConflict;
         }
@@ -140,18 +138,6 @@ namespace ProiectOrarV2.Algorithm
 
             schedule.TimeSlots.Add(timeSlot);
             return true;
-        }
-
-        private static bool IsSameParallelLesson(ClassSubject existing, ClassSubject candidate)
-        {
-            return !string.IsNullOrWhiteSpace(existing.ParallelGroupId) &&
-                existing.ParallelGroupId == candidate.ParallelGroupId;
-        }
-
-        private static bool IsSameSharedLesson(ClassSubject existing, ClassSubject candidate)
-        {
-            return !string.IsNullOrWhiteSpace(existing.SharedLessonGroupId) &&
-                existing.SharedLessonGroupId == candidate.SharedLessonGroupId;
         }
     }
 }

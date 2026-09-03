@@ -22,6 +22,14 @@ namespace ProiectOrarV2.Algorithm.Models
         /// </summary>
         public BlockedHourDisplay Display { get; set; }
 
+        /// <summary>
+        /// Whether lifting this window has to be confirmed in the schedule editor. <b>Blocking is
+        /// unaffected either way</b> — the window is HARD whatever this says; it only stops one stray
+        /// click on the tile's × from undoing a decision somebody meant. A window spanning several
+        /// hours is pinned whole, the same way the × lifts it whole. Defaults to false.
+        /// </summary>
+        public bool HardPinned { get; set; }
+
         public bool Blocks(DayOfWeek day, int clockHour)
         {
             if (Day != day)

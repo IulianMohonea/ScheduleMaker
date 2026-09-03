@@ -33,6 +33,13 @@ namespace ProiectOrarV2.Algorithm.Models
         /// </summary>
         public BlockedHourDisplay Display { get; set; }
 
+        /// <summary>
+        /// Whether lifting this block has to be confirmed in the schedule editor. <b>Blocking is
+        /// unaffected either way</b> — a block is HARD whatever this says; it only stops one stray
+        /// click on the tile's × from undoing a decision somebody meant. Defaults to false.
+        /// </summary>
+        public bool HardPinned { get; set; }
+
         public bool Blocks(DayOfWeek day, int period) => Day == day && Period == period;
     }
 }

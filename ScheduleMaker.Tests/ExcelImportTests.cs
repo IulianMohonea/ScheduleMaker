@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Import;
+﻿using ProiectOrarV2.Algorithm.Import;
 using Xunit;
 
 namespace ScheduleMaker.Tests;
@@ -204,123 +204,47 @@ public class ExcelImportTests
     }
 
     [Fact]
-    public void Import_TwoTeachersOnACombinedCode_IsOneParallelSplit_NotTwoHours()
+    public void Import_TwoTeachersOnACombinedCode_AreTwoOrdinaryAssignments()
     {
-        // Two teachers each holding a 3h group is a 3h subject for the class, not a 6h one. This
-        // used to be asserted through the derived MaxHoursPerDay (ceil(3/5) = 1 rather than
-        // ceil(6/5) = 2); with no cap to read, the parallel-split labelling is what carries it.
+        // Two teachers each holding a 3h group used to be labelled one parallel split sharing a
+        // cell. The grouping exemptions are retired: they are two plain 3h assignments, each in a
+        // cell of its own, and no label is written.
         var result = Import(Workbooks.Of(
             Workbooks.ClassesSheet(("9A", "FR/GER", "14")),
             Workbooks.TeachersSheet(("POP ANA", "9A", "FR/GER", 3), ("ION DAN", "9A", "FR/GER", 3))));
 
         Assert.Equal(2, result.ClassSubjects.Count);
         Assert.All(result.ClassSubjects, cs => Assert.Equal(3, cs.NumberOfHoursPerWeek));
-        Assert.All(result.ClassSubjects, cs => Assert.False(string.IsNullOrEmpty(cs.ParallelGroupId)));
-    }
-
-    // --- Parallel splits --------------------------------------------------------------------
-
-    [Fact]
-    public void Import_CombinedCodeTaughtByTwoTeachers_SharesOneClassCell()
-    {
-        var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet(("9A", "MUZ/DES", "26")),
-            Workbooks.TeachersSheet(("POP ANA", "9A", "MUZ/DES", 1), ("ION DAN", "9A", "MUZ/DES", 1))));
-
-        Assert.Equal(2, result.ClassSubjects.Count);
-        Assert.All(result.ClassSubjects, cs => Assert.Equal("9A|MUZ/DES", cs.ParallelGroupId));
-    }
-
-    [Fact]
-    public void Import_CombinedCodeWithASingleTeacher_IsNotAParallelSplit()
-    {
-        var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet(("9A", "MUZ/DES", "26")),
-            Workbooks.TeachersSheet(("POP ANA", "9A", "MUZ/DES", 1))));
-
-        Assert.Null(Assert.Single(result.ClassSubjects).ParallelGroupId);
-    }
-
-    [Fact]
-    public void Import_SingleCodeSubjectNeverRunsTwoTeachersInParallel()
-    {
-        // The load-bearing rule: a second teacher on MAT is an extra assignment that needs its own
-        // hour, unlike the "/" codes where the class genuinely splits into two groups.
-        var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet(("9A", "INF", "lab")),
-            Workbooks.TeachersSheet(("POP ANA", "9A", "INF", 3), ("ION DAN", "9A", "INF", 3))));
-
         Assert.All(result.ClassSubjects, cs => Assert.Null(cs.ParallelGroupId));
     }
 
-    // --- Language groups ----------------------------------------------------------------------
-
-    [Fact]
-    public void Import_SecondLanguageAssignments_CarryTheFullGroupLabelSet()
-    {
-        var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet(("9A", "FR", "14"), ("9A", "GER", "41")),
-            Workbooks.TeachersSheet(("POP ANA", "9A", "FR", 2), ("ION DAN", "9A", "GER", 2))));
-
-        var french = result.ClassSubjects.Single(cs => cs.Subject.Name == "FR");
-        var german = result.ClassSubjects.Single(cs => cs.Subject.Name == "GER");
-
-        // Same time for both groups, one cell in the class, one booking per teacher.
-        Assert.Equal("LANG_SYNC_9_1_2H", french.SynchronizedScheduleGroupId);
-        Assert.Equal(french.SynchronizedScheduleGroupId, german.SynchronizedScheduleGroupId);
-        Assert.Equal("LANG_CLASS_9A", french.ParallelGroupId);
-        Assert.Equal("LANG_CLASS_9A", german.ParallelGroupId);
-        Assert.Equal($"LANG_SHARED_T{french.TeacherId}_9_1_2H", french.SharedLessonGroupId);
-        Assert.NotEqual(french.SharedLessonGroupId, german.SharedLessonGroupId);
-        Assert.Equal("Limba moderna 2", french.DisplayAlias);
-        Assert.Equal("Limba moderna 2", german.DisplayAlias);
-    }
+    // --- No grouping labels ---------------------------------------------------------------------
+    // The import used to derive ParallelGroupId for "/" codes taught by two teachers and the full
+    // synchronized / combined / parallel label set for the second-language rows of grades 9–12. The
+    // engine no longer honours any of them, so none is written: every teacher row is one ordinary
+    // lesson, whatever its code, grade or teacher count.
 
     [Theory]
-    [InlineData("9B", 1)]
-    [InlineData("9C", 2)]
-    [InlineData("10C", 1)]
-    [InlineData("10D", 2)]
-    [InlineData("11D", 1)]
-    [InlineData("11E", 2)]
-    [InlineData("12D", 1)]
-    [InlineData("12E", 2)]
-    public void Import_LanguageChunkSplitsEachGradeAtItsOwnSection(string className, int expectedChunk)
+    [InlineData("9A", "MUZ/DES", "26")]
+    [InlineData("9A", "FR", "14")]
+    [InlineData("9C", "FR/GER", "14")]
+    [InlineData("11E", "GER", "41")]
+    [InlineData("8A", "FR", "14")]
+    [InlineData("9A", "MAT", "12")]
+    public void Import_WritesNoGroupingLabel(string className, string subjectCode, string room)
     {
         var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet((className, "FR/GER", "14")),
-            Workbooks.TeachersSheet(("POP ANA", className, "FR/GER", 2))));
+            Workbooks.ClassesSheet((className, subjectCode, room)),
+            Workbooks.TeachersSheet(("POP ANA", className, subjectCode, 2), ("ION DAN", className, subjectCode, 2))));
 
-        int grade = int.Parse(new string(className.TakeWhile(char.IsDigit).ToArray()));
-        Assert.Equal(
-            $"LANG_SYNC_{grade}_{expectedChunk}_2H",
-            Assert.Single(result.ClassSubjects).SynchronizedScheduleGroupId);
-    }
-
-    [Fact]
-    public void Import_LowerGradesHaveNoLanguageGroups()
-    {
-        var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet(("8A", "FR", "14")),
-            Workbooks.TeachersSheet(("POP ANA", "8A", "FR", 2))));
-
-        var assignment = Assert.Single(result.ClassSubjects);
-        Assert.Null(assignment.SynchronizedScheduleGroupId);
-        Assert.Null(assignment.SharedLessonGroupId);
-        Assert.Null(assignment.ParallelGroupId);
-        Assert.Null(assignment.DisplayAlias);
-    }
-
-    [Fact]
-    public void Import_NonLanguageSubjectsGetNoGroupLabels()
-    {
-        var result = Import(Workbooks.Of(
-            Workbooks.ClassesSheet(("9A", "MAT", "12")),
-            Workbooks.TeachersSheet(("POP ANA", "9A", "MAT", 4))));
-
-        var assignment = Assert.Single(result.ClassSubjects);
-        Assert.Null(assignment.SynchronizedScheduleGroupId);
-        Assert.Null(assignment.DisplayAlias);
+        Assert.Equal(2, result.ClassSubjects.Count);
+        Assert.All(result.ClassSubjects, cs =>
+        {
+            Assert.Null(cs.ParallelGroupId);
+            Assert.Null(cs.SharedLessonGroupId);
+            Assert.Null(cs.SynchronizedScheduleGroupId);
+            Assert.Null(cs.DisplayAlias);
+        });
     }
 
     // --- Coverage warnings ---------------------------------------------------------------------

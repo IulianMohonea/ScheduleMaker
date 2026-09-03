@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Settings;
+﻿using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm;
 using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Scheduling;
@@ -87,25 +87,10 @@ if (args.Contains("--analyze-excel-data"))
         .GroupBy(entry => entry.Room, StringComparer.OrdinalIgnoreCase)
         .Select(group =>
         {
-            // Counted the way the room is booked: lessons that may share it count once — a combined
-            // lesson is one lesson however many classes sit in it, and a class's split groups are
-            // one hour of the room, not two.
+            // Counted the way the room is booked: every hour of every assignment is an hour of the
+            // room. (Combined lessons and split groups used to count once; those exemptions are gone.)
             var units = group
-                .GroupBy(entry =>
-                {
-                    bool isCombined = !string.IsNullOrWhiteSpace(entry.ClassSubject.SharedLessonGroupId);
-                    return new
-                    {
-                        Owner = isCombined
-                            ? $"s{entry.ClassSubject.SharedLessonGroupId}"
-                            : $"c{entry.ClassSubject.ClassId}",
-                        Unit = isCombined
-                            ? "combined"
-                            : string.IsNullOrWhiteSpace(entry.ClassSubject.ParallelGroupId)
-                                ? $"a{entry.ClassSubject.Id}"
-                                : $"p{entry.ClassSubject.ParallelGroupId}",
-                    };
-                })
+                .GroupBy(entry => entry.ClassSubject.Id)
                 .Select(unit => new
                 {
                     Hours = unit.Max(entry => entry.ClassSubject.NumberOfHoursPerWeek),
@@ -271,9 +256,7 @@ if (args.Contains("--generate-orarfix-example"))
             break;
         }
 
-        bool isPlain = string.IsNullOrEmpty(classSubject.ParallelGroupId) &&
-            string.IsNullOrEmpty(classSubject.SynchronizedScheduleGroupId);
-        if (!isPlain || usedTeachers.Contains(classSubject.TeacherId) || usedClasses.Contains(classSubject.ClassId))
+        if (usedTeachers.Contains(classSubject.TeacherId) || usedClasses.Contains(classSubject.ClassId))
         {
             continue;
         }

@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Classrooms;
+﻿using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 using ProiectOrarV2.Algorithm.TeacherRestrictions;
@@ -74,28 +74,14 @@ public class ScheduleConflictTests : IDisposable
     }
 
     [Fact]
-    public void ASharedLessonGroupExemptsTheTeacherDoubleBooking()
+    public void ASharedLessonGroupLabelNoLongerExemptsTheTeacherDoubleBooking()
     {
+        // The combined-lesson exemption (one teacher, several classes in one hour) is retired: the
+        // label is inert, and two classes at one clock hour are a teacher clash like any other.
         var teacher = Domain.Teacher(1, "POP ANA");
         var subject = Domain.Subject(1, "FR");
         var first = Domain.Assignment(1, Domain.Class(1, "9A"), subject, teacher, sharedLessonGroupId: "LANG_SHARED_T1");
         var second = Domain.Assignment(2, Domain.Class(2, "9B"), subject, teacher, sharedLessonGroupId: "LANG_SHARED_T1");
-
-        var schedule = ScheduleOf(
-            new[] { first, second },
-            Domain.Slot(1, first, DayOfWeek.Monday, 2),
-            Domain.Slot(2, second, DayOfWeek.Monday, 2));
-
-        Assert.Empty(schedule.GetConflicts());
-    }
-
-    [Fact]
-    public void OnlyAMatchingSharedLessonGroupExemptsIt()
-    {
-        var teacher = Domain.Teacher(1, "POP ANA");
-        var subject = Domain.Subject(1, "FR");
-        var first = Domain.Assignment(1, Domain.Class(1, "9A"), subject, teacher, sharedLessonGroupId: "GROUP_A");
-        var second = Domain.Assignment(2, Domain.Class(2, "9B"), subject, teacher, sharedLessonGroupId: "GROUP_B");
 
         var schedule = ScheduleOf(
             new[] { first, second },
@@ -124,8 +110,10 @@ public class ScheduleConflictTests : IDisposable
     }
 
     [Fact]
-    public void AParallelGroupLetsTwoLessonsShareOneClassCell()
+    public void AParallelGroupLabelNoLongerLetsTwoLessonsShareOneClassCell()
     {
+        // The split-group exemption (French and German halves in one cell) is retired: the label is
+        // inert, and two lessons of one class in one period are a class clash like any other.
         var classEntity = Domain.Class(1, "9A");
         var french = Domain.Assignment(1, classEntity, Domain.Subject(1, "FR"), Domain.Teacher(1, "POP ANA"),
             parallelGroupId: "LANG_CLASS_9A");
@@ -137,24 +125,24 @@ public class ScheduleConflictTests : IDisposable
             Domain.Slot(1, french, DayOfWeek.Tuesday, 3),
             Domain.Slot(2, german, DayOfWeek.Tuesday, 3));
 
-        Assert.Empty(schedule.GetConflicts());
+        Assert.Contains(schedule.GetConflicts(), conflict => conflict.Contains("Class 9A has multiple subjects"));
     }
 
     [Fact]
-    public void ParallelLessonsCountOnceTowardsTheClassDailyLimit()
+    public void TheSameLessonTwiceInOneCellIsAConflict()
     {
-        var classEntity = Domain.Class(1, "9A", maxHoursPerDay: 1);
-        var french = Domain.Assignment(1, classEntity, Domain.Subject(1, "FR"), Domain.Teacher(1, "POP ANA"),
-            parallelGroupId: "LANG_CLASS_9A");
-        var german = Domain.Assignment(2, classEntity, Domain.Subject(2, "GER"), Domain.Teacher(2, "ION DAN"),
-            parallelGroupId: "LANG_CLASS_9A");
+        // One hour taught and two counted: the class comes out short. The solver used to produce
+        // exactly this when the parallel-group exemption merged a lesson's own hours into one unit.
+        var classEntity = Domain.Class(1, "9A");
+        var french = Domain.Assignment(1, classEntity, Domain.Subject(1, "FR/GER"), Domain.Teacher(1, "POP ANA"),
+            hoursPerWeek: 2);
 
         var schedule = ScheduleOf(
-            new[] { french, german },
-            Domain.Slot(1, french, DayOfWeek.Tuesday, 0),
-            Domain.Slot(2, german, DayOfWeek.Tuesday, 0));
+            new[] { french },
+            Domain.Slot(1, french, DayOfWeek.Friday, 8),
+            Domain.Slot(2, french, DayOfWeek.Friday, 8));
 
-        Assert.Empty(schedule.GetConflicts());
+        Assert.Contains(schedule.GetConflicts(), conflict => conflict.Contains("Class 9A has multiple subjects"));
     }
 
     [Fact]
@@ -371,9 +359,10 @@ public class ScheduleConflictTests : IDisposable
     }
 
     [Fact]
-    public void ACombinedLessonMayHoldOneRoomForSeveralClasses()
+    public void TwoClassesInOneRoomAreAClashEvenUnderACombinedLessonLabel()
     {
-        // The whole point of a shared lesson group: one teacher, one room, several classes at once.
+        // One teacher, one room, two classes at once used to be the combined-lesson exemption. It
+        // is retired: the room is double-booked (and the teacher is, too).
         var teacher = Domain.Teacher(1, "POP ANA");
         var german = Domain.Subject(1, "GER");
         var first = Domain.Assignment(
@@ -388,28 +377,9 @@ public class ScheduleConflictTests : IDisposable
             Domain.Slot(1, first, DayOfWeek.Monday, 3),
             Domain.Slot(2, second, DayOfWeek.Monday, 3));
 
-        Assert.Empty(schedule.GetConflicts());
-    }
-
-    [Fact]
-    public void OneClassSplitGroupsMayHoldTheirOwnRooms()
-    {
-        // Two lessons of the same class in one cell are one timetable hour (ParallelGroupId), and
-        // whatever rooms they name are that class's own — never a double booking.
-        var classEntity = Domain.Class(1, "9A");
-        var french = Domain.Assignment(
-            1, classEntity, Domain.Subject(1, "FR"), Domain.Teacher(1, "POP ANA"),
-            parallelGroupId: "LANG_CLASS_9A", preferredClassroom: "14, 16");
-        var german = Domain.Assignment(
-            2, classEntity, Domain.Subject(2, "GER"), Domain.Teacher(2, "ION DAN"),
-            parallelGroupId: "LANG_CLASS_9A", preferredClassroom: "14, 16");
-
-        var schedule = ScheduleOf(
-            new[] { french, german },
-            Domain.Slot(1, french, DayOfWeek.Monday, 3),
-            Domain.Slot(2, german, DayOfWeek.Monday, 3));
-
-        Assert.Empty(schedule.GetConflicts());
+        var conflicts = schedule.GetConflicts();
+        Assert.Contains(conflicts, text => text.StartsWith("Teacher POP ANA has multiple classes"));
+        Assert.Contains(conflicts, text => text.Contains("41"));
     }
 
     [Fact]

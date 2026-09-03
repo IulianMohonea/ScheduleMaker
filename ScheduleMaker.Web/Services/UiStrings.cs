@@ -297,6 +297,15 @@ namespace ScheduleMaker.Web.Services
                 "Generation uses the {0}-{1} day ({2} periods per day)."),
             ["generate.excelFormat"] = ("Format Excel", "Excel format"),
             ["generate.exportToExcel"] = ("Exportă în Excel", "Export to Excel"),
+            ["generate.keepBoard"] = (
+                "Păstrează orarul curent",
+                "Keep the current timetable"),
+            ["generate.keepBoardHint"] = (
+                "Fiecare oră rămasă în orar este fixată, deci se regenerează doar orele șterse. " +
+                "Debifat, se păstrează numai orele fixate cu pioneza — restul orarului se face de la zero.",
+                "Every hour still on the board is pinned, so only the hours you deleted are " +
+                "scheduled again. Unchecked, only the hours you pinned with the pushpin are kept — " +
+                "the rest of the timetable is built from scratch."),
             ["generate.running"] = ("Se generează…", "Generating…"),
             ["generate.result"] = ("Rezultat", "Result"),
             ["generate.valid"] = ("Valid", "Valid"),
@@ -306,7 +315,8 @@ namespace ScheduleMaker.Web.Services
             ["generate.teacherHoles"] = ("Ferestre în orarul profesorilor", "Teacher schedule holes"),
             ["generate.conflicts"] = ("Conflicte", "Conflicts"),
             ["generate.pinned"] = ("Lecții fixate (OrarFix)", "Pinned (fixed) lessons"),
-            ["generate.manualHard"] = ("Lecții manuale HARD", "Manual HARD lessons"),
+            ["generate.hardPinned"] = ("Ore fixate HARD (📌)", "Hard-pinned hours (📌)"),
+            ["generate.keptHard"] = ("Ore păstrate din orarul anterior", "Hours kept from the last run"),
             ["generate.viewSchedule"] = ("Vezi orarul →", "View schedule →"),
             ["generate.dataFromProfile"] = (
                 "Date: profilul „{0}” ({1} clase, {2} profesori, {3} repartiții)",
@@ -400,16 +410,24 @@ namespace ScheduleMaker.Web.Services
             ["schedule.boardWeek"] = ("{0} — săptămâna", "{0} — week"),
             ["schedule.boardHelp"] = (
                 "Dă clic pe un post-it, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă. " +
-                "Orele deja plasate se trag în altă celulă ca să le muți sau se șterg cu ×.",
+                "Orele deja plasate se trag în altă celulă ca să le muți sau se șterg cu ×. " +
+                "Pioneza din stânga sus fixează ora HARD: generarea o lasă exact unde e, " +
+                "iar ștergerea cere confirmare.",
                 "Click a post-it then click an empty cell to place it — or drag it onto a cell. " +
-                "Lessons already on the board can be dragged to another cell to move them, or removed with ×."),
+                "Lessons already on the board can be dragged to another cell to move them, or removed with ×. " +
+                "The pin in the top-left corner hard-pins the hour: a run leaves it exactly where it is, " +
+                "and deleting it asks first."),
             ["schedule.boardHelpClass"] = (
                 "Fiecare post-it este o materie a clasei, cu profesorul care o predă și orele rămase. " +
                 "Dă clic pe unul, apoi pe o celulă liberă ca să-l plasezi — sau trage-l pe o celulă. " +
-                "Orele deja plasate se trag în altă celulă ca să le muți sau se șterg cu ×.",
+                "Orele deja plasate se trag în altă celulă ca să le muți sau se șterg cu ×. " +
+                "Pioneza din stânga sus fixează ora HARD: generarea o lasă exact unde e, " +
+                "iar ștergerea cere confirmare.",
                 "Each post-it is one of the class's subjects, with the teacher who takes it and the " +
                 "hours left. Click one, then click an empty cell to place it — or drag it onto a cell. " +
-                "Lessons already on the board can be dragged to another cell to move them, or removed with ×."),
+                "Lessons already on the board can be dragged to another cell to move them, or removed with ×. " +
+                "The pin in the top-left corner hard-pins the hour: a run leaves it exactly where it is, " +
+                "and deleting it asks first."),
             ["schedule.hoursLeft"] = ("ore rămase", "hours left"),
             ["schedule.removeSlot"] = ("șterge", "remove"),
             ["schedule.moveSlot"] = (
@@ -456,6 +474,32 @@ namespace ScheduleMaker.Web.Services
                 "pentru acest profesor. Orele blocate sunt respectate la generare.",
                 "Click an empty cell with no post-it selected to block that hour for this teacher. " +
                 "Blocked hours are honoured by the solver."),
+            // ---- Hard pins ----
+            // The pushpin in a tile's top-left corner. On a lesson it is a promise about the cell —
+            // the next generation keeps that hour exactly there; on a blocked hour it only guards the
+            // block against a stray click, since a block is HARD either way.
+            ["pin.pinSlot"] = (
+                "Fixează ora HARD: generarea o va păstra exact aici.",
+                "Hard-pin this hour: a run will keep it exactly here."),
+            ["pin.unpinSlot"] = (
+                "Ora e fixată HARD. Dă clic ca să o eliberezi — generarea o va putea muta.",
+                "This hour is hard-pinned. Click to release it, and a run may move it again."),
+            ["pin.pinBlock"] = (
+                "Fixează blocajul, ca să nu poată fi ridicat dintr-un clic. Ora e blocată oricum.",
+                "Pin this block so it cannot be lifted with one click. The hour is blocked either way."),
+            ["pin.unpinBlock"] = (
+                "Blocajul e fixat. Dă clic ca să-l eliberezi — ora rămâne blocată.",
+                "This block is pinned. Click to release the pin; the hour stays blocked."),
+            ["pin.confirmSlot"] = (
+                "Ora e fixată HARD. O ștergi oricum?",
+                "This hour is hard-pinned. Delete it anyway?"),
+            ["pin.confirmBlock"] = (
+                "Blocajul e fixat. Îl ridici oricum?",
+                "This block is pinned. Lift it anyway?"),
+            ["pin.deleteAnyway"] = ("Șterge", "Delete"),
+            ["pin.unblockAnyway"] = ("Deblochează", "Unblock"),
+            ["pin.pinnedBadge"] = ("fixat HARD", "hard-pinned"),
+
             ["block.hintClass"] = (
                 "Dă clic pe o celulă liberă, fără niciun post-it selectat, ca să blochezi ora " +
                 "pentru această clasă. Orele blocate sunt respectate la generare.",

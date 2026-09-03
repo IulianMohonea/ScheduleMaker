@@ -76,6 +76,31 @@ public class ScheduleStateServiceTests : IDisposable
         _host.Data.Data.ClassSubjects.Single(assignment =>
             assignment.Class.Name == className && assignment.Subject.Name == subjectName);
 
+    /// <summary>
+    /// A lesson the way <c>OrToolsSolutionReader</c> makes one: no id of its own, and no pin. Every
+    /// generated slot on a board therefore carries the same <c>Id</c> 0, which is why nothing in the
+    /// editor may address one by id.
+    /// </summary>
+    private TimeSlot AddGeneratedSlot(
+        string className, string subjectName, DayOfWeek day, int period, string classroom)
+    {
+        var assignment = Assignment(className, subjectName);
+        var slot = new TimeSlot
+        {
+            Id = 0,
+            ClassId = assignment.ClassId,
+            Class = assignment.Class,
+            ClassSubjectId = assignment.Id,
+            ClassSubject = assignment,
+            Day = day,
+            Hour = period,
+            Classroom = classroom,
+        };
+
+        _host.State.Current!.TimeSlots.Add(slot);
+        return slot;
+    }
+
     private void PlaceFirstHour(string className, string subjectName, DayOfWeek day)
     {
         var settings = _host.Data.Settings;
@@ -154,7 +179,7 @@ public class ScheduleStateServiceTests : IDisposable
 
         var settings = _host.Data.Settings;
         var moved = _host.State.Current!.TimeSlots.Single(slot => slot.Day == DayOfWeek.Tuesday);
-        var refused = _host.State.MoveSlot(moved.Id, DayOfWeek.Monday, settings.StartingHour, settings);
+        var refused = _host.State.MoveSlot(moved, DayOfWeek.Monday, settings.StartingHour, settings);
 
         Assert.False(refused.Ok);
         Assert.Equal("place.err.classroomBusy", refused.Error);
@@ -170,53 +195,217 @@ public class ScheduleStateServiceTests : IDisposable
 
         var settings = _host.Data.Settings;
         var slot = _host.State.Current!.TimeSlots.Single();
-        var moved = _host.State.MoveSlot(slot.Id, DayOfWeek.Monday, settings.StartingHour + 2, settings);
+        var moved = _host.State.MoveSlot(slot, DayOfWeek.Monday, settings.StartingHour + 2, settings);
 
         Assert.True(moved.Ok, moved.Error);
         Assert.Equal(2, slot.Hour);
     }
 
-    // --- Hand-placed vs generated: the id is the line between them ---------------------------
-    // ScheduleGenerationService pins hand-placed lessons only (a generated slot carries Id 0), so
-    // that a regeneration is free to move what it produced — and cannot have a stale timetable
-    // override the shifts. These two tests pin down the marker that distinguishes them.
+    // --- Hard pins: which hours the next run must leave alone --------------------------------
+    // ScheduleGenerationService reads TimeSlot.HardPinned to tell a promise about a cell from an
+    // hour that merely happens to sit there: an unpinned hour a regeneration is free to move (and to
+    // release once a later rule has made it illegal), a pinned one it must keep.
+    //
+    // NOTHING PINS BY ITSELF. The flag is only ever set by SetHardPinned, behind the pushpin on the
+    // tile, because a hard pin is a promise and most hand-placed hours are a first draft. Both the
+    // original `Id != 0` marker and the first cut of this flag pinned on placement, which made every
+    // hour anybody dropped a cell the next run could not move.
 
     [Fact]
-    public async Task AHandPlacedLessonGetsAnIdSoItCountsAsAPin()
+    public async Task PlacingAnHourByHandDoesNotPinIt()
     {
         await ImportVisitedLabWorkbookAsync();
         PlaceFirstHour("9A", "MAT", DayOfWeek.Monday);
 
-        Assert.NotEqual(0, _host.State.Current!.TimeSlots.Single().Id);
+        Assert.False(_host.State.Current!.TimeSlots.Single().HardPinned);
     }
 
     [Fact]
-    public async Task MovingAGeneratedLessonMakesItHandPlaced()
+    public async Task MovingALessonNeitherPinsNorReleasesIt()
     {
         await ImportVisitedLabWorkbookAsync();
         var settings = _host.Data.Settings;
-        var schedule = _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+        var generated = AddGeneratedSlot("9A", "MAT", DayOfWeek.Monday, 0, "12");
 
-        // What the solution reader produces: a slot with no id of its own.
+        var moved = _host.State.MoveSlot(generated, DayOfWeek.Tuesday, settings.StartingHour, settings);
+
+        Assert.True(moved.Ok, moved.Error);
+        var slot = Assert.Single(_host.State.Current!.TimeSlots);
+        Assert.Equal(DayOfWeek.Tuesday, slot.Day);
+        Assert.False(slot.HardPinned);
+    }
+
+    [Fact]
+    public async Task APinTravelsWithTheHourItIsOn()
+    {
+        // You moved the promise, you did not withdraw it: dragging a pinned hour to another cell
+        // pins the cell it lands in.
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        PlaceFirstHour("9A", "MAT", DayOfWeek.Monday);
+        var slot = _host.State.Current!.TimeSlots.Single();
+        _host.State.SetHardPinned(slot, true);
+
+        var moved = _host.State.MoveSlot(slot, DayOfWeek.Tuesday, settings.StartingHour + 2, settings);
+
+        Assert.True(moved.Ok, moved.Error);
+        Assert.Equal(DayOfWeek.Tuesday, slot.Day);
+        Assert.True(slot.HardPinned);
+    }
+
+    [Fact]
+    public async Task APinCanBeSetAndLiftedWithoutMovingTheHour()
+    {
+        // The whole reason for a flag rather than an id: any hour on the board can be promised or
+        // released, whoever put it there, without it leaving the cell it is in.
+        await ImportVisitedLabWorkbookAsync();
+        PlaceFirstHour("9A", "MAT", DayOfWeek.Monday);
+        var placed = _host.State.Current!.TimeSlots.Single();
+
+        _host.State.SetHardPinned(placed, true);
+        Assert.True(placed.HardPinned);
+
+        _host.State.SetHardPinned(placed, false);
+        Assert.False(placed.HardPinned);
+
+        Assert.Equal(DayOfWeek.Monday, placed.Day);
+        Assert.Equal(0, placed.Hour);
+    }
+
+    [Fact]
+    public async Task APinSurvivesBeingReloadedFromTheProfile()
+    {
+        // The flag rides in the run state's JSON blob, so it needs no schema change - but it does
+        // need to be in the two mappers, or it would live only as long as the page.
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+        var pinned = AddGeneratedSlot("9A", "MAT", DayOfWeek.Monday, 0, "12");
+        AddGeneratedSlot("9A", "MAT", DayOfWeek.Tuesday, 0, "12");
+        _host.State.SetHardPinned(pinned, true);
+
+        _host.State.ReloadFromActiveProfile();
+
+        Assert.Equal(
+            new[] { true, false },
+            _host.State.Current!.TimeSlots.Select(slot => slot.HardPinned));
+    }
+
+    [Fact]
+    public async Task AnHourThatIsNotOnTheBoardCannotBePinned()
+    {
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
         var assignment = Assignment("9A", "MAT");
-        schedule.TimeSlots.Add(new TimeSlot
+        var strayer = new TimeSlot
         {
-            Id = 0,
             ClassId = assignment.ClassId,
             Class = assignment.Class,
             ClassSubjectId = assignment.Id,
             ClassSubject = assignment,
             Day = DayOfWeek.Monday,
             Hour = 0,
-            Classroom = "12",
-        });
+        };
 
-        var moved = _host.State.MoveSlot(0, DayOfWeek.Tuesday, settings.StartingHour, settings);
+        _host.State.SetHardPinned(strayer, true);
+
+        Assert.False(strayer.HardPinned);
+        Assert.Empty(_host.State.Current!.TimeSlots);
+    }
+
+    [Fact]
+    public void ThePinTileHasBothLanguages()
+    {
+        // The page renders these; a typo would surface to the user as the raw key.
+        foreach (string key in new[]
+        {
+            "pin.pinSlot", "pin.unpinSlot", "pin.pinBlock", "pin.unpinBlock",
+            "pin.confirmSlot", "pin.confirmBlock", "pin.deleteAnyway", "pin.unblockAnyway",
+        })
+        {
+            Assert.True(UiStrings.Has(key), key);
+            Assert.NotEqual(
+                UiStrings.Get(key, UiLanguage.Romanian),
+                UiStrings.Get(key, UiLanguage.English));
+        }
+    }
+
+    // --- ...which is why the editor may not address a lesson by its id -------------------------
+    // Every generated lesson carries Id 0, so an id is not an address on a generated timetable: it
+    // names all of them at once. Removing by id emptied the board, moving by id moved whichever one
+    // came first, and excusing "the slot being moved" from the busy checks by id excused the lot.
+
+    [Fact]
+    public async Task RemovingOneGeneratedLessonLeavesTheOthersOnTheBoard()
+    {
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+
+        var monday = AddGeneratedSlot("9A", "MAT", DayOfWeek.Monday, 0, "12");
+        var tuesday = AddGeneratedSlot("9A", "MAT", DayOfWeek.Tuesday, 0, "12");
+        var wednesday = AddGeneratedSlot("9B", "MAT", DayOfWeek.Wednesday, 0, "13");
+
+        _host.State.RemoveSlot(tuesday);
+
+        Assert.Equal(new[] { monday, wednesday }, _host.State.Current!.TimeSlots);
+    }
+
+    [Fact]
+    public async Task MovingOneGeneratedLessonLeavesTheOthersWhereTheyAre()
+    {
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+
+        var monday = AddGeneratedSlot("9A", "MAT", DayOfWeek.Monday, 0, "12");
+        var tuesday = AddGeneratedSlot("9A", "MAT", DayOfWeek.Tuesday, 0, "12");
+
+        var moved = _host.State.MoveSlot(tuesday, DayOfWeek.Friday, settings.StartingHour, settings);
 
         Assert.True(moved.Ok, moved.Error);
-        var slot = Assert.Single(_host.State.Current!.TimeSlots);
-        Assert.Equal(DayOfWeek.Tuesday, slot.Day);
-        Assert.NotEqual(0, slot.Id);
+        Assert.Equal(DayOfWeek.Friday, tuesday.Day);
+        Assert.Equal(DayOfWeek.Monday, monday.Day);
+        Assert.Equal(0, monday.Id);
+    }
+
+    [Fact]
+    public async Task MovingAGeneratedLessonIsStillCheckedAgainstTheOtherGeneratedOnes()
+    {
+        // Only the lesson being moved is excused from the busy checks. By id, every generated lesson
+        // was — so this move landed 9B in a lab 9A was already holding.
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+
+        AddGeneratedSlot("9A", "BIO", DayOfWeek.Monday, 0, "L1");
+        var visiting = AddGeneratedSlot("9B", "BIO", DayOfWeek.Tuesday, 0, "L1");
+
+        var refused = _host.State.MoveSlot(visiting, DayOfWeek.Monday, settings.StartingHour, settings);
+
+        Assert.False(refused.Ok);
+        Assert.Equal("place.err.classroomBusy", refused.Error);
+        Assert.Equal(new[] { "L1", "9A" }, refused.ErrorArgs);
+        Assert.Equal(DayOfWeek.Tuesday, visiting.Day);
+    }
+
+    [Fact]
+    public async Task ALessonThatIsNotOnTheBoardCannotBeMoved()
+    {
+        await ImportVisitedLabWorkbookAsync();
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "generated");
+
+        var onTheBoard = AddGeneratedSlot("9A", "MAT", DayOfWeek.Monday, 0, "12");
+        _host.State.RemoveSlot(onTheBoard);
+
+        var refused = _host.State.MoveSlot(onTheBoard, DayOfWeek.Tuesday, settings.StartingHour, settings);
+
+        Assert.False(refused.Ok);
+        Assert.Equal("place.err.noSchedule", refused.Error);
+        Assert.Empty(_host.State.Current!.TimeSlots);
     }
 
     [Fact]
@@ -309,7 +498,7 @@ public class ScheduleStateServiceTests : IDisposable
         _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "labC");
 
         var slot = _host.State.Current!.TimeSlots.Single();
-        var moved = _host.State.MoveSlot(slot.Id, DayOfWeek.Tuesday, settings.StartingHour, settings);
+        var moved = _host.State.MoveSlot(slot, DayOfWeek.Tuesday, settings.StartingHour, settings);
 
         Assert.True(moved.Ok, moved.Error);
         Assert.Equal("labC", slot.Classroom);
@@ -328,7 +517,7 @@ public class ScheduleStateServiceTests : IDisposable
         PlaceFirstHour("9B", "BIO", DayOfWeek.Monday);
 
         var slot = _host.State.Current!.TimeSlots.Single(timeSlot => timeSlot.Day == DayOfWeek.Tuesday);
-        var moved = _host.State.MoveSlot(slot.Id, DayOfWeek.Monday, settings.StartingHour, settings);
+        var moved = _host.State.MoveSlot(slot, DayOfWeek.Monday, settings.StartingHour, settings);
 
         Assert.True(moved.Ok, moved.Error);
         Assert.Equal("12", slot.Classroom);
@@ -345,7 +534,7 @@ public class ScheduleStateServiceTests : IDisposable
         _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "12");
 
         var slot = _host.State.Current!.TimeSlots.Single();
-        var changed = _host.State.SetSlotRoom(slot.Id, "labC", settings);
+        var changed = _host.State.SetSlotRoom(slot, "labC", settings);
 
         Assert.True(changed.Ok, changed.Error);
         Assert.Equal("labC", slot.Classroom);
@@ -362,7 +551,7 @@ public class ScheduleStateServiceTests : IDisposable
         _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "12");
 
         var slot = _host.State.Current!.TimeSlots.Single(timeSlot => timeSlot.ClassSubject.Subject.Name == "CHI");
-        var refused = _host.State.SetSlotRoom(slot.Id, "labC", settings);
+        var refused = _host.State.SetSlotRoom(slot, "labC", settings);
 
         Assert.False(refused.Ok);
         Assert.Equal("place.err.classroomBusy", refused.Error);

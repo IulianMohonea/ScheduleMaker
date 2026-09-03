@@ -85,6 +85,42 @@
     // invites a click that cannot do anything.
     Func<string, RenderFragment> roomLabel = room =>
         @<span class="pi-room pi-room-one" draggable="false" title="@Prefs.T("schedule.roomOnly")">@room</span>;
+
+    // The pushpin, drawn rather than typed: a pushpin character comes out of the font in its own
+    // colour and its own size, so it would follow neither the theme's ink nor the × it sits level
+    // with. Three plain shapes - head, collar, needle - still read as a thumbtack at the 13px a
+    // tile's corner has room for. It takes its colour from the button around it (currentColor).
+    RenderFragment pinGlyph =
+        @<svg class="pi-pin-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <circle cx="8" cy="4.3" r="3.3" />
+            <rect x="4.4" y="7.1" width="7.2" height="1.8" rx="0.9" />
+            <rect x="7.2" y="8.9" width="1.6" height="6.1" rx="0.8" />
+        </svg>;
+
+    // The pin toggle, in the top-left corner of a tile - the mirror of the x in the top-right, and
+    // the only place the HardPinned flag is set or read by a person. Clicks must not bubble: the
+    // tile's own handler would read them as a drag target and the cell's as another cell click.
+    Func<bool, string, Action, RenderFragment> pinButton = (pinned, tip, toggle) =>
+        @<button type="button" class="pi-pin @(pinned ? "on" : "")" draggable="false"
+                 aria-pressed="@(pinned ? "true" : "false")" title="@tip"
+                 @onclick="toggle" @onclick:stopPropagation="true">
+            @pinGlyph
+        </button>;
+
+    // "You pinned this - delete it anyway?", rendered into the cell that asked, the way the block
+    // form is. It sits on the cell rather than inside the tile because a tile clips its overflow.
+    Func<string, string, Action, RenderFragment> pinnedConfirm = (message, goAhead, confirm) =>
+        @<div class="pin-confirm" @onclick:stopPropagation="true">
+            <div class="pin-confirm-text">@message</div>
+            <div class="block-actions">
+                <button class="danger" @onclick="confirm" @onclick:stopPropagation="true">
+                    @goAhead
+                </button>
+                <button class="secondary" @onclick="ClearError" @onclick:stopPropagation="true">
+                    @Prefs.T("block.cancel")
+                </button>
+            </div>
+        </div>;
 }
 
 <div class="panel-row">
@@ -323,13 +359,17 @@
                                     @foreach (var slot in placed)
                                     {
                                         var slotRooms = RoomOptions(slot.ClassSubject);
-                                        <div class="postit placed @(slotRooms.Count > 0 ? "has-room" : "") @(_dragSlotId == slot.Id ? "dragging" : "")"
+                                        <div class="postit placed @(slotRooms.Count > 0 ? "has-room" : "") @(ReferenceEquals(_dragSlot, slot) ? "dragging" : "")"
                                              draggable="true"
                                              style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
                                              title="@Prefs.T("schedule.moveSlot")"
-                                             @ondragstart="() => OnSlotDragStart(slot.Id)"
+                                             @ondragstart="() => OnSlotDragStart(slot)"
                                              @ondragend="OnDragEnd">
-                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                            @pinButton(
+                                                slot.HardPinned,
+                                                Prefs.T(slot.HardPinned ? "pin.unpinSlot" : "pin.pinSlot"),
+                                                () => ToggleSlotPin(slot))
+                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-main">@slot.Class.Name</div>
                                             @if (slotRooms.Count > 1)
                                             {
@@ -347,13 +387,33 @@
                                         @* The × lifts the whole restriction covering this hour, so its
                                            tooltip names the range that will go, not just this cell. *@
                                         <div class="postit blocked">
+                                            @pinButton(
+                                                block.HardPinned,
+                                                Prefs.T(block.HardPinned ? "pin.unpinBlock" : "pin.pinBlock"),
+                                                () => ToggleBlockPin(day, hour))
                                             <button class="pi-remove" draggable="false"
-                                                    @onclick="() => UnblockTeacherHour(editTeacher.Id, day, hour)"
+                                                    @onclick="() => Unblock(day, hour, force: false)"
                                                     @onclick:stopPropagation="true"
                                                     title="@Prefs.T("block.unblockRange", Prefs.Day(block.Day), RestrictionRangeText(block))">×</button>
                                             <div class="pi-main">@Prefs.T("block.badge")</div>
                                             <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
                                         </div>
+                                    }
+                                    @* Both prompts belong to the cell, not the tile: a tile clips
+                                       what overflows it, and one cell holds at most one of them. *@
+                                    @if (PendingRemoval(placed) is { } pinnedSlot)
+                                    {
+                                        @pinnedConfirm(
+                                            Prefs.T("pin.confirmSlot"),
+                                            Prefs.T("pin.deleteAnyway"),
+                                            () => ConfirmRemoveSlot(pinnedSlot))
+                                    }
+                                    @if (IsUnblockConfirmOpen(day, hour))
+                                    {
+                                        @pinnedConfirm(
+                                            Prefs.T("pin.confirmBlock"),
+                                            Prefs.T("pin.unblockAnyway"),
+                                            () => Unblock(day, hour, force: true))
                                     }
                                     @if (IsBlockEditorOpen(day, hour))
                                     {
@@ -460,13 +520,17 @@ else if (editClass is not null)
                                     @foreach (var slot in placed)
                                     {
                                         var slotRooms = RoomOptions(slot.ClassSubject);
-                                        <div class="postit for-class placed @(slotRooms.Count > 0 ? "has-room" : "") @(_dragSlotId == slot.Id ? "dragging" : "")"
+                                        <div class="postit for-class placed @(slotRooms.Count > 0 ? "has-room" : "") @(ReferenceEquals(_dragSlot, slot) ? "dragging" : "")"
                                              draggable="true"
                                              style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
                                              title="@Prefs.T("schedule.moveSlot")"
-                                             @ondragstart="() => OnSlotDragStart(slot.Id)"
+                                             @ondragstart="() => OnSlotDragStart(slot)"
                                              @ondragend="OnDragEnd">
-                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                            @pinButton(
+                                                slot.HardPinned,
+                                                Prefs.T(slot.HardPinned ? "pin.unpinSlot" : "pin.pinSlot"),
+                                                () => ToggleSlotPin(slot))
+                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-main">@slot.ClassSubject.Subject.Name</div>
                                             @if (slotRooms.Count > 1)
                                             {
@@ -482,13 +546,33 @@ else if (editClass is not null)
                                     @if (block is not null)
                                     {
                                         <div class="postit for-class blocked">
+                                            @pinButton(
+                                                block.HardPinned,
+                                                Prefs.T(block.HardPinned ? "pin.unpinBlock" : "pin.pinBlock"),
+                                                () => ToggleBlockPin(day, hour))
                                             <button class="pi-remove" draggable="false"
-                                                    @onclick="() => UnblockClassPeriod(editClass, day, hour)"
+                                                    @onclick="() => Unblock(day, hour, force: false)"
                                                     @onclick:stopPropagation="true"
                                                     title="@Prefs.T("block.unblock")">×</button>
                                             <div class="pi-main">@Prefs.T("block.badge")</div>
                                             <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
                                         </div>
+                                    }
+                                    @* Both prompts belong to the cell, not the tile: a tile clips
+                                       what overflows it, and one cell holds at most one of them. *@
+                                    @if (PendingRemoval(placed) is { } pinnedSlot)
+                                    {
+                                        @pinnedConfirm(
+                                            Prefs.T("pin.confirmSlot"),
+                                            Prefs.T("pin.deleteAnyway"),
+                                            () => ConfirmRemoveSlot(pinnedSlot))
+                                    }
+                                    @if (IsUnblockConfirmOpen(day, hour))
+                                    {
+                                        @pinnedConfirm(
+                                            Prefs.T("pin.confirmBlock"),
+                                            Prefs.T("pin.unblockAnyway"),
+                                            () => Unblock(day, hour, force: true))
                                     }
                                     @if (IsBlockEditorOpen(day, hour))
                                     {
@@ -665,7 +749,8 @@ else
     private string _editClassKey = string.Empty;
     private int? _dragClassSubjectId;
     // A lesson already on the board, being dragged to another cell (a move, not a new placement).
-    private int? _dragSlotId;
+    // The slot itself, not its id: every generated lesson carries Id 0, so an id names all of them.
+    private TimeSlot? _dragSlot;
     private int? _selectedClassSubjectId;
 
     // Which of its rooms the next hour of an assignment goes in, per assignment id; absent = auto
@@ -687,6 +772,13 @@ else
     // Which of the two kinds the form will write. Sticky across cells on purpose: someone marking a
     // morning of meetings should not have to pick "show" again for each hour.
     private BlockedHourDisplay _blockDisplay = BlockedHourDisplay.NoShow;
+
+    // What a × on a hard-pinned tile is waiting to be told: the lesson it would delete, or the cell
+    // whose block it would lift. Only one is ever pending, and ClearError drops both — so a click
+    // anywhere else on the page is the "no" answer, exactly as it is for the block form.
+    private TimeSlot? _confirmRemoveSlot;
+    private DayOfWeek? _confirmUnblockDay;
+    private int? _confirmUnblockHour;
 
     // Snapshots panel starts folded so the grid begins higher up the page; see the markup.
     private bool _snapshotsOpen;
@@ -711,7 +803,7 @@ else
     /// picked for it, so a cell whose other room is free still shades red — the shading has to
     /// answer for the placement that is actually going to happen.
     /// </summary>
-    private sealed record Pending(ClassSubject? Subject, int? IgnoreSlotId, string? Room);
+    private sealed record Pending(ClassSubject? Subject, TimeSlot? IgnoreSlot, string? Room);
 
     private SchoolSettings ActiveSettings => ScheduleState.Settings ?? DataService.Settings;
 
@@ -920,17 +1012,17 @@ else
     private void OnDragStart(int classSubjectId)
     {
         ClearError();
-        _dragSlotId = null;
+        _dragSlot = null;
         _dragClassSubjectId = classSubjectId;
     }
 
     // Dragging a lesson that is already on the board moves it. The palette isn't involved, so hours
     // left never changes — which is why this is a move and not a remove plus a fresh placement.
-    private void OnSlotDragStart(int timeSlotId)
+    private void OnSlotDragStart(TimeSlot slot)
     {
         ClearError();
         _dragClassSubjectId = null;
-        _dragSlotId = timeSlotId;
+        _dragSlot = slot;
     }
 
     // Fires whether the drag was dropped, cancelled, or released outside the grid, so the red
@@ -938,19 +1030,18 @@ else
     private void OnDragEnd()
     {
         _dragClassSubjectId = null;
-        _dragSlotId = null;
+        _dragSlot = null;
     }
 
     // What the cells are shading against. A drag wins over a selection: while one is in flight it is
     // the post-it the user is actually aiming.
     private Pending PendingPlacement()
     {
-        if (_dragSlotId is not null)
+        if (_dragSlot is not null)
         {
             // A move keeps its room only if that room is free at the new cell and otherwise takes
             // another free one, so "any room free" is exactly what it will be judged by.
-            var slot = ScheduleState.Current?.TimeSlots.FirstOrDefault(ts => ts.Id == _dragSlotId);
-            return new Pending(slot?.ClassSubject, _dragSlotId, null);
+            return new Pending(_dragSlot.ClassSubject, _dragSlot, null);
         }
 
         int? pendingId = _dragClassSubjectId ?? _selectedClassSubjectId;
@@ -967,7 +1058,7 @@ else
     private bool IsRefused(Pending pending, DayOfWeek day, int clockHour) =>
         pending.Subject is not null
         && !ScheduleState.CanPlace(
-            pending.Subject, day, clockHour, ActiveSettings, pending.IgnoreSlotId, pending.Room).Ok;
+            pending.Subject, day, clockHour, ActiveSettings, pending.IgnoreSlot, pending.Room).Ok;
 
     // ---- Room choice ----
     // An assignment whose Sali entry names several rooms ("36, labC") is taught in ONE of them per
@@ -1005,7 +1096,7 @@ else
             return;
         }
 
-        var (ok, error, errorArgs) = ScheduleState.SetSlotRoom(slot.Id, room, ActiveSettings);
+        var (ok, error, errorArgs) = ScheduleState.SetSlotRoom(slot, room, ActiveSettings);
         if (!ok)
         {
             SetCellError(slot.Day, ClockHour(slot), Prefs.TOrSelf(error, errorArgs));
@@ -1025,6 +1116,14 @@ else
         _errorDay = null;
         _errorHour = null;
         CloseBlockEditor();
+        ClosePinConfirm();
+    }
+
+    private void ClosePinConfirm()
+    {
+        _confirmRemoveSlot = null;
+        _confirmUnblockDay = null;
+        _confirmUnblockHour = null;
     }
 
     private void SetCellError(DayOfWeek day, int hour, string? message)
@@ -1036,13 +1135,13 @@ else
 
     private void OnDrop(DayOfWeek day, int clockHour)
     {
-        var draggedSlotId = _dragSlotId;
+        var draggedSlot = _dragSlot;
         var draggedId = _dragClassSubjectId;
         OnDragEnd();
 
-        if (draggedSlotId is not null)
+        if (draggedSlot is not null)
         {
-            MoveSlot(draggedSlotId.Value, day, clockHour);
+            MoveSlot(draggedSlot, day, clockHour);
             return;
         }
 
@@ -1121,20 +1220,88 @@ else
 
     // Dropping a placed lesson on another cell. Refused moves leave the lesson where it was and
     // report why in the cell that turned it down, exactly like a refused placement.
-    private void MoveSlot(int timeSlotId, DayOfWeek day, int clockHour)
+    private void MoveSlot(TimeSlot slot, DayOfWeek day, int clockHour)
     {
         ClearError();
-        var (ok, error, errorArgs) = ScheduleState.MoveSlot(timeSlotId, day, clockHour, ActiveSettings);
+        var (ok, error, errorArgs) = ScheduleState.MoveSlot(slot, day, clockHour, ActiveSettings);
         if (!ok)
         {
             SetCellError(day, clockHour, Prefs.TOrSelf(error, errorArgs));
         }
     }
 
-    private void RemoveSlot(int timeSlotId)
+    // ---- Hard pins ----
+    // A hard pin is a promise about one cell: the next generation keeps that hour exactly where it
+    // is, whether or not the rest of the board is kept with it (see
+    // ScheduleGenerationService.BuildBoardPins).
+    //
+    // The pushpin in the tile's corner is the ONLY thing that sets it — nothing pins by itself, not
+    // placing an hour and not dragging one. That is the point of a flag rather than the old "the id
+    // is non-zero" marker: a promise is a deliberate gesture, most hand-placed hours are a first
+    // draft, and an hour the solver got right can be promised just as an hour a person placed can be
+    // released. A move carries whatever pin the hour already had to its new cell.
+    //
+    // On a BLOCKED hour the pin means less, deliberately: a block is HARD whatever it says, so all
+    // the pin buys there is that the × asks before undoing a decision somebody meant.
+
+    private void ToggleSlotPin(TimeSlot slot)
     {
         ClearError();
-        ScheduleState.RemoveSlot(timeSlotId);
+        ScheduleState.SetHardPinned(slot, !slot.HardPinned);
+    }
+
+    // Which entity the pin lands on is decided by the open board, the same dispatch ConfirmBlock and
+    // Unblock use. A teacher restriction spanning several hours is pinned whole, the way the × lifts
+    // it whole.
+    private void ToggleBlockPin(DayOfWeek day, int clockHour)
+    {
+        var teacher = EditTeacher();
+        var classEntity = EditClass();
+        ClearError();
+
+        if (teacher is not null && TeacherBlockAt(teacher, day, clockHour) is { } restriction)
+        {
+            DataService.SetTeacherBlockPin(teacher.Id, day, clockHour, !restriction.HardPinned);
+        }
+        else if (classEntity is not null && ClassBlockAt(classEntity, day, clockHour) is { } block)
+        {
+            DataService.SetClassBlockPin(
+                classEntity.Id,
+                day,
+                clockHour - ActiveSettings.GetStartingHour(classEntity),
+                !block.HardPinned);
+        }
+    }
+
+    /// <summary>
+    /// The lesson of this cell whose deletion is waiting to be confirmed, if it is one of them. The
+    /// slot itself, not its id: every generated lesson carries <c>Id</c> 0.
+    /// </summary>
+    private TimeSlot? PendingRemoval(List<TimeSlot> cellSlots) =>
+        _confirmRemoveSlot is { } pending && cellSlots.Contains(pending) ? pending : null;
+
+    private bool IsUnblockConfirmOpen(DayOfWeek day, int clockHour) =>
+        _confirmUnblockDay == day && _confirmUnblockHour == clockHour;
+
+    private void RemoveSlot(TimeSlot slot)
+    {
+        bool pinned = slot.HardPinned;
+        ClearError();
+
+        if (pinned)
+        {
+            // Somebody promised this cell, so one stray click on the × does not take it back.
+            _confirmRemoveSlot = slot;
+            return;
+        }
+
+        ScheduleState.RemoveSlot(slot);
+    }
+
+    private void ConfirmRemoveSlot(TimeSlot slot)
+    {
+        ClearError();
+        ScheduleState.RemoveSlot(slot);
     }
 
     // ---- Blocked hours ----
@@ -1227,17 +1394,42 @@ else
         CloseBlockEditor();
     }
 
-    private void UnblockTeacherHour(int teacherId, DayOfWeek day, int clockHour)
+    /// <summary>
+    /// The × on a block tile. Which entity it lifts is decided by the open board, the same dispatch
+    /// <see cref="ConfirmBlock"/> does — a teacher restriction spanning several hours goes whole, and
+    /// the tile's tooltip names the range so that is never a surprise.
+    /// </summary>
+    /// <param name="force">
+    /// False from the × itself: a pinned block puts the confirmation up instead of going. True from
+    /// that confirmation's Delete button, which is the same call answered.
+    /// </param>
+    private void Unblock(DayOfWeek day, int clockHour, bool force)
     {
-        ClearError();
-        DataService.UnblockTeacherHour(teacherId, day, clockHour);
-    }
+        var teacher = EditTeacher();
+        var classEntity = EditClass();
 
-    private void UnblockClassPeriod(Class classEntity, DayOfWeek day, int clockHour)
-    {
+        bool pinned = teacher is not null
+            ? TeacherBlockAt(teacher, day, clockHour)?.HardPinned == true
+            : classEntity is not null && ClassBlockAt(classEntity, day, clockHour)?.HardPinned == true;
+
         ClearError();
-        DataService.UnblockClassPeriod(
-            classEntity.Id, day, clockHour - ActiveSettings.GetStartingHour(classEntity));
+
+        if (pinned && !force)
+        {
+            _confirmUnblockDay = day;
+            _confirmUnblockHour = clockHour;
+            return;
+        }
+
+        if (teacher is not null)
+        {
+            DataService.UnblockTeacherHour(teacher.Id, day, clockHour);
+        }
+        else if (classEntity is not null)
+        {
+            DataService.UnblockClassPeriod(
+                classEntity.Id, day, clockHour - ActiveSettings.GetStartingHour(classEntity));
+        }
     }
 
     /// <summary>The reason to show on a block tile, or the "none given" note in its place.</summary>

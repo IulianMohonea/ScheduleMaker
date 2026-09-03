@@ -96,5 +96,10 @@ namespace ScheduleMaker.Web.Data
         public int Day { get; set; }
         public int Hour { get; set; }
         public string? Classroom { get; set; }
+
+        // Whether the hour is a HARD pin the next run must keep — see TimeSlot.HardPinned. The run
+        // state is one JSON blob, so this needed no schema change; a state written before it existed
+        // simply deserializes to false, which is the same answer its Id 0 slots used to give.
+        public bool HardPinned { get; set; }
     }
 }
