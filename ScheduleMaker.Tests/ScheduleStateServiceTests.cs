@@ -1,4 +1,6 @@
+﻿using ProiectOrarV2.Algorithm.Classrooms;
 using ProiectOrarV2.Algorithm.Models;
+using ScheduleMaker.Web.Services;
 using Xunit;
 
 namespace ScheduleMaker.Tests;
@@ -43,6 +45,20 @@ public class ScheduleStateServiceTests : IDisposable
     private Task ImportSharedBaseRoomWorkbookAsync() => ImportAsync(
         new[] { ("9A", "MAT", "12"), ("9B", "MAT", "12") },
         new[] { ("POP ANA", "9A", "MAT", 4), ("ION DAN", "9B", "MAT", 4) });
+
+    /// <summary>
+    /// The multi-room case: 9A's chemistry is taught in the class's own room 12 <b>or</b> in labC —
+    /// one of them per hour, never both — while 9B's biology is only ever in labC. So labC is the
+    /// room the two can fight over, and room 12 is the way out of that fight.
+    /// </summary>
+    private Task ImportRoomChoiceWorkbookAsync() => ImportAsync(
+        new[] { ("9A", "CHI", "12, labC"), ("9A", "MAT", "12"), ("9B", "BIO", "labC") },
+        new[]
+        {
+            ("POP ANA", "9A", "CHI", 3),
+            ("DUMA VLAD", "9A", "MAT", 4),
+            ("ION DAN", "9B", "BIO", 2),
+        });
 
     private async Task ImportAsync(
         (string Class, string Subject, string Rooms)[] classRows,
@@ -210,5 +226,147 @@ public class ScheduleStateServiceTests : IDisposable
         PlaceFirstHour("9A", "MAT", DayOfWeek.Monday);
 
         Assert.Equal("12", _host.State.Current!.TimeSlots.Single().Classroom);
+    }
+
+    // --- Several rooms to choose from -------------------------------------------------------
+    // An assignment whose Sali entry names several rooms ("12, labC") is taught in ONE of them per
+    // hour. The solver picks for a lesson it generates and the slot carries that choice; these cover
+    // the editor's half of it — the room a person picks, and the one picked for them when they don't.
+
+    [Fact]
+    public async Task AMultiRoomLessonIsStampedWithOneRoomAndOccupiesOnlyThatOne()
+    {
+        // labC is taken, room 12 is free: the hour goes in 12 — and is stamped "12", not the whole
+        // "12, labC" list, which would have it occupying labC as well and clashing with 9B.
+        await ImportRoomChoiceWorkbookAsync();
+        PlaceFirstHour("9B", "BIO", DayOfWeek.Monday);
+        PlaceFirstHour("9A", "CHI", DayOfWeek.Monday);
+
+        var settings = _host.Data.Settings;
+        var chemistry = _host.State.Current!.TimeSlots.Single(slot => slot.ClassId == Assignment("9A", "CHI").ClassId);
+
+        Assert.Equal("12", chemistry.Classroom);
+        Assert.Equal(new[] { "12" }, ClassroomHelper.GetOccupiedRooms(chemistry));
+        // The drop the room rule allowed is a timetable the room rule accepts. It used to be both.
+        Assert.Empty(ClassroomHelper.GetRoomClashes(_host.State.Current!.TimeSlots, settings));
+    }
+
+    [Fact]
+    public async Task ARoomThatWasPickedIsTheRoomTheHourGoesIn()
+    {
+        await ImportRoomChoiceWorkbookAsync();
+
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "manual");
+        var placed = _host.State.Place(
+            Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "labC");
+
+        Assert.True(placed.Ok, placed.Error);
+        Assert.Equal("labC", _host.State.Current!.TimeSlots.Single().Classroom);
+    }
+
+    [Fact]
+    public async Task PickingARoomAnotherClassHoldsIsRefusedEvenThoughTheOtherRoomIsFree()
+    {
+        // Room 12 is free, so with no room picked this cell would take the lesson. Picking labC is
+        // the whole point: it says which room, and that room is 9B's.
+        await ImportRoomChoiceWorkbookAsync();
+        PlaceFirstHour("9B", "BIO", DayOfWeek.Monday);
+
+        var settings = _host.Data.Settings;
+        var free = _host.State.CanPlace(
+            Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings);
+        var refused = _host.State.CanPlace(
+            Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, null, "labC");
+
+        Assert.True(free.Ok, free.Error);
+        Assert.False(refused.Ok);
+        Assert.Equal("place.err.classroomBusy", refused.Error);
+        Assert.Equal(new[] { "labC", "9B" }, refused.ErrorArgs);
+    }
+
+    [Fact]
+    public async Task ARoomTheCatalogDoesNotNameForTheSubjectIsRefused()
+    {
+        await ImportRoomChoiceWorkbookAsync();
+
+        var settings = _host.Data.Settings;
+        var refused = _host.State.CanPlace(
+            Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, null, "labF");
+
+        Assert.False(refused.Ok);
+        Assert.Equal("place.err.roomUnknown", refused.Error);
+        Assert.Equal(new[] { "labF" }, refused.ErrorArgs);
+    }
+
+    [Fact]
+    public async Task MovingALessonKeepsItsRoomWhenThatRoomIsFree()
+    {
+        await ImportRoomChoiceWorkbookAsync();
+
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "manual");
+        _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "labC");
+
+        var slot = _host.State.Current!.TimeSlots.Single();
+        var moved = _host.State.MoveSlot(slot.Id, DayOfWeek.Tuesday, settings.StartingHour, settings);
+
+        Assert.True(moved.Ok, moved.Error);
+        Assert.Equal("labC", slot.Classroom);
+    }
+
+    [Fact]
+    public async Task MovingALessonIntoAnHourWhereItsRoomIsTakenSwitchesItToTheFreeOne()
+    {
+        // The cell is shaded green (one of the lesson's rooms is free), so the move has to succeed —
+        // and the lesson has to end up somewhere real: room 12, re-stamped, with labC left to 9B.
+        await ImportRoomChoiceWorkbookAsync();
+
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "manual");
+        _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Tuesday, settings.StartingHour, settings, "labC");
+        PlaceFirstHour("9B", "BIO", DayOfWeek.Monday);
+
+        var slot = _host.State.Current!.TimeSlots.Single(timeSlot => timeSlot.Day == DayOfWeek.Tuesday);
+        var moved = _host.State.MoveSlot(slot.Id, DayOfWeek.Monday, settings.StartingHour, settings);
+
+        Assert.True(moved.Ok, moved.Error);
+        Assert.Equal("12", slot.Classroom);
+        Assert.Empty(ClassroomHelper.GetRoomClashes(_host.State.Current!.TimeSlots, settings));
+    }
+
+    [Fact]
+    public async Task TheRoomOfAPlacedLessonCanBeChangedForAnotherFreeOne()
+    {
+        await ImportRoomChoiceWorkbookAsync();
+
+        var settings = _host.Data.Settings;
+        _host.State.EnsureEditable(settings, _host.Data.Data.ClassSubjects, "manual");
+        _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "12");
+
+        var slot = _host.State.Current!.TimeSlots.Single();
+        var changed = _host.State.SetSlotRoom(slot.Id, "labC", settings);
+
+        Assert.True(changed.Ok, changed.Error);
+        Assert.Equal("labC", slot.Classroom);
+        Assert.Equal("labC", ScheduleStateService.PlacedRoom(slot));
+    }
+
+    [Fact]
+    public async Task TheRoomOfAPlacedLessonCannotBeChangedIntoAHeldOne()
+    {
+        await ImportRoomChoiceWorkbookAsync();
+        PlaceFirstHour("9B", "BIO", DayOfWeek.Monday);
+
+        var settings = _host.Data.Settings;
+        _host.State.Place(Assignment("9A", "CHI"), DayOfWeek.Monday, settings.StartingHour, settings, "12");
+
+        var slot = _host.State.Current!.TimeSlots.Single(timeSlot => timeSlot.ClassSubject.Subject.Name == "CHI");
+        var refused = _host.State.SetSlotRoom(slot.Id, "labC", settings);
+
+        Assert.False(refused.Ok);
+        Assert.Equal("place.err.classroomBusy", refused.Error);
+        Assert.Equal(new[] { "labC", "9B" }, refused.ErrorArgs);
+        Assert.Equal("12", slot.Classroom);
     }
 }

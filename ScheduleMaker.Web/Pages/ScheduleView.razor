@@ -1,5 +1,6 @@
-@page "/schedule"
+﻿@page "/schedule"
 @using System.Globalization
+@using ProiectOrarV2.Algorithm.Classrooms
 @using ProiectOrarV2.Algorithm.Models
 @using ProiectOrarV2.Algorithm.Settings
 @inherits LocalizedComponentBase
@@ -40,6 +41,50 @@
                 </button>
             </div>
         </div>;
+
+    // The room an hour goes in, where the catalog names more than one for the assignment: an hour is
+    // taught in ONE of them, so somebody has to choose, and until now nobody could. "auto" is the
+    // solver's own answer - the first room that is free at the cell.
+    // Clicks must not bubble: the tile's handler would read them as selecting the post-it, and the
+    // cell's as another cell click. draggable="false" keeps the tile's drag off the control.
+    Func<ClassSubject, IReadOnlyList<string>, RenderFragment> roomPicker = (cs, rooms) =>
+        @<select class="pi-room" draggable="false" title="@Prefs.T("schedule.roomPick")"
+                 aria-label="@Prefs.T("schedule.roomPick")"
+                 @onclick:stopPropagation="true"
+                 @onchange="e => OnRoomChoice(cs.Id, e.Value as string)">
+            <option value="" selected="@(ChosenRoom(cs.Id) is null)">@Prefs.T("schedule.roomAuto")</option>
+            @foreach (var room in rooms)
+            {
+                <option value="@room" selected="@ClassroomHelper.RoomEquals(room, ChosenRoom(cs.Id))">@room</option>
+            }
+        </select>;
+
+    // The same choice for an hour already on the board, which is also how the board answers "which
+    // of its rooms is this hour in?". A lesson stamped with no single room of its own (an older
+    // saved schedule) reads as "?" until a room is picked for it.
+    Func<TimeSlot, IReadOnlyList<string>, RenderFragment> placedRoomPicker = (slot, rooms) =>
+        @<select class="pi-room" draggable="false" title="@Prefs.T("schedule.roomSlot")"
+                 aria-label="@Prefs.T("schedule.roomSlot")"
+                 @onclick:stopPropagation="true"
+                 @onchange="e => OnSlotRoom(slot, e.Value as string)">
+            @if (ScheduleStateService.PlacedRoom(slot) is null)
+            {
+                <option value="" selected="true">@Prefs.T("schedule.roomUnset")</option>
+            }
+            @foreach (var room in rooms)
+            {
+                <option value="@room"
+                        selected="@ClassroomHelper.RoomEquals(room, ScheduleStateService.PlacedRoom(slot))">@room</option>
+            }
+        </select>;
+
+    // The room of an assignment the catalog gives exactly one: nothing to choose, but still worth
+    // saying. Showing it only where there was a choice read as if the single-room lessons had no
+    // room at all — most of them are in the class's own room, which is the least surprising fact on
+    // the tile. A label, not a disabled control: no border and no caret, so "this is the room" never
+    // invites a click that cannot do anything.
+    Func<string, RenderFragment> roomLabel = room =>
+        @<span class="pi-room pi-room-one" draggable="false" title="@Prefs.T("schedule.roomOnly")">@room</span>;
 }
 
 <div class="panel-row">
@@ -200,12 +245,21 @@
             {
                 var left = HoursLeft(cs);
                 var usable = left > 0;
-                <div class="postit @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
+                var rooms = RoomOptions(cs);
+                <div class="postit @(usable ? "" : "disabled") @(rooms.Count > 0 ? "has-room" : "") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
                      draggable="@(usable ? "true" : "false")"
                      style="background:@SubjectColor(cs.SubjectId)"
                      @onclick="() => OnPostitClick(cs.Id)"
                      @ondragstart="() => OnDragStart(cs.Id)"
                      @ondragend="OnDragEnd">
+                    @if (rooms.Count > 1)
+                    {
+                        @roomPicker(cs, rooms)
+                    }
+                    else if (rooms.Count == 1)
+                    {
+                        @roomLabel(rooms[0])
+                    }
                     <div class="pi-main">@cs.Class.Name</div>
                     <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
                     <div class="pi-alt" title="@cs.Subject.Name">@cs.Subject.Name</div>
@@ -268,7 +322,8 @@
                                     @ondrop="() => OnDrop(day, hour)">
                                     @foreach (var slot in placed)
                                     {
-                                        <div class="postit placed @(_dragSlotId == slot.Id ? "dragging" : "")"
+                                        var slotRooms = RoomOptions(slot.ClassSubject);
+                                        <div class="postit placed @(slotRooms.Count > 0 ? "has-room" : "") @(_dragSlotId == slot.Id ? "dragging" : "")"
                                              draggable="true"
                                              style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
                                              title="@Prefs.T("schedule.moveSlot")"
@@ -276,6 +331,14 @@
                                              @ondragend="OnDragEnd">
                                             <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-main">@slot.Class.Name</div>
+                                            @if (slotRooms.Count > 1)
+                                            {
+                                                @placedRoomPicker(slot, slotRooms)
+                                            }
+                                            else if (slotRooms.Count == 1)
+                                            {
+                                                @roomLabel(slotRooms[0])
+                                            }
                                             <div class="pi-alt">@slot.ClassSubject.Subject.Name</div>
                                         </div>
                                     }
@@ -327,12 +390,21 @@ else if (editClass is not null)
             {
                 var left = HoursLeft(cs);
                 var usable = left > 0;
-                <div class="postit for-class @(usable ? "" : "disabled") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
+                var rooms = RoomOptions(cs);
+                <div class="postit for-class @(usable ? "" : "disabled") @(rooms.Count > 0 ? "has-room" : "") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
                      draggable="@(usable ? "true" : "false")"
                      style="background:@SubjectColor(cs.SubjectId)"
                      @onclick="() => OnPostitClick(cs.Id)"
                      @ondragstart="() => OnDragStart(cs.Id)"
                      @ondragend="OnDragEnd">
+                    @if (rooms.Count > 1)
+                    {
+                        @roomPicker(cs, rooms)
+                    }
+                    else if (rooms.Count == 1)
+                    {
+                        @roomLabel(rooms[0])
+                    }
                     <div class="pi-main" title="@cs.Subject.Name">@cs.Subject.Name</div>
                     <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
                     <div class="pi-alt" title="@cs.Teacher.Name">@cs.Teacher.Name</div>
@@ -387,7 +459,8 @@ else if (editClass is not null)
                                     @ondrop="() => OnDrop(day, hour)">
                                     @foreach (var slot in placed)
                                     {
-                                        <div class="postit for-class placed @(_dragSlotId == slot.Id ? "dragging" : "")"
+                                        var slotRooms = RoomOptions(slot.ClassSubject);
+                                        <div class="postit for-class placed @(slotRooms.Count > 0 ? "has-room" : "") @(_dragSlotId == slot.Id ? "dragging" : "")"
                                              draggable="true"
                                              style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
                                              title="@Prefs.T("schedule.moveSlot")"
@@ -395,6 +468,14 @@ else if (editClass is not null)
                                              @ondragend="OnDragEnd">
                                             <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot.Id)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
                                             <div class="pi-main">@slot.ClassSubject.Subject.Name</div>
+                                            @if (slotRooms.Count > 1)
+                                            {
+                                                @placedRoomPicker(slot, slotRooms)
+                                            }
+                                            else if (slotRooms.Count == 1)
+                                            {
+                                                @roomLabel(slotRooms[0])
+                                            }
                                             <div class="pi-alt" title="@slot.ClassSubject.Teacher.Name">@slot.ClassSubject.Teacher.Name</div>
                                         </div>
                                     }
@@ -586,6 +667,13 @@ else
     // A lesson already on the board, being dragged to another cell (a move, not a new placement).
     private int? _dragSlotId;
     private int? _selectedClassSubjectId;
+
+    // Which of its rooms the next hour of an assignment goes in, per assignment id; absent = auto
+    // (the first free one). Sticky on purpose: filling three hours of chemistry into the lab should
+    // not mean picking the lab three times. Only assignments the catalog gives several rooms are in
+    // here at all - for the rest there is nothing to choose.
+    private readonly Dictionary<int, string> _roomChoice = new();
+
     private string? _message;
     private DayOfWeek? _errorDay;
     private int? _errorHour;
@@ -619,9 +707,11 @@ else
     /// <summary>
     /// The post-it the red shading is answering for: the one under the cursor mid-drag, or the
     /// selected one when nothing is being dragged. <c>IgnoreSlotId</c> is set when a placed lesson
-    /// is being moved, so its own cell doesn't read as occupied by itself.
+    /// is being moved, so its own cell doesn't read as occupied by itself. <c>Room</c> is the room
+    /// picked for it, so a cell whose other room is free still shades red — the shading has to
+    /// answer for the placement that is actually going to happen.
     /// </summary>
-    private sealed record Pending(ClassSubject? Subject, int? IgnoreSlotId);
+    private sealed record Pending(ClassSubject? Subject, int? IgnoreSlotId, string? Room);
 
     private SchoolSettings ActiveSettings => ScheduleState.Settings ?? DataService.Settings;
 
@@ -857,24 +947,70 @@ else
     {
         if (_dragSlotId is not null)
         {
+            // A move keeps its room only if that room is free at the new cell and otherwise takes
+            // another free one, so "any room free" is exactly what it will be judged by.
             var slot = ScheduleState.Current?.TimeSlots.FirstOrDefault(ts => ts.Id == _dragSlotId);
-            return new Pending(slot?.ClassSubject, _dragSlotId);
+            return new Pending(slot?.ClassSubject, _dragSlotId, null);
         }
 
         int? pendingId = _dragClassSubjectId ?? _selectedClassSubjectId;
         if (pendingId is null)
         {
-            return new Pending(null, null);
+            return new Pending(null, null, null);
         }
 
-        return new Pending(BoardClassSubjects().FirstOrDefault(c => c.Id == pendingId), null);
+        return new Pending(
+            BoardClassSubjects().FirstOrDefault(c => c.Id == pendingId), null, ChosenRoom(pendingId.Value));
     }
 
     // Same authority the drop itself goes through, so a cell is never shaded green and then refused.
     private bool IsRefused(Pending pending, DayOfWeek day, int clockHour) =>
         pending.Subject is not null
         && !ScheduleState.CanPlace(
-            pending.Subject, day, clockHour, ActiveSettings, pending.IgnoreSlotId).Ok;
+            pending.Subject, day, clockHour, ActiveSettings, pending.IgnoreSlotId, pending.Room).Ok;
+
+    // ---- Room choice ----
+    // An assignment whose Sali entry names several rooms ("36, labC") is taught in ONE of them per
+    // hour, and which one is real data: it is what the hour occupies, so the other room stays free
+    // for another class. The solver picks for a generated lesson; these let a person pick for one
+    // placed by hand, instead of the app guessing and the tile never saying.
+
+    /// <summary>The rooms this assignment may be taught in — a picker only when there are several.</summary>
+    private static IReadOnlyList<string> RoomOptions(ClassSubject cs) =>
+        ClassroomHelper.GetOccupiedRooms(cs);
+
+    /// <summary>The room picked for an assignment's next hour, or null for "the first free one".</summary>
+    private string? ChosenRoom(int classSubjectId) =>
+        _roomChoice.TryGetValue(classSubjectId, out string? room) ? room : null;
+
+    private void OnRoomChoice(int classSubjectId, string? room)
+    {
+        ClearError();
+        if (string.IsNullOrWhiteSpace(room))
+        {
+            _roomChoice.Remove(classSubjectId);
+            return;
+        }
+
+        _roomChoice[classSubjectId] = room;
+    }
+
+    // Moving an hour into another of its rooms without moving the hour itself. Refused the same way
+    // a placement is, and reported in the cell it happened in.
+    private void OnSlotRoom(TimeSlot slot, string? room)
+    {
+        ClearError();
+        if (string.IsNullOrWhiteSpace(room))
+        {
+            return;
+        }
+
+        var (ok, error, errorArgs) = ScheduleState.SetSlotRoom(slot.Id, room, ActiveSettings);
+        if (!ok)
+        {
+            SetCellError(slot.Day, ClockHour(slot), Prefs.TOrSelf(error, errorArgs));
+        }
+    }
 
     // Selecting a post-it lets you click an empty cell to place it (alternative to dragging).
     private void OnPostitClick(int classSubjectId)
@@ -966,7 +1102,8 @@ else
 
         ScheduleState.EnsureEditable(
             ActiveSettings, DataService.Data.ClassSubjects, Prefs.T("schedule.manualLabel"));
-        var (ok, error, errorArgs) = ScheduleState.Place(cs, day, clockHour, ActiveSettings);
+        var (ok, error, errorArgs) = ScheduleState.Place(
+            cs, day, clockHour, ActiveSettings, ChosenRoom(cs.Id));
         if (!ok)
         {
             // The service reports why as a translation key plus the names to fill into it (it is

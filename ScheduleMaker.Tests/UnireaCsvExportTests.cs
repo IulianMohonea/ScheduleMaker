@@ -402,12 +402,46 @@ public class UnireaCsvExportTests
     }
 
     [Fact]
-    public void AnAssignmentNamingTwoRoomsMarksEachOfThem()
+    public void ATwoRoomAssignmentIsMarkedWithTheRoomItsHourIsActuallyIn()
     {
         var (schedule, classes) = BuildFixture();
         PinHomeRoomTo15(schedule, classes);
-        // A split taught in two rooms at once: one label per room, joined like any two lessons
-        // sharing a cell.
+        // Chemistry is taught sometimes in 5A's own room and sometimes in the lab, so the catalog
+        // names both — but one HOUR is in one of them, and the solver stamped this one with room 15.
+        // Reading the Sali list instead of the stamp marked every hour of this assignment "CHIlabC",
+        // the ones held in the class's own room included, which made the suffix noise rather than the
+        // signal it exists for: "this hour is somewhere else".
+        var chemistry = Domain.Assignment(
+            5, classes[0], Domain.Subject(5, "CHI"), Domain.Teacher(4, "DUMITRU ION"),
+            preferredClassroom: "15, labC");
+        schedule.TimeSlots.Add(Domain.Slot(11, chemistry, DayOfWeek.Monday, 1, "15"));
+
+        Assert.Equal("CHI", MorningCell(schedule, classes, "09:00"));
+    }
+
+    [Fact]
+    public void TheSameTwoRoomAssignmentSaysSoWhenItsHourIsInTheLab()
+    {
+        var (schedule, classes) = BuildFixture();
+        PinHomeRoomTo15(schedule, classes);
+        // Same catalog row, same cell, the other stamp — this is the hour the suffix exists for.
+        var chemistry = Domain.Assignment(
+            5, classes[0], Domain.Subject(5, "CHI"), Domain.Teacher(4, "DUMITRU ION"),
+            preferredClassroom: "15, labC");
+        schedule.TimeSlots.Add(Domain.Slot(11, chemistry, DayOfWeek.Monday, 1, "labC"));
+
+        Assert.Equal("CHIlabC", MorningCell(schedule, classes, "09:00"));
+    }
+
+    [Fact]
+    public void AnHourWhoseStampNamesNoSingleRoomStillListsEveryRoomItCouldBeIn()
+    {
+        var (schedule, classes) = BuildFixture();
+        PinHomeRoomTo15(schedule, classes);
+        // A schedule saved before the solver stamped one concrete room carries the whole Sali list,
+        // so which of the two this hour took is unknowable. ClassroomHelper.GetOccupiedRooms falls
+        // back to every declared room for exactly this case, and the cell names both rather than
+        // picking one and being wrong half the time.
         var french = Domain.Assignment(
             5, classes[0], Domain.Subject(5, "FR"), Domain.Teacher(4, "DUMITRU ION"),
             preferredClassroom: "14, 16");

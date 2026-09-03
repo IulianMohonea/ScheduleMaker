@@ -1,4 +1,4 @@
-/*
+﻿/*
    Every colour in this file is a token, and [data-theme="dark"] below redefines the whole set — so
    a new rule must never hardcode a hex value, or it will survive the theme switch unchanged. The
    attribute is stamped on <html> by the bootstrap script in _Host.cshtml before the first paint and
@@ -1080,6 +1080,71 @@ table.timetable.master {
 .pi-remove:hover {
     color: var(--bad);
     background: var(--bad-bg);
+}
+
+/* The room chooser, on a palette post-it whose assignment names several rooms and on a placed
+   lesson of one. Transparent so the subject colour still reads as the tile's own, in the tile's ink
+   so it follows the dark/light switch; the dropdown that opens is drawn by the browser rather than
+   painted on the tile, so its options take the ordinary surface colours instead. */
+.postit .pi-room {
+    position: absolute;
+    top: 3px;
+    left: 4px;
+    right: 4px;
+    z-index: 2;
+    height: 18px;
+    padding: 0 2px;
+    border: 1px solid var(--lesson-edge);
+    border-radius: 3px;
+    background: transparent;
+    color: var(--ink-on-lesson);
+    font-size: 0.68rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.postit .pi-room option {
+    background: var(--surface);
+    color: var(--text);
+}
+
+.postit .pi-room-one {
+    display: block;
+    border-color: transparent;
+    background: transparent;
+    cursor: inherit;
+    line-height: 18px;
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* A room strip takes the top of a PALETTE tile, so the tile grows by it rather than the name sliding
+   under it. Never on a placed lesson: that one puts its room in the free bottom-left corner instead
+   (below), and it lives in a 56px grid row — this rule sits after `.postit.placed`, so without the
+   :not() it won out on source order and stretched every roomed lesson in the timetable to 86px. */
+.postit.has-room:not(.placed) {
+    height: 86px;
+}
+
+.postit.has-room:not(.placed) .pi-main {
+    top: calc(50% + 9px);
+}
+
+/* On a placed lesson the top is the × and the name, and the bottom-left corner is free (pi-hours is
+   a palette-only line), so the room sits there beside the subject/teacher line. */
+.postit.placed .pi-room {
+    top: auto;
+    bottom: 2px;
+    right: auto;
+    max-width: 52%;
+}
+
+.postit.placed.has-room .pi-alt,
+.postit.for-class.placed.has-room .pi-alt {
+    max-width: 44%;
 }
 
 table.timetable.board .drop-cell {

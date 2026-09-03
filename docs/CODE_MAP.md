@@ -176,7 +176,7 @@ while there were two engines; the legacy search that owned that folder is gone
 | File | ~ | What it holds | Open when |
 |---|---|---|---|
 | `ScheduleExporter.cs` | 482 | Legacy 3-part workbook: `CreateOverviewSheet`, `CreateClassScheduleSheet`, `CreateTeacherScheduleSheet`, `GetSubjectColor` (unstable hash colours), `ResolveOutputFilePath` (**hardcoded root**). | legacy format |
-| `UnireaScheduleLayout.cs` | 738 | The room-centric "Orar Unirea" layout as data: `Build(schedule, classes)` → `UnireaLayoutSheet`s (`Elevi_Luni…`, `Profesori_Vineri`). Sections `// ---- Class day sheets`, `// ---- Teacher day sheets`, `// ---- Shared helpers` (`GetLessonCellText`, `GetLessonLabels` — off-home-room suffixing, `ComputeHomeRooms`, blocked-hour rendering, morning/afternoon column split). | any Unirea cell/row content |
+| `UnireaScheduleLayout.cs` | 747 | The room-centric "Orar Unirea" layout as data: `Build(schedule, classes)` → `UnireaLayoutSheet`s (`Elevi_Luni…`, `Profesori_Vineri`). Sections `// ---- Class day sheets`, `// ---- Teacher day sheets`, `// ---- Shared helpers` (`GetLessonCellText`, `GetLessonLabels` — off-home-room suffixing, `ComputeHomeRooms`, blocked-hour rendering, morning/afternoon column split). | any Unirea cell/row content |
 | `UnireaScheduleExporter.cs` | 237 | The layout as a styled workbook: `ExportToExcel` (to disk, **hardcoded root**) and `BuildWorkbook` (bytes, used by the web endpoint); `SuggestedFileName`. | styling / merges only |
 | `UnireaCsvExporter.cs` | 123 | The layout as CSVs: `BuildFiles`, `BuildZip`, `SuggestedZipFileName`; record `UnireaCsvFile`. No styling. | CSV only |
 | `Localization/Translations.cs` / `RoTranslations.cs` / `EnTranslations.cs` / `LocalizationProvider.cs` | 49 / 48 / 48 / 43 | Export label tables (`Ora`, `Sala:`, day names); `Load(language)`, `CultureFor`, `DayName`. Romanian unless `en-*`. | export wording |
@@ -217,7 +217,7 @@ Runs at `https://localhost:62666`. DI (in `Program.cs`): `ProfileRepository`, `S
 | `ScheduleGenerationResult.cs` | 75 | DTO: counts, `Schedule`, `Settings`, `CatalogWarnings` (recomputed per run — **not** the profile's stored import warnings), `SharedRoomHours` (`ScheduleSharedRoomRow` — the priced room collisions this timetable settled for), `FixedLessonWarnings`, `Conflicts`, `Slots` (`ScheduleSlotRow`), `ExportedPaths`, `ExportError`. | |
 | `ScheduleStateService.cs` | 246 | The viewed/edited schedule: `Current`, `Settings`, `Label`, `Set`, `Clear`, `ReloadFromActiveProfile`, `EnsureEditable`, `PlacedHours`, **`CanPlace(cs, day, clockHour, settings, ignoreTimeSlotId?)`** (window → blocks via `TeacherRestrictionHelper` → teacher/class busy → room via `ClassroomHelper`), `Place`, `MoveSlot`, `RemoveSlot` (both stamp a non-zero `Id` — the marker that makes a lesson a pin), `NextSlotId`. `CanPlace` bounds by the **school day**, not the class's shift. Errors are `place.err.*` keys + args. | editor rules |
 | `UiPreferences.cs` | 150 | Scoped viewer state: `Language`, `Theme`, `T(key, args)`, `TOrSelf`, `Day`, `Adopt`, `SetLanguage`/`SetTheme`/`Toggle*` (cookie via `prefs.js`), `event Changed`. | |
-| `UiStrings.cs` | 478 | `UiLanguage` + the whole text table, both languages, grouped by `// ---- … ----`: App shell, Header tools, Navigation, Shared labels, Days, Menu, Data Management, Data source, Profile files, Teachers, Classes, Subjects, Profiles, Generate, Schedule view & editor, Blocked hours, Placement rules. `Get`, `Has`, `CultureFor`, `TagFor`, `ParseLanguage`. | every new string |
+| `UiStrings.cs` | 495 | `UiLanguage` + the whole text table, both languages, grouped by `// ---- … ----`: App shell, Header tools, Navigation, Shared labels, Days, Menu, Data Management, Data source, Profile files, Teachers, Classes, Subjects, Profiles, Generate, Schedule view & editor, Blocked hours, Placement rules. `Get`, `Has`, `CultureFor`, `TagFor`, `ParseLanguage`. | every new string |
 | `DataSourceInfo.cs` / `ExcelImportOutcome.cs` | 23 / 13 | "Where the data came from" as key + args; `(CreatedProfile, ProfileName)`. | |
 
 ### 4.4 Pages (`Web/Pages/`) — all `@inherits LocalizedComponentBase`
@@ -231,7 +231,7 @@ Runs at `https://localhost:62666`. DI (in `Program.cs`): `ProfileRepository`, `S
 | `/subjects` | `Subjects.razor` | 94 | Subject CRUD (`AddSubject`). |
 | `/profiles` | `Profiles.razor` | 118 | Create/switch/duplicate/rename/delete (no confirm). |
 | `/generate` | `Generate.razor` | 275 | Preset/format pickers (saved per profile), `GenerateAsync` on `Task.Run`, results tables. No engine picker — there is one engine. |
-| `/schedule` | `ScheduleView.razor` | 1318 | Markup in order: controls panel (perspective Teacher/Class/Classroom, edit-board dropdowns, Fresh schedule, **Export Excel** link); Snapshots panel (folded, `_snapshotsOpen`); teacher edit board (`---- Teacher edit board`); class edit board (`---- Class edit board`); read-only master grid (`---- Read-only master grid`). `@code` anchors: `OpenBoard`/`BackToOverview`, `OnDragStart`/`OnSlotDragStart`/`OnDragEnd`/`OnDrop`/`OnCellClick`, `Place`/`MoveSlot`/`RemoveSlot`, `PendingPlacement`/`IsRefused` (red shading), block editor (`ConfirmBlock`, `UnblockTeacherHour`, `UnblockClassPeriod`, `BlockTileText`), snapshots (`SaveSnapshot`/`RestoreSnapshot`/`DeleteSnapshot`), grid rows (`GetRows`, `SlotsAt`, `CellLines`, `ClassBoardHours`). |
+| `/schedule` | `ScheduleView.razor` | 1455 | Markup in order: controls panel (perspective Teacher/Class/Classroom, edit-board dropdowns, Fresh schedule, **Export Excel** link); Snapshots panel (folded, `_snapshotsOpen`); teacher edit board (`---- Teacher edit board`); class edit board (`---- Class edit board`); read-only master grid (`---- Read-only master grid`). `@code` anchors: `OpenBoard`/`BackToOverview`, `OnDragStart`/`OnSlotDragStart`/`OnDragEnd`/`OnDrop`/`OnCellClick`, `Place`/`MoveSlot`/`RemoveSlot`, `PendingPlacement`/`IsRefused` (red shading), block editor (`ConfirmBlock`, `UnblockTeacherHour`, `UnblockClassPeriod`, `BlockTileText`), snapshots (`SaveSnapshot`/`RestoreSnapshot`/`DeleteSnapshot`), grid rows (`GetRows`, `SlotsAt`, `CellLines`, `ClassBoardHours`); room choice (`---- Room choice`: `RoomOptions`, `ChosenRoom`, `OnRoomChoice`, `OnSlotRoom`, and the `roomPicker` / `placedRoomPicker` / `roomLabel` fragments at the top of the file). |
 
 ### 4.5 Shared & static assets
 
@@ -240,7 +240,7 @@ Runs at `https://localhost:62666`. DI (in `Program.cs`): `ProfileRepository`, `S
 | `Shared/MainLayout.razor` | 149 | Top nav (tab order Menu → Data Management → Schedule → Profiles → Generate), profile switcher, page zoom, corner language/theme toggles; `WideRoutes` (full-width pages), `DataSectionRoutes` (which routes light the Data tab). | nav / layout |
 | `Shared/DataSubNav.razor` | 8 | Sub-nav of the data section. | adding a data page |
 | `Shared/LocalizedComponentBase.cs` | 52 | Base class: injects `Prefs`, re-renders on `Changed`; hooks `OnInitializedCore` / `DisposeCore`. | never — inherit it |
-| `wwwroot/css/site.css` | 1309 | All styling. Colour tokens in `:root` (light) and `[data-theme="dark"]`; board/post-it classes (`pi-main`, `pi-alt`, `.for-class`), `.page.wide`, sticky grid heads, `--cols`/`--col-min` fit rule. | any visual change |
+| `wwwroot/css/site.css` | 1374 | All styling. Colour tokens in `:root` (light) and `[data-theme="dark"]`; board/post-it classes (`pi-main`, `pi-alt`, `pi-room` / `pi-room-one` + `.has-room`, `.for-class`), `.page.wide`, sticky grid heads, `--cols`/`--col-min` fit rule. | any visual change |
 | `wwwroot/js/dragdrop.js` | 61 | Browser half of drag-and-drop: `dragover` preventDefault + `dataTransfer.setData`. No rules live here. | drag glitches |
 | `wwwroot/js/prefs.js` | 19 | `scheduleMakerPrefs.save` — writes the cookie, flips `<html data-theme lang>`. | |
 
@@ -263,7 +263,7 @@ Run: `dotnet test ScheduleMaker.Tests/ScheduleMaker.Tests.csproj` (~10 s). Keep 
 | `ScheduleFeasibilityTests.cs` | 280 | 13 | `ScheduleFeasibilityChecker`'s five counts (incl. visited-vs-base rooms), `ClassDayWindows` (shift window, pin widening) and `IsHardSubject`. |
 | `FixedScheduleReaderTests.cs` | 230 | 12 | OrarFix parsing + warnings, incl. a pin before an afternoon class's shift. |
 | `ExcelExportTests.cs` | 271 | 8 | Both workbook writers' cell text, blocked-hour rendering. |
-| `UnireaCsvExportTests.cs` | 444 | 17 | `UnireaScheduleLayout` via the CSV exporter. |
+| `UnireaCsvExportTests.cs` | 478 | 19 | `UnireaScheduleLayout` via the CSV exporter. |
 | `ProfileRepositoryTests.cs` | 227 | 10 | Row ↔ `GetData` round trips. |
 | `ProfileBundleTests.cs` | 130 | 9 | Portable file round trip + refusals. |
 | `SchemaUpgradeTests.cs` | 214 | 6 | Old-shape databases keep working. |

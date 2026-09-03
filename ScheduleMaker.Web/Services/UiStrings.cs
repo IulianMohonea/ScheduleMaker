@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace ScheduleMaker.Web.Services
 {
@@ -416,6 +416,22 @@ namespace ScheduleMaker.Web.Services
                 "Trage ora într-o altă celulă ca să o muți.",
                 "Drag this lesson to another cell to move it."),
 
+            // Room choice. Only assignments whose Sali entry names several rooms get the selector —
+            // an hour is taught in one of them, and until now nobody could say which.
+            ["schedule.roomAuto"] = ("auto", "auto"),
+            ["schedule.roomUnset"] = ("?", "?"),
+            ["schedule.roomPick"] = (
+                "Sala în care intră orele plasate de pe acest post-it. " +
+                "Pe „auto” se alege prima sală liberă, ca la generare.",
+                "The room hours placed from this post-it go in. " +
+                "On \"auto\" the first free room is taken, the way the solver does it."),
+            ["schedule.roomSlot"] = (
+                "Sala în care se ține această oră. O poți schimba dacă altă sală a materiei e liberă.",
+                "The room this hour is in. Change it to another of the subject's rooms if that one is free."),
+            ["schedule.roomOnly"] = (
+                "Sala în care se ține materia — catalogul nu îi dă alta, deci nu e nimic de ales.",
+                "The room this subject is held in — the catalog names no other, so there is nothing to choose."),
+
             // ---- Blocked hours ----
             ["block.reason"] = ("Motiv (opțional)", "Reason (optional)"),
             ["block.reasonPlaceholder"] = ("ex. Consiliu profesoral", "e.g. Staff meeting"),
@@ -471,6 +487,9 @@ namespace ScheduleMaker.Web.Services
             ["place.err.classroomBusy"] = (
                 "Sala {0} este ocupată de clasa {1} atunci.",
                 "Classroom {0} is taken by {1} then."),
+            ["place.err.roomUnknown"] = (
+                "Sala {0} nu este trecută în catalog pentru această materie.",
+                "Room {0} is not one of this subject's rooms."),
         };
     }
 }

@@ -551,19 +551,28 @@ namespace ProiectOrarV2.Algorithm
         /// it (and only for the German groups).
         /// <para>
         /// A room is a <b>string</b>, never a number: <c>sport</c>, <c>L2</c> and <c>25</c> are all
-        /// just room names, and nothing here parses or sorts them numerically. Rooms come from the
-        /// catalog through <see cref="ClassroomHelper.GetOccupiedRooms"/>, so an assignment the
-        /// workbook gives no <c>Sali</c> entry marks nothing rather than printing the synthetic
-        /// <c>"Room …"</c> label a placed lesson is stamped with. An assignment naming several rooms
-        /// (a split taught in two at once) yields one label per room, joined like any two lessons
-        /// sharing a cell: <c>FR14 / FR16</c>.
+        /// just room names, and nothing here parses or sorts them numerically. The rooms are the ones
+        /// <see cref="ClassroomHelper.GetOccupiedRooms(TimeSlot)"/> says this <b>placed</b> hour takes
+        /// up, so an assignment the workbook gives no <c>Sali</c> entry marks nothing rather than
+        /// printing the synthetic <c>"Room …"</c> label a placed lesson is stamped with.
+        /// </para>
+        /// <para>
+        /// ⚠️ It has to be the placed hour's room, not the assignment's <c>Sali</c> list. A row
+        /// naming several rooms (<c>"30, labC"</c>) is taught in <b>one</b> of them per hour — the
+        /// solver picks, and the choice is stamped on the slot — so reading the list marked every one
+        /// of those hours <c>CHIlabC</c>, including the ones held in the class's own room 30. That
+        /// made the suffix noise instead of a signal: it said "this subject is sometimes in the lab",
+        /// which is a catalog fact, where the cell is asking "is <i>this hour</i> somewhere else".
+        /// An hour whose stamp does not resolve to one declared room (a schedule saved before the
+        /// solver stamped a single choice) still lists every room it could be in, which is what
+        /// <c>GetOccupiedRooms</c> answers for every other caller too.
         /// </para>
         /// </summary>
         private static IEnumerable<string> GetLessonLabels(TimeSlot timeSlot, string columnRoom)
         {
             string subject = timeSlot.ClassSubject.Subject.Name;
             var awayRooms = ClassroomHelper
-                .GetOccupiedRooms(timeSlot.ClassSubject)
+                .GetOccupiedRooms(timeSlot)
                 .Where(room => !ClassroomHelper.RoomEquals(room, columnRoom))
                 .ToList();
 

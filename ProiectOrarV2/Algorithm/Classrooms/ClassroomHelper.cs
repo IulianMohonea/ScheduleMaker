@@ -1,4 +1,4 @@
-using ProiectOrarV2.Algorithm.Models;
+﻿using ProiectOrarV2.Algorithm.Models;
 using ProiectOrarV2.Algorithm.Settings;
 
 namespace ProiectOrarV2.Algorithm.Classrooms
@@ -12,6 +12,8 @@ namespace ProiectOrarV2.Algorithm.Classrooms
     /// <item><see cref="ResolveLabel"/> — the room label a placed lesson is stamped and printed with.</item>
     /// <item><see cref="GetOccupiedRooms"/> — the physical rooms a lesson actually takes up.</item>
     /// <item><see cref="FindOccupant"/> / <see cref="GetRoomClashes"/> — who is already in them.</item>
+    /// <item><see cref="ChooseFreeRoom"/> — which of them to put an hour in, and
+    /// <see cref="Declares"/> — whether a room offered from outside is one of them at all.</item>
     /// </list>
     /// <para>
     /// Occupancy is read off the <b>catalog</b> (<see cref="ClassSubject.PreferredClassroom"/>, the
@@ -36,9 +38,12 @@ namespace ProiectOrarV2.Algorithm.Classrooms
     /// </para>
     /// <para>
     /// <b>The way out is a different room.</b> An assignment whose <c>Sali</c> lists several rooms
-    /// (<c>"32, 35"</c>) is taught in <b>one of them</b> per hour — the solver picks which, and a
-    /// lesson only needs <i>a</i> free room, not all of them. That is how a class whose usual room is
-    /// taken still gets its hour: the catalog has to name the alternative.
+    /// (<c>"32, 35"</c>) is taught in <b>one of them</b> per hour — and a lesson only needs <i>a</i>
+    /// free room, not all of them. That is how a class whose usual room is taken still gets its hour:
+    /// the catalog has to name the alternative. Who picks depends on how the hour got there — the
+    /// solver, through a room claim, for a generated lesson; the person placing it (or
+    /// <see cref="ChooseFreeRoom"/> on their behalf) in the editor — but either way <b>one</b>
+    /// concrete room is stamped on the slot, and that is the room the hour occupies.
     /// </para>
     /// <para>
     /// ⚠️ <b>Which room an hour is in is therefore load-bearing data.</b> In `Date_Reale_v2.xlsx` every
@@ -73,10 +78,12 @@ namespace ProiectOrarV2.Algorithm.Classrooms
         }
 
         /// <summary>
-        /// The individual rooms in a room list. The <c>Sali</c> column is the distinct rooms a
-        /// (class, subject) is taught in joined together — <c>"14, 16"</c> for a subject whose two
-        /// groups run at once in two rooms — so a room list means <b>all</b> of these rooms are in
-        /// use for that hour, not a choice between them.
+        /// The individual rooms in a room list. The <c>Sali</c> column is the set of rooms a
+        /// (class, subject) was seen in over the week — <c>"36, labC"</c> for chemistry taught
+        /// sometimes in the class's own room and sometimes in the lab — and the workbook records no
+        /// per-hour breakdown, so the list is the rooms <b>one</b> hour may be in and not a set of
+        /// rooms all held at once (see the type remarks; <see cref="GetOccupiedRooms(TimeSlot)"/>
+        /// reads back which one an hour actually took).
         /// </summary>
         public static IEnumerable<string> SplitRooms(string? rooms)
         {
@@ -220,10 +227,17 @@ namespace ProiectOrarV2.Algorithm.Classrooms
         /// <param name="ignoreTimeSlotId">
         /// A slot to leave out — the lesson being moved, so it does not read as blocking itself.
         /// </param>
+        /// <param name="room">
+        /// One room to ask about, when the lesson is being put somewhere specific: the answer is then
+        /// "is <i>this</i> room free", not "is any of them". A room the assignment does not declare
+        /// narrows the question to nothing and so reports no occupant — callers that take a room from
+        /// a person check <see cref="Declares"/> first and refuse it themselves, which is the only way
+        /// to tell "not this room" apart from "no room to book".
+        /// </param>
         /// <remarks>
-        /// A lesson with several rooms needs only <b>one</b> of them free, so this reports an occupant
-        /// only when every room the lesson could use is taken — and then names one of them, the way
-        /// the solver would have had nowhere to put it.
+        /// Asked about the whole assignment, a lesson with several rooms needs only <b>one</b> of them
+        /// free, so this reports an occupant only when every room the lesson could use is taken — and
+        /// then names the first of them, the way the solver would have had nowhere to put it.
         /// </remarks>
         public static RoomOccupant? FindOccupant(
             IEnumerable<TimeSlot> placed,
@@ -231,7 +245,47 @@ namespace ProiectOrarV2.Algorithm.Classrooms
             DayOfWeek day,
             int clockHour,
             SchoolSettings settings,
-            int? ignoreTimeSlotId = null)
+            int? ignoreTimeSlotId = null,
+            string? room = null)
+        {
+            var rooms = CandidateRooms(candidate, room);
+            if (rooms.Count == 0)
+            {
+                return null;
+            }
+
+            var taken = FindTakenRooms(placed, candidate, rooms, day, clockHour, settings, ignoreTimeSlotId);
+
+            // Every room this lesson could use is occupied: only then is there nowhere to put it.
+            if (taken.Count < rooms.Count)
+            {
+                return null;
+            }
+
+            // Reported in the assignment's own room order, so the same cell always names the same
+            // room rather than whichever lesson the scan happened to reach first.
+            return rooms.Select(candidateRoom => taken[candidateRoom]).First();
+        }
+
+        /// <summary>
+        /// The room to book one hour of this assignment in: the room asked for when it is free, else
+        /// the first of the assignment's rooms that is. Null when the catalog names no room for it
+        /// (nothing to book) or when every room it could use is taken — callers place only after
+        /// <see cref="FindOccupant"/> has passed, where null therefore means "declares no room".
+        /// </summary>
+        /// <remarks>
+        /// This is the editor's half of the choice the solver makes for a generated lesson (a room
+        /// claim, read back by <c>OrToolsSolutionReader</c>): a multi-room lesson ends up stamped with
+        /// <b>one</b> concrete room either way, so both kinds occupy one room and export the same.
+        /// </remarks>
+        public static string? ChooseFreeRoom(
+            IEnumerable<TimeSlot> placed,
+            ClassSubject candidate,
+            DayOfWeek day,
+            int clockHour,
+            SchoolSettings settings,
+            int? ignoreTimeSlotId = null,
+            string? preferred = null)
         {
             var rooms = GetOccupiedRooms(candidate);
             if (rooms.Count == 0)
@@ -239,8 +293,54 @@ namespace ProiectOrarV2.Algorithm.Classrooms
                 return null;
             }
 
-            RoomOccupant? firstTaken = null;
-            var takenRooms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var taken = FindTakenRooms(placed, candidate, rooms, day, clockHour, settings, ignoreTimeSlotId);
+
+            // A room a person picked outranks catalog order — that is the whole point of picking one.
+            string? wanted = rooms.FirstOrDefault(candidateRoom => RoomEquals(candidateRoom, preferred));
+            if (wanted is not null && !taken.ContainsKey(wanted))
+            {
+                return wanted;
+            }
+
+            return rooms.FirstOrDefault(candidateRoom => !taken.ContainsKey(candidateRoom));
+        }
+
+        /// <summary>
+        /// Whether the catalog names this room for this assignment. The rooms an hour may be put in
+        /// are exactly the ones its <c>Sali</c> entry lists, so this is what a room coming from
+        /// outside — a person's choice in the editor, a stale saved value — is checked against.
+        /// </summary>
+        public static bool Declares(ClassSubject classSubject, string? room)
+        {
+            return GetOccupiedRooms(classSubject).Any(candidate => RoomEquals(candidate, room));
+        }
+
+        // The rooms a question applies to: everything the assignment declares, or just the one asked
+        // about. Narrowing here is what lets one scan answer both.
+        private static IReadOnlyList<string> CandidateRooms(ClassSubject candidate, string? room)
+        {
+            var rooms = GetOccupiedRooms(candidate);
+            if (string.IsNullOrWhiteSpace(room))
+            {
+                return rooms;
+            }
+
+            return rooms.Where(candidateRoom => RoomEquals(candidateRoom, room)).ToList();
+        }
+
+        // Which of these rooms are already held at that cell, and by whom — the one scan behind every
+        // room question the editor asks (is this room free, is any of them, which one to book).
+        // Keyed by the candidate's spelling of the room; the occupant reports its own.
+        private static Dictionary<string, RoomOccupant> FindTakenRooms(
+            IEnumerable<TimeSlot> placed,
+            ClassSubject candidate,
+            IReadOnlyList<string> rooms,
+            DayOfWeek day,
+            int clockHour,
+            SchoolSettings settings,
+            int? ignoreTimeSlotId)
+        {
+            var taken = new Dictionary<string, RoomOccupant>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var timeSlot in placed)
             {
@@ -255,18 +355,14 @@ namespace ProiectOrarV2.Algorithm.Classrooms
                 foreach (string room in GetOccupiedRooms(timeSlot))
                 {
                     string? mine = rooms.FirstOrDefault(candidateRoom => RoomEquals(candidateRoom, room));
-                    if (mine is null)
+                    if (mine is not null && !taken.ContainsKey(mine))
                     {
-                        continue;
+                        taken[mine] = new RoomOccupant(room, timeSlot);
                     }
-
-                    takenRooms.Add(mine);
-                    firstTaken ??= new RoomOccupant(room, timeSlot);
                 }
             }
 
-            // Every room this lesson could use is occupied: only then is there nowhere to put it.
-            return takenRooms.Count >= rooms.Count ? firstTaken : null;
+            return taken;
         }
 
         /// <summary>
