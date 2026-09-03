@@ -156,11 +156,23 @@ html, body {
     min-height: 320px;
 }
 
-/* Short windows are squeezed vertically, not horizontally, so the longest help line goes: by the
-   time the window is this short, the gesture it describes has usually been learned. */
+/* Short windows are squeezed vertically, not horizontally, so the lines that only explain a gesture
+   go: by the time the window is this short, the gesture has usually been learned, and every line
+   above the grid is a line taken off the last hour. The palette's own tiles are never touched — they
+   are what the page is for. */
 @media (max-height: 900px) {
     .page.wide .board-help-compact {
         display: none;
+    }
+
+    /* The board head already names this teacher / class one line up. */
+    .page.wide .board-palette-title {
+        display: none;
+    }
+
+    /* Two fewer lines above the hour rows, so the rows may prefer to be that much taller. */
+    .page.wide .panel.board {
+        --board-chrome: 470px;
     }
 }
 
@@ -933,6 +945,95 @@ table.timetable.master {
     font-size: 0.82rem;
 }
 
+/* ---- Board layout: the palette above the week, the week sized to what is left ----
+   The palette sits ABOVE the hour grid, full width, exactly as it always did: it is the thing you
+   read first and the tiles keep their own size. It was tried beside the grid, to buy the hours the
+   height the palette costs, and the week ended up in a third of a very wide page for it.
+
+   So the height has to come out of the ROWS instead, and this is a flex column bounded by the
+   window: the panel takes the window's height less the chrome above it, the palette costs whatever
+   it costs, and .board-week is handed the remainder. The palette's real height is therefore
+   subtracted by the layout rather than guessed at — only --board-chrome, everything ABOVE this
+   panel, is an estimate (corner toggles, header, nav, h2, the controls/snapshots row and this
+   panel's own padding), and that part does not move with the data. Under-shoot and the page scrolls
+   a little; over-shoot and the grid ends above the window's bottom. */
+.panel.board {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    /* Everything above the hour rows: the page chrome above this panel (corner toggles, header,
+       nav, h2, the controls/snapshots row) plus the panel's own head, the palette title, the
+       palette, the hints under it and the day header row. An estimate, like the 220px in
+       .page.wide .scroll — it decides how tall the rows PREFER to be, and the flex box below is
+       what actually keeps the grid inside the window if it under-shoots. */
+    --board-chrome: 540px;
+    /* The panel never grows past the window; --page-chrome is the part above the panel alone, so
+       under-shooting --board-chrome costs an inner scroll rather than a page that keeps growing. */
+    --page-chrome: 250px;
+    max-height: calc(100vh - var(--page-chrome));
+}
+
+.board-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+/* Full width and its natural height — the palette is never the thing that scrolls or shrinks. The
+   padding is for .postit.selected's outline, which an overflow would otherwise clip. */
+.board-palette {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 4px;
+}
+
+.board-palette-title {
+    margin: 0 0 0.5rem;
+    font-size: 0.95rem;
+}
+
+.board-palette .list-warn {
+    margin-top: 0.5rem;
+    margin-bottom: 0;
+}
+
+/* Everything the palette did not take. `min-height: 0` is what allows it to be *smaller* than its
+   table wants to be — without it a flex item refuses to shrink past its content and the grid pushes
+   the panel past the window again, which is the whole bug. */
+.board-week {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+}
+
+/* Beats both `.scroll`'s 480px and `.page.wide .scroll`'s `100vh - 220px`: inside the board the
+   height is the flex parent's to give, and a max of its own would cap the week below it. The floor
+   goes too — a 320px minimum would push the panel past the window on a short screen. */
+.board-week > .scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+}
+
+/* The hour rows split what the window has left between them: 56px where it can afford that (the
+   height they always had), down to **30px** where it cannot — a 24px tile, which is exactly what the
+   compact placed lesson below is drawn for. Twelve 30px rows are 360px, so the floor is what puts a
+   whole school day on an ordinary screen; the old floor was 42px (504px) and overflowed.
+   --rows is the board's own row count, set inline by ScheduleView, so a class with a shorter day
+   keeps taller rows. One variable for both the row and the tile in it: a tile sized independently
+   would float in a row that had grown. */
+table.timetable.board {
+    --board-h: calc(100vh - var(--board-chrome, 540px));
+    --row-h: clamp(30px, calc(var(--board-h) / var(--rows, 12)), 56px);
+}
+
+table.timetable.board tbody tr {
+    height: var(--row-h);
+}
+
 .palette {
     display: flex;
     flex-wrap: wrap;
@@ -1028,7 +1129,11 @@ table.timetable.master {
 /* A placed lesson can be dragged to another cell, so it grabs like a palette post-it. */
 .postit.placed {
     width: 100%;
-    height: 46px;
+    /* Fills the cell it is in, so it follows the row however the window shares the height out
+       (table.timetable.board, --row-h) — 50px in a 56px row, 24px in a 30px one. `height` rather
+       than a percentage because a cell holding two tiles must not have each of them claim the whole
+       row; the fallback only matters to a tile rendered outside the board. */
+    height: calc(var(--row-h, 56px) - 6px);
     box-shadow: none;
     cursor: grab;
 }
@@ -1037,17 +1142,45 @@ table.timetable.master {
     cursor: grabbing;
 }
 
+/* ---- The compact placed lesson ----
+   Every one of the class's twelve hours has to be on screen at once, which puts the shortest row at
+   30px and the tile inside it at 24px. So a placed lesson is drawn small enough to stay legible
+   there and keeps that size in a taller row: two text lines of ~11px, both corner buttons shrunk to
+   19px, and the room chip at 14px. Nothing is dropped — the name, the room, the subject/teacher and
+   both controls are all still on the tile, and the tile's `title` repeats them for a row that ends
+   up too narrow for the ellipsis to help.
+
+   Sizing all of it off --row-h instead was tried and abandoned: the fonts then changed under you as
+   you resized, and a tile that is legible at the floor is not improved by growing. */
 .postit.placed .pi-main {
-    top: 6px;
+    top: 1px;
     transform: none;
-    font-size: 0.82rem;
-    /* Symmetric so the name stays centred in the tile while clearing BOTH corner buttons: the ×
-       (22px) and the wider pin (24px), so this is the pin's width plus a hair. */
-    padding: 0 26px;
+    font-size: 0.72rem;
+    line-height: 1.15;
+    /* Symmetric so the name stays centred while clearing BOTH corner buttons (19px each). */
+    padding: 0 21px;
 }
 
 .postit.placed .pi-alt {
-    bottom: 3px;
+    bottom: 1px;
+    font-size: 0.6rem;
+}
+
+/* Both corner buttons, and the glyph in the pin, step down with the tile. The 24px/22px pair is for
+   a palette tile, which has the room for it. */
+.postit.placed .pi-pin,
+.postit.placed .pi-remove {
+    width: 19px;
+    height: 19px;
+}
+
+.postit.placed .pi-pin-glyph {
+    width: 12px;
+    height: 12px;
+}
+
+.postit.placed .pi-remove {
+    font-size: 1rem;
 }
 
 .postit.for-class.placed .pi-alt {
@@ -1184,8 +1317,9 @@ table.timetable.master {
 
 /* A room strip takes the top of a PALETTE tile, so the tile grows by it rather than the name sliding
    under it. Never on a placed lesson: that one puts its room in the free bottom-left corner instead
-   (below), and it lives in a 56px grid row — this rule sits after `.postit.placed`, so without the
-   :not() it won out on source order and stretched every roomed lesson in the timetable to 86px. */
+   (below), and it lives in a grid row sized to the window (42–56px) — this rule sits after
+   `.postit.placed`, so without the :not() it won out on source order and stretched every roomed
+   lesson in the timetable to 86px. */
 .postit.has-room:not(.placed) {
     height: 86px;
 }
@@ -1194,12 +1328,15 @@ table.timetable.master {
     top: calc(50% + 9px);
 }
 
-/* On a placed lesson the top is the × and the name, and the bottom-left corner is free (pi-hours is
-   a palette-only line), so the room sits there beside the subject/teacher line. */
+/* On a placed lesson the top is the two corner buttons and the name, and the bottom-left corner is
+   free (pi-hours is a palette-only line), so the room sits there beside the subject/teacher line —
+   shortened to match the compact tile above. */
 .postit.placed .pi-room {
     top: auto;
-    bottom: 2px;
+    bottom: 1px;
     right: auto;
+    height: 14px;
+    font-size: 0.6rem;
     max-width: 52%;
 }
 
@@ -1210,7 +1347,11 @@ table.timetable.master {
 
 table.timetable.board .drop-cell {
     position: relative;
-    height: 56px;
+    /* The row carries the height (table.timetable.board tbody tr); auto here undoes .tt-cell's 56px,
+       which would otherwise hold every row at the old height. The padding is trimmed from the
+       inherited 0.3rem so a 42px row still leaves its tile 36px rather than 32. */
+    height: auto;
+    padding: 2px 3px;
     min-width: 130px;
     background: var(--panel-soft);
 }
@@ -1251,7 +1392,8 @@ table.timetable.board .drop-cell.invalid:hover {
    subject palette: no inline background, no grab cursor, and grey ink from a token of its own. */
 .postit.blocked {
     width: 100%;
-    height: 46px;
+    /* Same geometry as .postit.placed: the row's height less padding and borders. */
+    height: calc(var(--row-h, 56px) - 6px);
     background: var(--blocked-bg);
     border: 1px dashed var(--blocked-border);
     box-shadow: none;
@@ -1261,14 +1403,25 @@ table.timetable.board .drop-cell.invalid:hover {
 /* A blocked tile carries both corner buttons too, so the badge clears the pin's width on each side
    rather than only on the × side — with 4px on the left it ran under the pin. */
 .postit.blocked .pi-main {
-    top: 4px;
+    top: 1px;
     transform: none;
-    font-size: 0.66rem;
+    font-size: 0.62rem;
     font-weight: 700;
     letter-spacing: 0.04em;
     color: var(--blocked-ink);
     text-align: left;
-    padding: 0 26px;
+    padding: 0 21px;
+}
+
+.postit.blocked .pi-pin,
+.postit.blocked .pi-remove {
+    width: 19px;
+    height: 19px;
+}
+
+.postit.blocked .pi-pin-glyph {
+    width: 12px;
+    height: 12px;
 }
 
 /* A block is deliberately colourless, so its pin takes the block's own ink instead of a lesson's.
@@ -1282,10 +1435,10 @@ table.timetable.board .drop-cell.invalid:hover {
 .postit.blocked .pi-alt {
     left: 4px;
     right: 4px;
-    bottom: 4px;
+    bottom: 1px;
     max-width: none;
     text-align: left;
-    font-size: 0.68rem;
+    font-size: 0.6rem;
     font-style: italic;
     color: var(--blocked-ink);
 }

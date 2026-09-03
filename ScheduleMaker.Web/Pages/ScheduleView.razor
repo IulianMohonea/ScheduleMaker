@@ -268,167 +268,179 @@
 
 @if (editTeacher is not null)
 {
-    @* ---- Teacher edit board: palette + drop grid ---- *@
-    <div class="panel">
-        <div class="board-head">
-            <h3>@Prefs.T("schedule.teacherClasses", editTeacher.Name)</h3>
-            <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
-        </div>
-        <p class="list-warn">@Prefs.T("schedule.boardHelp")</p>
-        <p class="list-warn board-help-compact">@Prefs.T("block.hintTeacher")</p>
-        <div class="palette">
-            @foreach (var cs in editTeacher.ClassSubjects)
-            {
-                var left = HoursLeft(cs);
-                var usable = left > 0;
-                var rooms = RoomOptions(cs);
-                <div class="postit @(usable ? "" : "disabled") @(rooms.Count > 0 ? "has-room" : "") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
-                     draggable="@(usable ? "true" : "false")"
-                     style="background:@SubjectColor(cs.SubjectId)"
-                     @onclick="() => OnPostitClick(cs.Id)"
-                     @ondragstart="() => OnDragStart(cs.Id)"
-                     @ondragend="OnDragEnd">
-                    @if (rooms.Count > 1)
-                    {
-                        @roomPicker(cs, rooms)
-                    }
-                    else if (rooms.Count == 1)
-                    {
-                        @roomLabel(rooms[0])
-                    }
-                    <div class="pi-main">@cs.Class.Name</div>
-                    <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
-                    <div class="pi-alt" title="@cs.Subject.Name">@cs.Subject.Name</div>
-                </div>
-            }
-        </div>
-    </div>
-
+    @* ---- Teacher edit board: the palette beside the drop grid. One panel, two columns: the week
+         decides how tall the board is (its hour rows are shared out of the window's height, see
+         table.timetable.board in site.css, so the whole day is on screen without scrolling), and
+         the palette column scrolls inside that height when it is the taller of the two. Stacking
+         the palette above the grid, as it used to be, left a 1080p window ~30px per hour. ---- *@
     var selectedCs = _selectedClassSubjectId is null
         ? null
         : editTeacher.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
     var pendingTeacher = PendingPlacement();
 
-    <div class="panel">
-        <h3>@Prefs.T("schedule.boardWeek", editTeacher.Name)</h3>
-        @if (selectedCs is not null)
-        {
-            <p class="list-warn">
-                @Prefs.T("schedule.cantTakePre")
-                <strong>@selectedCs.Class.Name / @selectedCs.Subject.Name</strong>@Prefs.T("schedule.cantTakePost")
-            </p>
-        }
-        <div class="scroll">
-            <table class="timetable board">
-                <thead>
-                    <tr>
-                        <th class="time-col">@Prefs.T("label.time")</th>
-                        @foreach (var day in Days)
-                        {
-                            <th>@Prefs.Day(day)</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var hour in hours)
+    <div class="panel board">
+        <div class="board-head">
+            <h3>@Prefs.T("schedule.boardWeek", editTeacher.Name)</h3>
+            <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
+        </div>
+        <div class="board-body">
+            <section class="board-palette">
+                <h4 class="board-palette-title">@Prefs.T("schedule.teacherClasses", editTeacher.Name)</h4>
+                <div class="palette">
+                    @foreach (var cs in editTeacher.ClassSubjects)
                     {
-                        <tr>
-                            @* A teacher can hold a morning and an afternoon class, so this column is
-                               the shared axis: where the two shifts ring on different minutes and
-                               both reach this hour, it carries both ringing times. *@
-                            <th class="time-col">
-                                @foreach (var label in AxisHourLabels(hour))
-                                {
-                                    <div class="axis-time">@label</div>
-                                }
-                            </th>
-                            @foreach (var day in Days)
+                        var left = HoursLeft(cs);
+                        var usable = left > 0;
+                        var rooms = RoomOptions(cs);
+                        <div class="postit @(usable ? "" : "disabled") @(rooms.Count > 0 ? "has-room" : "") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
+                             draggable="@(usable ? "true" : "false")"
+                             style="background:@SubjectColor(cs.SubjectId)"
+                             @onclick="() => OnPostitClick(cs.Id)"
+                             @ondragstart="() => OnDragStart(cs.Id)"
+                             @ondragend="OnDragEnd">
+                            @if (rooms.Count > 1)
                             {
-                                var placed = BoardSlots(editTeacher.Id, day, hour);
-                                var block = TeacherBlockAt(editTeacher, day, hour);
-                                var invalid = IsRefused(pendingTeacher, day, hour);
-                                var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
-                                // `drop` only fires on a cell whose dragover was preventDefault-ed, and
-                                // wwwroot/js/dragdrop.js is what does that. Not @ondragover:preventDefault
-                                // here: it records a flag no listener ever reads unless an @ondragover
-                                // handler exists, and such a handler would round trip to the server on
-                                // every pointer move of every drag.
-                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "") @(block is not null ? "blocked" : "")"
-                                    @onclick="() => OnCellClick(day, hour)"
-                                    @ondrop="() => OnDrop(day, hour)">
-                                    @foreach (var slot in placed)
-                                    {
-                                        var slotRooms = RoomOptions(slot.ClassSubject);
-                                        <div class="postit placed @(slotRooms.Count > 0 ? "has-room" : "") @(ReferenceEquals(_dragSlot, slot) ? "dragging" : "")"
-                                             draggable="true"
-                                             style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
-                                             title="@Prefs.T("schedule.moveSlot")"
-                                             @ondragstart="() => OnSlotDragStart(slot)"
-                                             @ondragend="OnDragEnd">
-                                            @pinButton(
-                                                slot.HardPinned,
-                                                Prefs.T(slot.HardPinned ? "pin.unpinSlot" : "pin.pinSlot"),
-                                                () => ToggleSlotPin(slot))
-                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
-                                            <div class="pi-main">@slot.Class.Name</div>
-                                            @if (slotRooms.Count > 1)
-                                            {
-                                                @placedRoomPicker(slot, slotRooms)
-                                            }
-                                            else if (slotRooms.Count == 1)
-                                            {
-                                                @roomLabel(slotRooms[0])
-                                            }
-                                            <div class="pi-alt">@slot.ClassSubject.Subject.Name</div>
-                                        </div>
-                                    }
-                                    @if (block is not null)
-                                    {
-                                        @* The × lifts the whole restriction covering this hour, so its
-                                           tooltip names the range that will go, not just this cell. *@
-                                        <div class="postit blocked">
-                                            @pinButton(
-                                                block.HardPinned,
-                                                Prefs.T(block.HardPinned ? "pin.unpinBlock" : "pin.pinBlock"),
-                                                () => ToggleBlockPin(day, hour))
-                                            <button class="pi-remove" draggable="false"
-                                                    @onclick="() => Unblock(day, hour, force: false)"
-                                                    @onclick:stopPropagation="true"
-                                                    title="@Prefs.T("block.unblockRange", Prefs.Day(block.Day), RestrictionRangeText(block))">×</button>
-                                            <div class="pi-main">@Prefs.T("block.badge")</div>
-                                            <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
-                                        </div>
-                                    }
-                                    @* Both prompts belong to the cell, not the tile: a tile clips
-                                       what overflows it, and one cell holds at most one of them. *@
-                                    @if (PendingRemoval(placed) is { } pinnedSlot)
-                                    {
-                                        @pinnedConfirm(
-                                            Prefs.T("pin.confirmSlot"),
-                                            Prefs.T("pin.deleteAnyway"),
-                                            () => ConfirmRemoveSlot(pinnedSlot))
-                                    }
-                                    @if (IsUnblockConfirmOpen(day, hour))
-                                    {
-                                        @pinnedConfirm(
-                                            Prefs.T("pin.confirmBlock"),
-                                            Prefs.T("pin.unblockAnyway"),
-                                            () => Unblock(day, hour, force: true))
-                                    }
-                                    @if (IsBlockEditorOpen(day, hour))
-                                    {
-                                        @blockEditor
-                                    }
-                                    @if (showError)
-                                    {
-                                        <div class="cell-error">@_message</div>
-                                    }
-                                </td>
+                                @roomPicker(cs, rooms)
                             }
-                        </tr>
+                            else if (rooms.Count == 1)
+                            {
+                                @roomLabel(rooms[0])
+                            }
+                            <div class="pi-main">@cs.Class.Name</div>
+                            <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
+                            <div class="pi-alt" title="@cs.Subject.Name">@cs.Subject.Name</div>
+                        </div>
                     }
-                </tbody>
-            </table>
+                </div>
+                @* The hints live in the palette strip, under the tiles. They cost the grid height
+                   either way, but here the "can't take" line appears inside a block that is already
+                   there rather than opening a new one between the palette and the first hour. *@
+                @if (selectedCs is not null)
+                {
+                    <p class="list-warn">
+                        @Prefs.T("schedule.cantTakePre")
+                        <strong>@selectedCs.Class.Name / @selectedCs.Subject.Name</strong>@Prefs.T("schedule.cantTakePost")
+                    </p>
+                }
+                <p class="list-warn">@Prefs.T("schedule.boardHelp")</p>
+                <p class="list-warn board-help-compact">@Prefs.T("block.hintTeacher")</p>
+            </section>
+            <div class="board-week">
+                <div class="scroll">
+                    @* --rows is what lets the stylesheet share the window's height out between the
+                       hour rows: see table.timetable.board in site.css. *@
+                    <table class="timetable board" style="--rows:@hours.Count">
+                        <thead>
+                            <tr>
+                                <th class="time-col">@Prefs.T("label.time")</th>
+                                @foreach (var day in Days)
+                                {
+                                    <th>@Prefs.Day(day)</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var hour in hours)
+                            {
+                                <tr>
+                                    @* A teacher can hold a morning and an afternoon class, so this column is
+                                       the shared axis: where the two shifts ring on different minutes and
+                                       both reach this hour, it carries both ringing times. *@
+                                    <th class="time-col">
+                                        @foreach (var label in AxisHourLabels(hour))
+                                        {
+                                            <div class="axis-time">@label</div>
+                                        }
+                                    </th>
+                                    @foreach (var day in Days)
+                                    {
+                                        var placed = BoardSlots(editTeacher.Id, day, hour);
+                                        var block = TeacherBlockAt(editTeacher, day, hour);
+                                        var invalid = IsRefused(pendingTeacher, day, hour);
+                                        var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
+                                        // `drop` only fires on a cell whose dragover was preventDefault-ed, and
+                                        // wwwroot/js/dragdrop.js is what does that. Not @ondragover:preventDefault
+                                        // here: it records a flag no listener ever reads unless an @ondragover
+                                        // handler exists, and such a handler would round trip to the server on
+                                        // every pointer move of every drag.
+                                        <td class="tt-cell drop-cell @(invalid ? "invalid" : "") @(block is not null ? "blocked" : "")"
+                                            @onclick="() => OnCellClick(day, hour)"
+                                            @ondrop="() => OnDrop(day, hour)">
+                                            @foreach (var slot in placed)
+                                            {
+                                                var slotRooms = RoomOptions(slot.ClassSubject);
+                                                <div class="postit placed @(slotRooms.Count > 0 ? "has-room" : "") @(ReferenceEquals(_dragSlot, slot) ? "dragging" : "")"
+                                                     draggable="true"
+                                                     style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
+                                                     title="@Prefs.T("schedule.moveSlot")"
+                                                     @ondragstart="() => OnSlotDragStart(slot)"
+                                                     @ondragend="OnDragEnd">
+                                                    @pinButton(
+                                                        slot.HardPinned,
+                                                        Prefs.T(slot.HardPinned ? "pin.unpinSlot" : "pin.pinSlot"),
+                                                        () => ToggleSlotPin(slot))
+                                                    <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                                    <div class="pi-main">@slot.Class.Name</div>
+                                                    @if (slotRooms.Count > 1)
+                                                    {
+                                                        @placedRoomPicker(slot, slotRooms)
+                                                    }
+                                                    else if (slotRooms.Count == 1)
+                                                    {
+                                                        @roomLabel(slotRooms[0])
+                                                    }
+                                                    <div class="pi-alt">@slot.ClassSubject.Subject.Name</div>
+                                                </div>
+                                            }
+                                            @if (block is not null)
+                                            {
+                                                @* The × lifts the whole restriction covering this hour, so its
+                                                   tooltip names the range that will go, not just this cell. *@
+                                                <div class="postit blocked">
+                                                    @pinButton(
+                                                        block.HardPinned,
+                                                        Prefs.T(block.HardPinned ? "pin.unpinBlock" : "pin.pinBlock"),
+                                                        () => ToggleBlockPin(day, hour))
+                                                    <button class="pi-remove" draggable="false"
+                                                            @onclick="() => Unblock(day, hour, force: false)"
+                                                            @onclick:stopPropagation="true"
+                                                            title="@Prefs.T("block.unblockRange", Prefs.Day(block.Day), RestrictionRangeText(block))">×</button>
+                                                    <div class="pi-main">@Prefs.T("block.badge")</div>
+                                                    <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
+                                                </div>
+                                            }
+                                            @* Both prompts belong to the cell, not the tile: a tile clips
+                                               what overflows it, and one cell holds at most one of them. *@
+                                            @if (PendingRemoval(placed) is { } pinnedSlot)
+                                            {
+                                                @pinnedConfirm(
+                                                    Prefs.T("pin.confirmSlot"),
+                                                    Prefs.T("pin.deleteAnyway"),
+                                                    () => ConfirmRemoveSlot(pinnedSlot))
+                                            }
+                                            @if (IsUnblockConfirmOpen(day, hour))
+                                            {
+                                                @pinnedConfirm(
+                                                    Prefs.T("pin.confirmBlock"),
+                                                    Prefs.T("pin.unblockAnyway"),
+                                                    () => Unblock(day, hour, force: true))
+                                            }
+                                            @if (IsBlockEditorOpen(day, hour))
+                                            {
+                                                @blockEditor
+                                            }
+                                            @if (showError)
+                                            {
+                                                <div class="cell-error">@_message</div>
+                                            }
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
 }
@@ -437,157 +449,160 @@ else if (editClass is not null)
     @* ---- Class edit board: the same two gestures, but the palette is the class's subjects and the
          post-its name the teacher who takes each one. ---- *@
     var classHours = ClassBoardHours(editClass);
-
-    <div class="panel">
-        <div class="board-head">
-            <h3>@Prefs.T("schedule.classSubjects", editClass.Name)</h3>
-            <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
-        </div>
-        <p class="list-warn">@Prefs.T("schedule.boardHelpClass")</p>
-        <p class="list-warn board-help-compact">@Prefs.T("block.hintClass")</p>
-        <div class="palette">
-            @foreach (var cs in editClass.ClassSubjects)
-            {
-                var left = HoursLeft(cs);
-                var usable = left > 0;
-                var rooms = RoomOptions(cs);
-                <div class="postit for-class @(usable ? "" : "disabled") @(rooms.Count > 0 ? "has-room" : "") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
-                     draggable="@(usable ? "true" : "false")"
-                     style="background:@SubjectColor(cs.SubjectId)"
-                     @onclick="() => OnPostitClick(cs.Id)"
-                     @ondragstart="() => OnDragStart(cs.Id)"
-                     @ondragend="OnDragEnd">
-                    @if (rooms.Count > 1)
-                    {
-                        @roomPicker(cs, rooms)
-                    }
-                    else if (rooms.Count == 1)
-                    {
-                        @roomLabel(rooms[0])
-                    }
-                    <div class="pi-main" title="@cs.Subject.Name">@cs.Subject.Name</div>
-                    <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
-                    <div class="pi-alt" title="@cs.Teacher.Name">@cs.Teacher.Name</div>
-                </div>
-            }
-        </div>
-    </div>
-
     var selectedClassCs = _selectedClassSubjectId is null
         ? null
         : editClass.ClassSubjects.FirstOrDefault(c => c.Id == _selectedClassSubjectId);
     var pendingClass = PendingPlacement();
 
-    <div class="panel">
-        <h3>@Prefs.T("schedule.boardWeek", editClass.Name)</h3>
-        @if (selectedClassCs is not null)
-        {
-            <p class="list-warn">
-                @Prefs.T("schedule.cantTakePre")
-                <strong>@selectedClassCs.Subject.Name / @selectedClassCs.Teacher.Name</strong>@Prefs.T("schedule.cantTakePost")
-            </p>
-        }
-        <div class="scroll">
-            <table class="timetable board">
-                <thead>
-                    <tr>
-                        <th class="time-col">@Prefs.T("label.time")</th>
-                        @foreach (var day in Days)
-                        {
-                            <th>@Prefs.Day(day)</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var hour in classHours)
+    @* Same board shape as the teacher's above: the palette strip, then the week under it. *@
+    <div class="panel board">
+        <div class="board-head">
+            <h3>@Prefs.T("schedule.boardWeek", editClass.Name)</h3>
+            <button class="secondary board-back" @onclick="BackToOverview">@Prefs.T("schedule.backToOverview")</button>
+        </div>
+        <div class="board-body">
+            <section class="board-palette">
+                <h4 class="board-palette-title">@Prefs.T("schedule.classSubjects", editClass.Name)</h4>
+                <div class="palette">
+                    @foreach (var cs in editClass.ClassSubjects)
                     {
-                        <tr>
-                            <th class="time-col">@ActiveSettings.FormatClockHour(hour)</th>
-                            @foreach (var day in Days)
+                        var left = HoursLeft(cs);
+                        var usable = left > 0;
+                        var rooms = RoomOptions(cs);
+                        <div class="postit for-class @(usable ? "" : "disabled") @(rooms.Count > 0 ? "has-room" : "") @(_selectedClassSubjectId == cs.Id ? "selected" : "") @(_dragClassSubjectId == cs.Id ? "dragging" : "")"
+                             draggable="@(usable ? "true" : "false")"
+                             style="background:@SubjectColor(cs.SubjectId)"
+                             @onclick="() => OnPostitClick(cs.Id)"
+                             @ondragstart="() => OnDragStart(cs.Id)"
+                             @ondragend="OnDragEnd">
+                            @if (rooms.Count > 1)
                             {
-                                var placed = ClassBoardSlots(editClass.Id, day, hour);
-                                var block = ClassBlockAt(editClass, day, hour);
-                                var invalid = IsRefused(pendingClass, day, hour);
-                                var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
-                                // `drop` only fires on a cell whose dragover was preventDefault-ed, and
-                                // wwwroot/js/dragdrop.js is what does that. Not @ondragover:preventDefault
-                                // here: it records a flag no listener ever reads unless an @ondragover
-                                // handler exists, and such a handler would round trip to the server on
-                                // every pointer move of every drag.
-                                <td class="tt-cell drop-cell @(invalid ? "invalid" : "") @(block is not null ? "blocked" : "")"
-                                    @onclick="() => OnCellClick(day, hour)"
-                                    @ondrop="() => OnDrop(day, hour)">
-                                    @foreach (var slot in placed)
-                                    {
-                                        var slotRooms = RoomOptions(slot.ClassSubject);
-                                        <div class="postit for-class placed @(slotRooms.Count > 0 ? "has-room" : "") @(ReferenceEquals(_dragSlot, slot) ? "dragging" : "")"
-                                             draggable="true"
-                                             style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
-                                             title="@Prefs.T("schedule.moveSlot")"
-                                             @ondragstart="() => OnSlotDragStart(slot)"
-                                             @ondragend="OnDragEnd">
-                                            @pinButton(
-                                                slot.HardPinned,
-                                                Prefs.T(slot.HardPinned ? "pin.unpinSlot" : "pin.pinSlot"),
-                                                () => ToggleSlotPin(slot))
-                                            <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
-                                            <div class="pi-main">@slot.ClassSubject.Subject.Name</div>
-                                            @if (slotRooms.Count > 1)
-                                            {
-                                                @placedRoomPicker(slot, slotRooms)
-                                            }
-                                            else if (slotRooms.Count == 1)
-                                            {
-                                                @roomLabel(slotRooms[0])
-                                            }
-                                            <div class="pi-alt" title="@slot.ClassSubject.Teacher.Name">@slot.ClassSubject.Teacher.Name</div>
-                                        </div>
-                                    }
-                                    @if (block is not null)
-                                    {
-                                        <div class="postit for-class blocked">
-                                            @pinButton(
-                                                block.HardPinned,
-                                                Prefs.T(block.HardPinned ? "pin.unpinBlock" : "pin.pinBlock"),
-                                                () => ToggleBlockPin(day, hour))
-                                            <button class="pi-remove" draggable="false"
-                                                    @onclick="() => Unblock(day, hour, force: false)"
-                                                    @onclick:stopPropagation="true"
-                                                    title="@Prefs.T("block.unblock")">×</button>
-                                            <div class="pi-main">@Prefs.T("block.badge")</div>
-                                            <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
-                                        </div>
-                                    }
-                                    @* Both prompts belong to the cell, not the tile: a tile clips
-                                       what overflows it, and one cell holds at most one of them. *@
-                                    @if (PendingRemoval(placed) is { } pinnedSlot)
-                                    {
-                                        @pinnedConfirm(
-                                            Prefs.T("pin.confirmSlot"),
-                                            Prefs.T("pin.deleteAnyway"),
-                                            () => ConfirmRemoveSlot(pinnedSlot))
-                                    }
-                                    @if (IsUnblockConfirmOpen(day, hour))
-                                    {
-                                        @pinnedConfirm(
-                                            Prefs.T("pin.confirmBlock"),
-                                            Prefs.T("pin.unblockAnyway"),
-                                            () => Unblock(day, hour, force: true))
-                                    }
-                                    @if (IsBlockEditorOpen(day, hour))
-                                    {
-                                        @blockEditor
-                                    }
-                                    @if (showError)
-                                    {
-                                        <div class="cell-error">@_message</div>
-                                    }
-                                </td>
+                                @roomPicker(cs, rooms)
                             }
-                        </tr>
+                            else if (rooms.Count == 1)
+                            {
+                                @roomLabel(rooms[0])
+                            }
+                            <div class="pi-main" title="@cs.Subject.Name">@cs.Subject.Name</div>
+                            <div class="pi-hours" title="@Prefs.T("schedule.hoursLeft")">@left</div>
+                            <div class="pi-alt" title="@cs.Teacher.Name">@cs.Teacher.Name</div>
+                        </div>
                     }
-                </tbody>
-            </table>
+                </div>
+                @if (selectedClassCs is not null)
+                {
+                    <p class="list-warn">
+                        @Prefs.T("schedule.cantTakePre")
+                        <strong>@selectedClassCs.Subject.Name / @selectedClassCs.Teacher.Name</strong>@Prefs.T("schedule.cantTakePost")
+                    </p>
+                }
+                <p class="list-warn">@Prefs.T("schedule.boardHelpClass")</p>
+                <p class="list-warn board-help-compact">@Prefs.T("block.hintClass")</p>
+            </section>
+            <div class="board-week">
+                <div class="scroll">
+                    <table class="timetable board" style="--rows:@classHours.Count">
+                        <thead>
+                            <tr>
+                                <th class="time-col">@Prefs.T("label.time")</th>
+                                @foreach (var day in Days)
+                                {
+                                    <th>@Prefs.Day(day)</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var hour in classHours)
+                            {
+                                <tr>
+                                    <th class="time-col">@ActiveSettings.FormatClockHour(hour)</th>
+                                    @foreach (var day in Days)
+                                    {
+                                        var placed = ClassBoardSlots(editClass.Id, day, hour);
+                                        var block = ClassBlockAt(editClass, day, hour);
+                                        var invalid = IsRefused(pendingClass, day, hour);
+                                        var showError = _errorDay == day && _errorHour == hour && !string.IsNullOrWhiteSpace(_message);
+                                        // `drop` only fires on a cell whose dragover was preventDefault-ed, and
+                                        // wwwroot/js/dragdrop.js is what does that. Not @ondragover:preventDefault
+                                        // here: it records a flag no listener ever reads unless an @ondragover
+                                        // handler exists, and such a handler would round trip to the server on
+                                        // every pointer move of every drag.
+                                        <td class="tt-cell drop-cell @(invalid ? "invalid" : "") @(block is not null ? "blocked" : "")"
+                                            @onclick="() => OnCellClick(day, hour)"
+                                            @ondrop="() => OnDrop(day, hour)">
+                                            @foreach (var slot in placed)
+                                            {
+                                                var slotRooms = RoomOptions(slot.ClassSubject);
+                                                <div class="postit for-class placed @(slotRooms.Count > 0 ? "has-room" : "") @(ReferenceEquals(_dragSlot, slot) ? "dragging" : "")"
+                                                     draggable="true"
+                                                     style="background:@SubjectColor(slot.ClassSubject.SubjectId)"
+                                                     title="@Prefs.T("schedule.moveSlot")"
+                                                     @ondragstart="() => OnSlotDragStart(slot)"
+                                                     @ondragend="OnDragEnd">
+                                                    @pinButton(
+                                                        slot.HardPinned,
+                                                        Prefs.T(slot.HardPinned ? "pin.unpinSlot" : "pin.pinSlot"),
+                                                        () => ToggleSlotPin(slot))
+                                                    <button class="pi-remove" draggable="false" @onclick="() => RemoveSlot(slot)" @onclick:stopPropagation="true" title="@Prefs.T("schedule.removeSlot")">×</button>
+                                                    <div class="pi-main">@slot.ClassSubject.Subject.Name</div>
+                                                    @if (slotRooms.Count > 1)
+                                                    {
+                                                        @placedRoomPicker(slot, slotRooms)
+                                                    }
+                                                    else if (slotRooms.Count == 1)
+                                                    {
+                                                        @roomLabel(slotRooms[0])
+                                                    }
+                                                    <div class="pi-alt" title="@slot.ClassSubject.Teacher.Name">@slot.ClassSubject.Teacher.Name</div>
+                                                </div>
+                                            }
+                                            @if (block is not null)
+                                            {
+                                                <div class="postit for-class blocked">
+                                                    @pinButton(
+                                                        block.HardPinned,
+                                                        Prefs.T(block.HardPinned ? "pin.unpinBlock" : "pin.pinBlock"),
+                                                        () => ToggleBlockPin(day, hour))
+                                                    <button class="pi-remove" draggable="false"
+                                                            @onclick="() => Unblock(day, hour, force: false)"
+                                                            @onclick:stopPropagation="true"
+                                                            title="@Prefs.T("block.unblock")">×</button>
+                                                    <div class="pi-main">@Prefs.T("block.badge")</div>
+                                                    <div class="pi-alt" title="@BlockTileText(block.Reason, block.Display)">@BlockTileText(block.Reason, block.Display)</div>
+                                                </div>
+                                            }
+                                            @* Both prompts belong to the cell, not the tile: a tile clips
+                                               what overflows it, and one cell holds at most one of them. *@
+                                            @if (PendingRemoval(placed) is { } pinnedSlot)
+                                            {
+                                                @pinnedConfirm(
+                                                    Prefs.T("pin.confirmSlot"),
+                                                    Prefs.T("pin.deleteAnyway"),
+                                                    () => ConfirmRemoveSlot(pinnedSlot))
+                                            }
+                                            @if (IsUnblockConfirmOpen(day, hour))
+                                            {
+                                                @pinnedConfirm(
+                                                    Prefs.T("pin.confirmBlock"),
+                                                    Prefs.T("pin.unblockAnyway"),
+                                                    () => Unblock(day, hour, force: true))
+                                            }
+                                            @if (IsBlockEditorOpen(day, hour))
+                                            {
+                                                @blockEditor
+                                            }
+                                            @if (showError)
+                                            {
+                                                <div class="cell-error">@_message</div>
+                                            }
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
 }
