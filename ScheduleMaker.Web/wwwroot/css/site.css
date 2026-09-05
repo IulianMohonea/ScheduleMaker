@@ -151,8 +151,15 @@ html, body {
    once the trimming above has been applied; where it under-shoots, the page scrolls a little and the
    grid is still taller than it was — a page scroll beats a nested one. The floor keeps a very short
    window usable. Worst case (720p) is ~500px, up from 480; 1080p gets ~860px. */
+/* ⬇ `/ var(--zoom)` on every height budget in this file. MainLayout's zoom control renders the page
+   through CSS `zoom`, which scales the box but NOT `vh`: the viewport stays 100vh of CSS pixels
+   whatever the factor. So at 50% a `100vh - 220px` box came out half the window tall, the rows past
+   the fold stayed past it, and the bottom half of the screen was blank — zooming out bought margin
+   instead of hours. Divided by the factor, the box grows by exactly what the zoom shrinks it by, so
+   zooming out shows MORE of the timetable, which is the whole point of the gesture. --zoom is set
+   beside `zoom:` on .content by MainLayout and inherits everywhere. */
 .page.wide .scroll {
-    max-height: calc(100vh - 220px);
+    max-height: calc(100vh / var(--zoom, 1) - 220px);
     min-height: 320px;
 }
 
@@ -172,7 +179,13 @@ html, body {
 
     /* Two fewer lines above the hour rows, so the rows may prefer to be that much taller. */
     .page.wide .panel.board {
-        --board-chrome: 430px;
+        --board-chrome: 470px;
+    }
+
+    /* Focșani has already dropped these two lines at every height (see its own block), so what is
+       left to shave here is the rest of its trimmed chrome. */
+    .page.wide.preset-focsani .panel.board {
+        --board-chrome: 360px;
     }
 }
 
@@ -965,14 +978,13 @@ table.timetable.master {
        nav, h2, the controls/snapshots row) plus the panel's own head, the palette title, the
        palette, the hints under it and the day header row. An estimate, like the 220px in
        .page.wide .scroll — it decides how tall the rows PREFER to be, and the flex box below is
-       what actually keeps the grid inside the window if it under-shoots. Cut by 40px when the
-       palette tile was halved (68px -> 34px, 86 -> 43 with a room strip), which also fits more of
-       them on one wrapped row. */
-    --board-chrome: 500px;
+       what actually keeps the grid inside the window if it under-shoots. The Focșani preset, which
+       shrinks the palette, sets a lower figure of its own — see that block. */
+    --board-chrome: 540px;
     /* The panel never grows past the window; --page-chrome is the part above the panel alone, so
        under-shooting --board-chrome costs an inner scroll rather than a page that keeps growing. */
     --page-chrome: 250px;
-    max-height: calc(100vh - var(--page-chrome));
+    max-height: calc(100vh / var(--zoom, 1) - var(--page-chrome));
 }
 
 .board-body {
@@ -1028,19 +1040,10 @@ table.timetable.master {
    keeps taller rows. One variable for both the row and the tile in it: a tile sized independently
    would float in a row that had grown. */
 table.timetable.board {
-    --board-h: calc(100vh - var(--board-chrome, 500px));
+    /* `/ var(--zoom)` for the reason spelled out on .page.wide .scroll: zooming out has to hand the
+       rows the pixels it just bought, or the hours below the fold stay below it. */
+    --board-h: calc(100vh / var(--zoom, 1) - var(--board-chrome, 540px));
     --row-h: clamp(30px, calc(var(--board-h) / var(--rows, 12)), var(--row-max, 56px));
-}
-
-/* The viewer's third corner toggle (UiPreferences.BoardRows → .page.board-fit on <main>, the
-   default): the 56px ceiling goes and the rows take whatever the window has, so on a 2560x1440
-   screen the whole week — Monday to Friday, 07:30 to 18:30 — fills the window instead of ending two
-   thirds of the way down it (~66px a row there). 96px is still a ceiling, for the board that is
-   showing only a handful of hours: rows the height of a paragraph would read as a bug, not as room
-   to spare. The 30px floor below it never moves — it is what fits the whole day on a short window,
-   and it is what the compact placed tile is drawn for. */
-.page.board-fit table.timetable.board {
-    --row-max: 96px;
 }
 
 table.timetable.board tbody tr {
@@ -1055,17 +1058,12 @@ table.timetable.board tbody tr {
 
 .postit {
     position: relative;
-    /* Half the tile it used to be (96x68): the palette is a supply of hours to drag, not something
-       to read at length, and every pixel it gives back is height the hour rows get. Everything on
-       it steps down with it — the type, the room strip and the outline below — so the tile stays
-       the same drawing, only smaller. The names that no longer fit ride in the `title` the markup
-       already puts on each line. */
-    width: 48px;
-    height: 34px;
-    border-radius: 4px;
+    width: 96px;
+    height: 68px;
+    border-radius: 6px;
     border: 1px solid var(--lesson-edge);
     box-shadow: 0 1px 2px var(--shadow);
-    padding: 2px 3px;
+    padding: 4px 6px;
     cursor: grab;
     user-select: none;
     overflow: hidden;
@@ -1082,7 +1080,7 @@ table.timetable.board tbody tr {
 }
 
 .postit.selected {
-    outline: 2px solid var(--accent);
+    outline: 3px solid var(--accent);
     outline-offset: 1px;
 }
 
@@ -1095,45 +1093,35 @@ table.timetable.board tbody tr {
    subject underneath, the class board puts the subject on top and the teacher underneath. */
 .postit .pi-main {
     position: absolute;
-    /* Top-aligned rather than centred, for the reason .postit.placed already is: in a 34px tile a
-       centred line and the hours/alt row below it fight for the same pixels. */
-    top: 1px;
+    top: 50%;
     left: 0;
     right: 0;
-    transform: none;
-    padding: 0 2px;
+    transform: translateY(-50%);
+    padding: 0 4px;
     text-align: center;
     font-weight: 700;
-    font-size: 0.72rem;
-    line-height: 1.15;
+    font-size: 0.95rem;
+    line-height: 1.1;
     color: var(--ink-on-lesson);
     overflow: hidden;
 }
 
-/* Palette tiles only — placed and blocked ones sit in a grid cell and keep their own wrapping.
-   Half the width means a long name would wrap, and its second line would land on the hours/alt
-   row; one line with an ellipsis is what the `title` tooltip is there to complete. */
-.palette > .postit .pi-main {
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-
 .postit .pi-hours {
     position: absolute;
-    bottom: 1px;
-    left: 3px;
-    font-size: 0.6rem;
+    bottom: 3px;
+    left: 5px;
+    font-size: 0.72rem;
     font-weight: 700;
     color: var(--ink-on-lesson);
 }
 
 .postit .pi-alt {
     position: absolute;
-    bottom: 1px;
-    right: 3px;
-    font-size: 0.58rem;
+    bottom: 3px;
+    right: 5px;
+    font-size: 0.68rem;
     color: var(--ink-on-lesson-soft);
-    max-width: 28px;
+    max-width: 64px;
     text-align: right;
     white-space: nowrap;
     overflow: hidden;
@@ -1143,15 +1131,15 @@ table.timetable.board tbody tr {
 /* Class board: the top line is a subject name and the bottom one a teacher's name, both longer than
    a class code, so the tile is wider and gives the alt line more of it. */
 .postit.for-class {
-    width: 64px;
+    width: 128px;
 }
 
 .postit.for-class .pi-main {
-    font-size: 0.66rem;
+    font-size: 0.82rem;
 }
 
 .postit.for-class .pi-alt {
-    max-width: 44px;
+    max-width: 92px;
 }
 
 /* A placed lesson can be dragged to another cell, so it grabs like a palette post-it. */
@@ -1310,19 +1298,17 @@ table.timetable.board tbody tr {
    painted on the tile, so its options take the ordinary surface colours instead. */
 .postit .pi-room {
     position: absolute;
-    top: 2px;
-    left: 3px;
-    right: 3px;
+    top: 3px;
+    left: 4px;
+    right: 4px;
     z-index: 2;
-    /* 13px is the floor for a strip that is a <select> on a multi-room assignment: it still takes a
-       click. The placed lesson's chip overrides this pair further down. */
-    height: 13px;
-    padding: 0 1px;
+    height: 18px;
+    padding: 0 2px;
     border: 1px solid var(--lesson-edge);
-    border-radius: 2px;
+    border-radius: 3px;
     background: transparent;
     color: var(--ink-on-lesson);
-    font-size: 0.55rem;
+    font-size: 0.68rem;
     line-height: 1;
     cursor: pointer;
 }
@@ -1337,7 +1323,7 @@ table.timetable.board tbody tr {
     border-color: transparent;
     background: transparent;
     cursor: inherit;
-    line-height: 13px;
+    line-height: 18px;
     font-weight: 600;
     text-align: center;
     white-space: nowrap;
@@ -1349,14 +1335,13 @@ table.timetable.board tbody tr {
    under it. Never on a placed lesson: that one puts its room in the free bottom-left corner instead
    (below), and it lives in a grid row sized to the window (42–56px) — this rule sits after
    `.postit.placed`, so without the :not() it won out on source order and stretched every roomed
-   lesson in the timetable to its height. */
+   lesson in the timetable to 86px. */
 .postit.has-room:not(.placed) {
-    height: 43px;
+    height: 86px;
 }
 
-/* Clear of the 13px strip above it, the way the 34px tile's line clears the top edge. */
 .postit.has-room:not(.placed) .pi-main {
-    top: 16px;
+    top: calc(50% + 9px);
 }
 
 /* On a placed lesson the top is the two corner buttons and the name, and the bottom-left corner is
@@ -1416,6 +1401,223 @@ table.timetable.board .drop-cell.invalid:hover {
     padding: 2px 5px;
     border-radius: 4px;
     box-shadow: 0 1px 3px var(--shadow-strong);
+}
+
+/* ---- The "Focșani" view preset ----
+   The second of the two view presets (UiPreferences.ViewPreset → `preset-focsani` on
+   <main class="page">, set by the third corner toggle beside language and theme). Standard is every
+   number above this block, unchanged — the sizes the app has always had, comfortable on any window.
+   Focșani is **a density preset for the 2560×1440 screen the school works on**, and it has one job:
+   put the whole of /schedule on it at once — all five days, every hour of the 07:30–18:30 day, and
+   as many classes or teachers of the overview as will go — with no inner scroll and nothing cut off.
+
+   That is a height budget, and the preset works it from both ends: it takes chrome away and hands
+   the difference to the grid. Five moves, in the order they pay:
+
+   1. **Page chrome** (§ 2 below). On the wide page the title, nav, headings and panel padding are
+      trimmed, which is ~70px off everything standing between the window top and the grid. Both
+      estimates come down with it — --page-chrome 250 → 220, --board-chrome 540 → 420.
+   2. **Board chrome** (§ 3). The palette title and the compact help line go, the way the short-window
+      media query already drops them: by the time somebody is on this preset the gesture is learned,
+      and the board head one line up already names the teacher or class. The "can't take" warning and
+      the main help line stay — those are answers, not decoration.
+   3. **The palette post-it** (§ 4) drops to 44×30, under half the 96×68 tile above (58px wide on the
+      class board, 40px tall when a room strip sits on top of it), with the type, the strip, the
+      padding and the selection outline stepped down to match. Nothing is dropped from the tile: the
+      class or subject, the hours left, the teacher or subject and the room are all still on it, and
+      the full text of both names rides in the `title` each line already carries — at this width they
+      are ellipsed rather than wrapped, because a wrapped second line would land on the hours row.
+   4. **The hour rows take everything the first three gave back** (§ 5): --row-max goes from 56px to
+      96px, so the rows fill the window instead of stopping short of it. On a 2560×1440 screen that
+      is ~73px a row, twelve of them, and the board ends where the window does. The 30px floor never
+      moves, so a short window still fits the whole day.
+   5. **The overview grid** (§ 6) puts more rows on screen the same way: tighter cell padding and a
+      smaller face take a class row from ~38px to ~27px, which is a third more teachers or classes
+      above the fold. The columns needed nothing — the master grid already guarantees all five days
+      at 100% zoom (see table.timetable.master).
+
+   What the preset never touches: **what is on the board**. Same five days, same twelve hours, same
+   lessons, same rules. It is a size, not a filter. Everything below is also scoped to the palette
+   tiles you drag FROM (`.palette > .postit`) — a placed or blocked lesson is sized by its grid row
+   (--row-h), shared by both presets. */
+/* ---- § 4. The palette post-it ---- */
+.page.preset-focsani .palette {
+    gap: 0.35rem;
+}
+
+.page.preset-focsani .palette > .postit {
+    width: 44px;
+    height: 30px;
+    border-radius: 4px;
+    padding: 2px 3px;
+}
+
+.page.preset-focsani .palette > .postit.for-class {
+    width: 58px;
+}
+
+.page.preset-focsani .palette > .postit.selected {
+    outline: 2px solid var(--accent);
+}
+
+/* Top-aligned rather than centred, for the reason .postit.placed already is: in a 30px tile a
+   centred line and the hours/alt row under it fight for the same pixels. */
+.page.preset-focsani .palette > .postit .pi-main {
+    top: 1px;
+    transform: none;
+    padding: 0 2px;
+    font-size: 0.68rem;
+    line-height: 1.1;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.page.preset-focsani .palette > .postit.for-class .pi-main {
+    font-size: 0.62rem;
+}
+
+.page.preset-focsani .palette > .postit .pi-hours {
+    bottom: 0;
+    left: 2px;
+    font-size: 0.56rem;
+}
+
+.page.preset-focsani .palette > .postit .pi-alt {
+    bottom: 0;
+    right: 2px;
+    font-size: 0.54rem;
+    max-width: 24px;
+}
+
+.page.preset-focsani .palette > .postit.for-class .pi-alt {
+    max-width: 36px;
+}
+
+/* 12px is the floor for a strip that is a <select> where the assignment names several rooms: it
+   still takes a click. A single-room tile shows the same strip as a label. */
+.page.preset-focsani .palette > .postit .pi-room {
+    top: 2px;
+    left: 2px;
+    right: 2px;
+    height: 12px;
+    padding: 0 1px;
+    border-radius: 2px;
+    font-size: 0.54rem;
+}
+
+.page.preset-focsani .palette > .postit .pi-room-one {
+    line-height: 12px;
+}
+
+.page.preset-focsani .palette > .postit.has-room {
+    height: 40px;
+}
+
+.page.preset-focsani .palette > .postit.has-room .pi-main {
+    top: 13px;
+}
+
+/* ---- § 2. Page chrome: everything between the window top and the grid ----
+   Only on the wide page (/schedule) — the reading pages are not what this preset is for, and their
+   measure is deliberate. Nothing is hidden, only tightened: the title, nav, headings and panels all
+   still work exactly as they do on Standard. */
+.page.wide.preset-focsani {
+    padding: 0.4rem 0.6rem 0.6rem;
+}
+
+.page.wide.preset-focsani .corner-prefs {
+    margin-bottom: 0.2rem;
+}
+
+.page.wide.preset-focsani .app-title {
+    font-size: 1.05rem;
+    margin-bottom: 0.15rem;
+}
+
+.page.wide.preset-focsani .top-nav {
+    margin-bottom: 0.4rem;
+    padding-bottom: 0.25rem;
+}
+
+/* Shrunk, not hidden: the nav tab above is highlighted, but a page with no heading reads as broken
+   and the heading is what a screen reader lands on after the title. */
+.page.wide.preset-focsani h2 {
+    font-size: 0.95rem;
+    margin: 0 0 0.3rem;
+}
+
+.page.wide.preset-focsani .panel {
+    padding: 0.5rem 0.6rem;
+    margin-bottom: 0.5rem;
+}
+
+.page.wide.preset-focsani .list-warn {
+    margin: 0.25rem 0;
+}
+
+/* ---- § 3. Board chrome ----
+   The two lines the short-window media query already treats as expendable, dropped at every height:
+   the palette title (the board head names that teacher or class one line up) and the compact block
+   hint. The "can't take …" warning and the main help line stay — those answer a question. */
+.page.preset-focsani .board-help-compact,
+.page.preset-focsani .board-palette-title {
+    display: none;
+}
+
+.page.preset-focsani .board-head h3 {
+    font-size: 1rem;
+    margin: 0 0 0.3rem;
+}
+
+/* Both estimates drop by what §§ 2–3 took away: ~30px of page chrome and ~90px above the hour rows
+   (~50 of it the palette, the rest the trimmed panels and headings). Under-shooting costs an inner
+   scroll rather than a page that grows, so these stay a little generous.
+   (The <900px-tall variant is beside Standard's, up in the media query — it has to be, to outrank
+   it there.) */
+.page.preset-focsani .panel.board {
+    --board-chrome: 420px;
+    --page-chrome: 220px;
+}
+
+/* ---- § 5. The hour rows collect what §§ 2–4 gave back ----
+   The ceiling that makes twelve hours FILL a 1440p window (~73px a row) instead of stopping at 56px
+   and leaving the bottom of the board empty. Still a ceiling, for the board showing only a handful
+   of hours: rows the height of a paragraph would read as a bug, not as room to spare. */
+.page.preset-focsani table.timetable.board {
+    --row-max: 96px;
+}
+
+/* ---- § 6. The overview grid: more rows above the fold ----
+   Columns needed nothing (table.timetable.master already fits all five days at 100%); it is the
+   ROWS that ran off the bottom, one per teacher or class. Tighter padding and a smaller face take a
+   row from ~38px to ~27px — about a third more of the school on screen — without touching the
+   ellipsis-and-tooltip rule that keeps a long name readable. */
+.page.preset-focsani .timetable.master {
+    font-size: 0.74rem;
+}
+
+.page.preset-focsani .timetable.master th,
+.page.preset-focsani .timetable.master td {
+    padding-top: 0.1rem;
+    padding-bottom: 0.1rem;
+}
+
+.page.preset-focsani .timetable.master .tt-cell {
+    font-size: 0.62rem;
+}
+
+.page.preset-focsani .timetable.master .cell-lesson {
+    padding: 0 3px;
+    margin-bottom: 1px;
+    line-height: 1.1;
+}
+
+.page.preset-focsani .timetable.master .hour-head {
+    font-size: 0.58rem;
+}
+
+.page.preset-focsani .axis-time {
+    line-height: 1.1;
 }
 
 /* ---- Blocked hours ---- */
@@ -1640,7 +1842,7 @@ table.timetable.board .drop-cell.blocked:hover {
 }
 
 .scroll {
-    max-height: 480px;
+    max-height: calc(480px / var(--zoom, 1));
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: 6px;

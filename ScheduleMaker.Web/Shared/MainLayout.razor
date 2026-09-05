@@ -5,11 +5,11 @@
 @inject UiPreferences Prefs
 @inject NavigationManager Navigation
 
-@* .board-fit (UiPreferences.BoardRowsClass) is read by site.css alone — it raises the edit board's
-   --row-max so the hour rows take the whole window instead of stopping at 56px. It rides on this
-   element rather than on the page inside, so the toggle below re-renders it without @Body having
-   to re-render at all (see the note on OnPrefsChanged). *@
-<main class="page @(IsWidePage ? "wide" : null) @Prefs.BoardRowsClass">
+@* preset-focsani (UiPreferences.ViewPresetClass) is read by site.css alone — it is the whole of the
+   Focșani view preset: smaller palette post-its and hour rows that take the window. It rides on this
+   element rather than on the page inside, so the toggle below re-renders it without @Body having to
+   re-render at all (see the note on OnPrefsChanged). *@
+<main class="page @(IsWidePage ? "wide" : null) @Prefs.ViewPresetClass">
     @* The viewer's own three choices, pinned to the top-right corner: each is a single toggle showing
        the setting currently in force, with the tooltip saying what a click will do. *@
     <div class="corner-prefs">
@@ -26,10 +26,10 @@
             <span class="pref-text">@Prefs.T(IsDark ? "header.themeDark" : "header.themeLight")</span>
         </button>
         <button type="button" class="pref-toggle"
-                @onclick="ToggleBoardRows"
-                title="@Prefs.T(IsFitRows ? "header.boardRowsToStandard" : "header.boardRowsToFit")">
-            <span class="pref-glyph">@(IsFitRows ? "↕" : "≡")</span>
-            <span class="pref-text">@Prefs.T(IsFitRows ? "header.boardRowsFit" : "header.boardRowsStandard")</span>
+                @onclick="ToggleViewPreset"
+                title="@Prefs.T(IsFocsani ? "header.viewToStandard" : "header.viewToFocsani")">
+            <span class="pref-glyph">@(IsFocsani ? "🔎" : "🖥")</span>
+            <span class="pref-text">@Prefs.T(IsFocsani ? "header.viewFocsani" : "header.viewStandard")</span>
         </button>
     </div>
 
@@ -69,7 +69,14 @@
             <NavLink href="generate">@Prefs.T("nav.generate")</NavLink>
         </nav>
     </header>
-    <article class="content" style="zoom:@ZoomCss">
+    @* The same number the `zoom` property gets, handed to the stylesheet under two names: CSS `zoom`
+       scales the box but not `vh`, so every height budget in site.css divides by it (see the note on
+       .page.wide .scroll). Without it, zooming out shrank the timetable's box by the same factor as
+       its contents — you saw exactly as many hours as before, in a smaller box, with the rest of the
+       window blank. `--zoom` is the effective factor for anything here; `--page-zoom` is this page's
+       own share of it, which ScheduleView's grid-zoom wrapper multiplies its factor into, since the
+       two nest and a box inside both is scaled by the product. *@
+    <article class="content" style="zoom:@ZoomCss; --zoom:@ZoomCss; --page-zoom:@ZoomCss">
         @Body
     </article>
 </main>
@@ -88,13 +95,26 @@
     private int ZoomPercent => (int)Math.Round(_zoom * 100);
     private string ZoomCss => _zoom.ToString("0.###", CultureInfo.InvariantCulture);
 
-    private void Zoom(double delta) => _zoom = Math.Clamp(Math.Round(_zoom + delta, 2), 0.3, 1.5);
-    private void ResetZoom() => _zoom = 1.0;
+    // Zooming changes what fits on the page, not just its scale (--zoom above), so the page inside
+    // @Body is told to re-render as well: Blazor skips a child whose parameters are unchanged, and a
+    // routed page has none, so without this nudge only this layout would repaint. It costs one render
+    // of the open page per click and keeps everything the page measures for itself in step.
+    private void Zoom(double delta)
+    {
+        _zoom = Math.Clamp(Math.Round(_zoom + delta, 2), 0.3, 1.5);
+        Prefs.NotifyLayoutChanged();
+    }
+
+    private void ResetZoom()
+    {
+        _zoom = 1.0;
+        Prefs.NotifyLayoutChanged();
+    }
 
     private bool IsDark => Prefs.Theme == UiTheme.Dark;
     private bool IsEnglish => Prefs.Language == UiLanguage.English;
 
-    private bool IsFitRows => Prefs.BoardRows == UiBoardRows.Fit;
+    private bool IsFocsani => Prefs.ViewPreset == UiViewPreset.Focsani;
 
     private bool IsDataSection => CurrentRoute() is { } route
         && DataSectionRoutes.Contains(route, StringComparer.OrdinalIgnoreCase);
@@ -150,7 +170,7 @@
 
     private void ToggleTheme() => Prefs.ToggleTheme();
 
-    private void ToggleBoardRows() => Prefs.ToggleBoardRows();
+    private void ToggleViewPreset() => Prefs.ToggleViewPreset();
 
     // Keep the dropdown selection in sync when the profile changes elsewhere (e.g. Profiles page).
     private void OnActiveProfileChanged() => InvokeAsync(StateHasChanged);

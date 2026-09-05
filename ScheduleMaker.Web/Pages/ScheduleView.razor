@@ -264,7 +264,13 @@
 </div>
 </div>
 
-<div class="grid-zoom" style="zoom:@GridZoomCss">
+@* The grid zoom nests inside the page zoom (MainLayout's .content), so a box in here is scaled by
+   the product of the two — which is what --zoom has to be for the height budgets in site.css that
+   divide by it. Multiplying --page-zoom rather than reading --zoom keeps it a plain definition
+   instead of a cycle. Without this the grid zoom was the worse of the two bugs: zooming out shrank
+   the timetable's box along with its contents, so the hours past the fold stayed past it and the
+   window went blank below the grid. *@
+<div class="grid-zoom" style="zoom:@GridZoomCss; --zoom:calc(var(--page-zoom, 1) * @GridZoomCss)">
 
 @if (editTeacher is not null)
 {
@@ -805,6 +811,9 @@ else
     private double _gridZoom = 1.0;
     private int GridZoomPercent => (int)Math.Round(_gridZoom * 100);
     private string GridZoomCss => _gridZoom.ToString("0.###", CultureInfo.InvariantCulture);
+    // Both of these change how much of the week fits, not just its scale (--zoom on .grid-zoom
+    // above), and this component owns the markup that carries it — so the ordinary re-render after
+    // an event handler is what puts the new factor on the wrapper.
     private void GridZoom(double delta) => _gridZoom = Math.Clamp(Math.Round(_gridZoom + delta, 2), 0.3, 1.5);
     private void ResetGridZoom() => _gridZoom = 1.0;
 

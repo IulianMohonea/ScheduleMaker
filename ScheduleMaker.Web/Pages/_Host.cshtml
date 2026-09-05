@@ -1,6 +1,7 @@
 @page "/"
 @namespace ScheduleMaker.Web.Pages
 @using ScheduleMaker.Web.Services
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment HostEnvironment
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
 @{
     Layout = null;
@@ -10,7 +11,16 @@
     // component starts out in the right language, so there is no flash and no JS has to run first.
     // See UiPreferences.
     var cookies = ViewContext.HttpContext.Request.Cookies;
-    var (languageTag, themeTag, boardRowsTag) = UiPreferences.ParseCookie(cookies[UiPreferences.CookieName]);
+    var (languageTag, themeTag, viewPresetTag) = UiPreferences.ParseCookie(cookies[UiPreferences.CookieName]);
+
+    // Cache-buster for the stylesheet, stamped with the file's own last-write time. Without it a
+    // browser that already has site.css keeps serving it from its cache after a rebuild — an edit to
+    // the CSS then looks like it did nothing at all, which is exactly how it was found. One file stat
+    // per page load, on a LAN app: cheaper than telling somebody to hard-refresh.
+    var cssPath = System.IO.Path.Combine(HostEnvironment.WebRootPath, "css", "site.css");
+    var cssStamp = System.IO.File.Exists(cssPath)
+        ? System.IO.File.GetLastWriteTimeUtc(cssPath).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        : "1";
 }
 <!DOCTYPE html>
 <html lang="@languageTag" data-theme="@themeTag">
@@ -19,12 +29,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>School Schedule Maker</title>
     <base href="~/" />
-    <link rel="stylesheet" href="css/site.css" />
+    <link rel="stylesheet" href="css/site.css?v=@cssStamp" />
 </head>
 <body>
     <component type="typeof(App)" render-mode="ServerPrerendered"
                param-LanguageTag="languageTag" param-ThemeTag="themeTag"
-               param-BoardRowsTag="boardRowsTag" />
+               param-ViewPresetTag="viewPresetTag" />
 
     <div id="blazor-error-ui">
         An unhandled error has occurred.

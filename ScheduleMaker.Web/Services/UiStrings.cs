@@ -74,16 +74,16 @@ namespace ScheduleMaker.Web.Services
             ["header.themeLight"] = ("Luminos", "Light"),
             ["header.themeToDark"] = ("Comută pe tema întunecată", "Switch to the dark theme"),
             ["header.themeToLight"] = ("Comută pe tema luminoasă", "Switch to the light theme"),
-            // The board always shows all five days and the whole 07:30–18:30 day; this toggle only
-            // decides whether its hour rows fill the window or stop at the height they always had.
-            ["header.boardRowsFit"] = ("Rânduri: pe ecran", "Rows: fit screen"),
-            ["header.boardRowsStandard"] = ("Rânduri: standard", "Rows: standard"),
-            ["header.boardRowsToFit"] = (
-                "Întinde rândurile orarului pe toată înălțimea ferestrei",
-                "Stretch the timetable rows over the whole window"),
-            ["header.boardRowsToStandard"] = (
-                "Rânduri de înălțime standard (56px)",
-                "Standard-height rows (56px)"),
+            // Both presets show the same board — all five days and the whole 07:30–18:30 day. The
+            // Focșani one just draws it small enough to fit a 2560×1440 screen in one piece.
+            ["header.viewFocsani"] = ("Vizualizare: Focșani", "View: Focșani"),
+            ["header.viewStandard"] = ("Vizualizare: Standard", "View: Standard"),
+            ["header.viewToFocsani"] = (
+                "Vizualizarea Focșani: bilețele mai mici și rânduri pe toată înălțimea, ca toate cele cinci zile și toate orele 07:30–18:30 să încapă pe un ecran de 2560×1440",
+                "Focșani view: smaller post-its and full-height rows, so all five days and every 07:30–18:30 hour fit a 2560×1440 screen"),
+            ["header.viewToStandard"] = (
+                "Vizualizarea standard: bilețele 96×68 și rânduri de cel mult 56px",
+                "Standard view: 96×68 post-its and rows of at most 56px"),
 
             // ---- Navigation ----
             ["nav.menu"] = ("Meniu", "Menu"),
