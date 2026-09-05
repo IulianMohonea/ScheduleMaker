@@ -762,7 +762,12 @@ namespace ScheduleMaker.Web.Services
         private static bool IsCatalogEmpty(GetData data) =>
             data.Teachers.Count == 0 && data.Classes.Count == 0 && data.Subjects.Count == 0;
 
-        /// <summary>Empty the active profile (catalog and schedule).</summary>
+        /// <summary>
+        /// Empty the active profile (catalog and schedule). No page calls this any more — the
+        /// "Clean state" button was an unconfirmed way to wipe a profile in one click — but it is
+        /// the only in-place empty there is, so it stays for the tests and for a future caller that
+        /// asks first.
+        /// </summary>
         public void Clean()
         {
             lock (_gate)

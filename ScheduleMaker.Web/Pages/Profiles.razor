@@ -50,9 +50,25 @@
                     }
                     <button class="primary" @onclick="() => Duplicate(profile.Id)">@Prefs.T("profiles.duplicate")</button>
                     <button class="primary" @onclick="() => BeginRename(profile)">@Prefs.T("profiles.rename")</button>
-                    <button class="danger" @onclick="() => Delete(profile.Id)">@Prefs.T("common.delete")</button>
+                    <button class="danger" @onclick="() => AskDelete(profile.Id)">@Prefs.T("common.delete")</button>
                 }
             </div>
+
+            @* Deleting a profile takes its whole catalog, timetable and snapshots with it and no
+               copy is kept, so the second click is asked for in the page — the same prompt the
+               schedule board raises before a pinned hour is dropped. *@
+            @if (_confirmDeleteId == profile.Id)
+            {
+                <div class="confirm-inline">
+                    <div class="confirm-inline-text">@Prefs.T("profiles.delete.warning", profile.Name)</div>
+                    <div class="confirm-inline-actions">
+                        <button class="danger" @onclick="() => ConfirmDelete(profile.Id)">
+                            @Prefs.T("profiles.delete.confirm")
+                        </button>
+                        <button class="secondary" @onclick="CancelDelete">@Prefs.T("common.cancel")</button>
+                    </div>
+                </div>
+            }
         </div>
     }
 </div>
@@ -65,6 +81,7 @@
 @code {
     private string _newName = string.Empty;
     private int? _editingId;
+    private int? _confirmDeleteId;
     private string _editName = string.Empty;
     private string? _message;
 
@@ -98,6 +115,7 @@
     {
         _editingId = profile.Id;
         _editName = profile.Name;
+        _confirmDeleteId = null;
     }
 
     private void SaveRename(int id)
@@ -109,9 +127,19 @@
 
     private void CancelRename() => _editingId = null;
 
-    private void Delete(int id)
+    // Nothing is touched here: the click only opens the prompt on that row.
+    private void AskDelete(int id)
+    {
+        _message = null;
+        _confirmDeleteId = id;
+    }
+
+    private void CancelDelete() => _confirmDeleteId = null;
+
+    private void ConfirmDelete(int id)
     {
         var name = DataService.Profiles.FirstOrDefault(p => p.Id == id)?.Name;
+        _confirmDeleteId = null;
         DataService.DeleteProfile(id);
         _message = Prefs.T("profiles.msg.deleted", name, DataService.ActiveProfileName);
     }

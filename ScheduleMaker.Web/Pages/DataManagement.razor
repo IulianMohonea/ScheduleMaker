@@ -59,11 +59,6 @@
                 <InputFile id="excelUpload" OnChange="ImportFromExcel" accept=".xlsx,.xlsm,.xls" disabled="@_busy" />
             </label>
         </div>
-
-        <div class="field">
-            <label>@Prefs.T("data.startOver")</label>
-            <button class="danger" @onclick="Clean" disabled="@_busy">@Prefs.T("data.clean")</button>
-        </div>
     </div>
 
     @if (_busy)
@@ -243,13 +238,6 @@
         }
 
         return text;
-    }
-
-    private void Clean()
-    {
-        Reset();
-        DataService.Clean();
-        _message = Prefs.T("data.cleaned");
     }
 
     private void Reset()

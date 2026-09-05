@@ -153,8 +153,8 @@ namespace ScheduleMaker.Web.Services
                 "Sursa datelor: date-exemplu incluse (fișierul nu a fost găsit).",
                 "Data source: built-in sample data (workbook not found)."),
             ["index.card.dataDesc"] = (
-                "Importă date, editează profesori / clase / materii sau curăță starea",
-                "Import data, edit teachers / classes / subjects, or clean state"),
+                "Importă date, editează profesori / clase / materii sau schimbă fișiere de profil",
+                "Import data, edit teachers / classes / subjects, or exchange profile files"),
             ["index.card.generateTitle"] = ("Generează orarul", "Generate schedule"),
             ["index.card.generateDesc"] = (
                 "Rulează motorul de planificare și exportă",
@@ -168,11 +168,9 @@ namespace ScheduleMaker.Web.Services
                 "describe the imported workbook, not the data as it stands — edits made since are " +
                 "not reflected here:"),
             ["data.currentSource"] = ("Sursa curentă: {0}", "Current source: {0}"),
-            ["data.importReset"] = ("Import / resetare", "Import / reset"),
+            ["data.importReset"] = ("Import", "Import"),
             ["data.excelFile"] = ("Fișier Excel (.xlsx)", "Excel workbook (.xlsx)"),
             ["data.import"] = ("Importă", "Import"),
-            ["data.startOver"] = ("Începe de la zero", "Start over"),
-            ["data.clean"] = ("Curăță starea", "Clean state"),
             ["data.importing"] = ("Se importă…", "Importing…"),
             ["data.loadedFromFile"] = (
                 "S-au încărcat {0} profesori, {1} clase și {2} materii din {3}.",
@@ -187,7 +185,6 @@ namespace ScheduleMaker.Web.Services
                 "profilul curent rămâne salvat. Doar un profil gol este completat pe loc.",
                 "An import overwrites nothing: the workbook goes into a new profile named after it " +
                 "and the current profile stays saved. Only an empty profile is filled in place."),
-            ["data.cleaned"] = ("Datele au fost șterse. Modelul este acum gol.", "Data cleared. The model is now empty."),
             ["data.importFailed"] = ("Importul a eșuat: {0}", "Import failed: {0}"),
 
             ["data.export.title"] = ("Exportă profilul într-un fișier", "Export profile to a file"),
@@ -289,6 +286,16 @@ namespace ScheduleMaker.Web.Services
             ["profiles.duplicate"] = ("Duplică", "Duplicate"),
             ["profiles.rename"] = ("Redenumește", "Rename"),
             ["profiles.copySuffix"] = ("{0} (copie)", "{0} (copy)"),
+            ["profiles.delete.warning"] = (
+                "Ștergerea profilului '{0}' îi șterge definitiv profesorii, clasele, materiile și " +
+                "repartizările, împreună cu orarul salvat, instantaneele lui și setările lui. Nu " +
+                "se poate anula — dacă s-ar putea să-ți mai trebuiască, exportă-l întâi într-un " +
+                "fișier de profil.",
+                "Deleting the profile '{0}' permanently removes its teachers, classes, subjects " +
+                "and assignments, together with its saved timetable, its snapshots and its " +
+                "settings. This cannot be undone — export it to a profile file first if you might " +
+                "need it back."),
+            ["profiles.delete.confirm"] = ("Șterge definitiv", "Delete permanently"),
             ["profiles.msg.created"] = ("S-a creat și s-a comutat pe '{0}'.", "Created and switched to '{0}'."),
             ["profiles.msg.switched"] = ("S-a comutat pe '{0}'.", "Switched to '{0}'."),
             ["profiles.msg.duplicated"] = (

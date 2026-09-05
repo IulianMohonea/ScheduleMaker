@@ -445,6 +445,42 @@ html, body {
     color: var(--muted);
 }
 
+/* "Are you sure?" for a destructive row action — the board's .pin-confirm, laid out in the flow of
+   the list instead of floating over a grid cell, so an irreversible delete is asked for in the page
+   and in the viewer's language rather than through a browser confirm(). */
+.confirm-inline {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--bad-border);
+    border-radius: 6px;
+    background: var(--bad-bg);
+}
+
+.confirm-inline-text {
+    color: var(--text);
+    font-size: 0.88rem;
+    line-height: 1.35;
+}
+
+.confirm-inline-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+/* button.danger is pushed to the far right of an entity head by margin-left: auto; inside the
+   prompt the two answers belong side by side. */
+.confirm-inline-actions button.danger {
+    margin-left: 0;
+}
+
+.confirm-inline-actions button.secondary {
+    padding: 0.25rem 0.7rem;
+    font-size: 0.8rem;
+}
+
 .add-assignment {
     margin-top: 0.75rem;
     padding-top: 0.75rem;
@@ -1167,10 +1203,38 @@ table.timetable.board tbody tr {
    up too narrow for the ellipsis to help.
 
    Sizing all of it off --row-h instead was tried and abandoned: the fonts then changed under you as
-   you resized, and a tile that is legible at the floor is not improved by growing. */
+   you resized, and a tile that is legible at the floor is not improved by growing.
+
+   The name reads in the MIDDLE of the tile rather than along its top — but the middle of the band
+   ABOVE the bottom line, which is not the middle of the tile: `top: 50%` plus a -50% shift (what
+   the palette tile above still does) centres on the full height, and in a short row that drops the
+   name straight onto the subject/teacher line and the room chip. So the band is declared outright,
+   the top edge down to 16px short of the bottom one, and the name centred inside that.
+   16px is what the foot occupies: the room chip is the tallest thing down there (.postit.placed
+   .pi-room, 14px sitting 1px off the floor) plus 1px of air, and the alt line (~13px at 0.6rem)
+   fits in the same space. One number for both, so the name sits at the same height whether or not
+   the lesson names a room and a row of tiles reads straight across.
+   An absolutely positioned child measures against the tile's PADDING box, which is --row-h less 8px
+   (6px of tile height, 2px of border): a 26px band in Standard's 56px row and a 66px one under the
+   Focșani preset's 96px row, a ~13px line centred in either with room to spare. One rule for both
+   presets — neither the type nor the foot changes with the row.
+   `min-height` and `safe center` are for the 30px floor, where the band is 6px and nothing can
+   centre a 13px line in it. min-height (exactly one line) lets the box grow back down through the
+   band's bottom, so there the name is still drawn whole and top-aligned — the `top: 1px` this rule
+   used to be — rather than sliced through the middle by the band's own `overflow: hidden`.
+   `safe center` does the same for a long name that WRAPS: lines that overflow the band align to its
+   top instead of centring, so the first of them stays legible and the rest is clipped AT the foot
+   instead of painted across it. Plain `center` first, for a browser that does not know the
+   keyword. */
 .postit.placed .pi-main {
-    top: 1px;
+    top: 0;
+    bottom: 16px;
+    min-height: 1.15em;
     transform: none;
+    display: flex;
+    align-items: center;
+    align-items: safe center;
+    justify-content: center;
     font-size: 0.72rem;
     line-height: 1.15;
     /* Symmetric so the name stays centred while clearing BOTH corner buttons (19px each). */
@@ -1460,8 +1524,10 @@ table.timetable.board .drop-cell.invalid:hover {
     outline: 2px solid var(--accent);
 }
 
-/* Top-aligned rather than centred, for the reason .postit.placed already is: in a 30px tile a
-   centred line and the hours/alt row under it fight for the same pixels. */
+/* Top-aligned rather than centred: in a 30px tile a centred line and the hours/alt row under it
+   fight for the same pixels. (A PLACED lesson does centre its name, because the band it centres in
+   stops above that row — see .postit.placed .pi-main. A palette tile has no such band: its bottom
+   line is two items wide, pi-hours and pi-alt, and at 30px there is nothing left over.) */
 .page.preset-focsani .palette > .postit .pi-main {
     top: 1px;
     transform: none;
