@@ -172,7 +172,7 @@ html, body {
 
     /* Two fewer lines above the hour rows, so the rows may prefer to be that much taller. */
     .page.wide .panel.board {
-        --board-chrome: 470px;
+        --board-chrome: 430px;
     }
 }
 
@@ -965,8 +965,10 @@ table.timetable.master {
        nav, h2, the controls/snapshots row) plus the panel's own head, the palette title, the
        palette, the hints under it and the day header row. An estimate, like the 220px in
        .page.wide .scroll — it decides how tall the rows PREFER to be, and the flex box below is
-       what actually keeps the grid inside the window if it under-shoots. */
-    --board-chrome: 540px;
+       what actually keeps the grid inside the window if it under-shoots. Cut by 40px when the
+       palette tile was halved (68px -> 34px, 86 -> 43 with a room strip), which also fits more of
+       them on one wrapped row. */
+    --board-chrome: 500px;
     /* The panel never grows past the window; --page-chrome is the part above the panel alone, so
        under-shooting --board-chrome costs an inner scroll rather than a page that keeps growing. */
     --page-chrome: 250px;
@@ -1026,8 +1028,19 @@ table.timetable.master {
    keeps taller rows. One variable for both the row and the tile in it: a tile sized independently
    would float in a row that had grown. */
 table.timetable.board {
-    --board-h: calc(100vh - var(--board-chrome, 540px));
-    --row-h: clamp(30px, calc(var(--board-h) / var(--rows, 12)), 56px);
+    --board-h: calc(100vh - var(--board-chrome, 500px));
+    --row-h: clamp(30px, calc(var(--board-h) / var(--rows, 12)), var(--row-max, 56px));
+}
+
+/* The viewer's third corner toggle (UiPreferences.BoardRows → .page.board-fit on <main>, the
+   default): the 56px ceiling goes and the rows take whatever the window has, so on a 2560x1440
+   screen the whole week — Monday to Friday, 07:30 to 18:30 — fills the window instead of ending two
+   thirds of the way down it (~66px a row there). 96px is still a ceiling, for the board that is
+   showing only a handful of hours: rows the height of a paragraph would read as a bug, not as room
+   to spare. The 30px floor below it never moves — it is what fits the whole day on a short window,
+   and it is what the compact placed tile is drawn for. */
+.page.board-fit table.timetable.board {
+    --row-max: 96px;
 }
 
 table.timetable.board tbody tr {
@@ -1042,12 +1055,17 @@ table.timetable.board tbody tr {
 
 .postit {
     position: relative;
-    width: 96px;
-    height: 68px;
-    border-radius: 6px;
+    /* Half the tile it used to be (96x68): the palette is a supply of hours to drag, not something
+       to read at length, and every pixel it gives back is height the hour rows get. Everything on
+       it steps down with it — the type, the room strip and the outline below — so the tile stays
+       the same drawing, only smaller. The names that no longer fit ride in the `title` the markup
+       already puts on each line. */
+    width: 48px;
+    height: 34px;
+    border-radius: 4px;
     border: 1px solid var(--lesson-edge);
     box-shadow: 0 1px 2px var(--shadow);
-    padding: 4px 6px;
+    padding: 2px 3px;
     cursor: grab;
     user-select: none;
     overflow: hidden;
@@ -1064,7 +1082,7 @@ table.timetable.board tbody tr {
 }
 
 .postit.selected {
-    outline: 3px solid var(--accent);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
 }
 
@@ -1077,35 +1095,45 @@ table.timetable.board tbody tr {
    subject underneath, the class board puts the subject on top and the teacher underneath. */
 .postit .pi-main {
     position: absolute;
-    top: 50%;
+    /* Top-aligned rather than centred, for the reason .postit.placed already is: in a 34px tile a
+       centred line and the hours/alt row below it fight for the same pixels. */
+    top: 1px;
     left: 0;
     right: 0;
-    transform: translateY(-50%);
-    padding: 0 4px;
+    transform: none;
+    padding: 0 2px;
     text-align: center;
     font-weight: 700;
-    font-size: 0.95rem;
-    line-height: 1.1;
+    font-size: 0.72rem;
+    line-height: 1.15;
     color: var(--ink-on-lesson);
     overflow: hidden;
 }
 
+/* Palette tiles only — placed and blocked ones sit in a grid cell and keep their own wrapping.
+   Half the width means a long name would wrap, and its second line would land on the hours/alt
+   row; one line with an ellipsis is what the `title` tooltip is there to complete. */
+.palette > .postit .pi-main {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
 .postit .pi-hours {
     position: absolute;
-    bottom: 3px;
-    left: 5px;
-    font-size: 0.72rem;
+    bottom: 1px;
+    left: 3px;
+    font-size: 0.6rem;
     font-weight: 700;
     color: var(--ink-on-lesson);
 }
 
 .postit .pi-alt {
     position: absolute;
-    bottom: 3px;
-    right: 5px;
-    font-size: 0.68rem;
+    bottom: 1px;
+    right: 3px;
+    font-size: 0.58rem;
     color: var(--ink-on-lesson-soft);
-    max-width: 64px;
+    max-width: 28px;
     text-align: right;
     white-space: nowrap;
     overflow: hidden;
@@ -1115,15 +1143,15 @@ table.timetable.board tbody tr {
 /* Class board: the top line is a subject name and the bottom one a teacher's name, both longer than
    a class code, so the tile is wider and gives the alt line more of it. */
 .postit.for-class {
-    width: 128px;
+    width: 64px;
 }
 
 .postit.for-class .pi-main {
-    font-size: 0.82rem;
+    font-size: 0.66rem;
 }
 
 .postit.for-class .pi-alt {
-    max-width: 92px;
+    max-width: 44px;
 }
 
 /* A placed lesson can be dragged to another cell, so it grabs like a palette post-it. */
@@ -1282,17 +1310,19 @@ table.timetable.board tbody tr {
    painted on the tile, so its options take the ordinary surface colours instead. */
 .postit .pi-room {
     position: absolute;
-    top: 3px;
-    left: 4px;
-    right: 4px;
+    top: 2px;
+    left: 3px;
+    right: 3px;
     z-index: 2;
-    height: 18px;
-    padding: 0 2px;
+    /* 13px is the floor for a strip that is a <select> on a multi-room assignment: it still takes a
+       click. The placed lesson's chip overrides this pair further down. */
+    height: 13px;
+    padding: 0 1px;
     border: 1px solid var(--lesson-edge);
-    border-radius: 3px;
+    border-radius: 2px;
     background: transparent;
     color: var(--ink-on-lesson);
-    font-size: 0.68rem;
+    font-size: 0.55rem;
     line-height: 1;
     cursor: pointer;
 }
@@ -1307,7 +1337,7 @@ table.timetable.board tbody tr {
     border-color: transparent;
     background: transparent;
     cursor: inherit;
-    line-height: 18px;
+    line-height: 13px;
     font-weight: 600;
     text-align: center;
     white-space: nowrap;
@@ -1319,13 +1349,14 @@ table.timetable.board tbody tr {
    under it. Never on a placed lesson: that one puts its room in the free bottom-left corner instead
    (below), and it lives in a grid row sized to the window (42–56px) — this rule sits after
    `.postit.placed`, so without the :not() it won out on source order and stretched every roomed
-   lesson in the timetable to 86px. */
+   lesson in the timetable to its height. */
 .postit.has-room:not(.placed) {
-    height: 86px;
+    height: 43px;
 }
 
+/* Clear of the 13px strip above it, the way the 34px tile's line clears the top edge. */
 .postit.has-room:not(.placed) .pi-main {
-    top: calc(50% + 9px);
+    top: 16px;
 }
 
 /* On a placed lesson the top is the two corner buttons and the name, and the bottom-left corner is

@@ -5,8 +5,12 @@
 @inject UiPreferences Prefs
 @inject NavigationManager Navigation
 
-<main class="page @(IsWidePage ? "wide" : null)">
-    @* The viewer's own two choices, pinned to the top-right corner: each is a single toggle showing
+@* .board-fit (UiPreferences.BoardRowsClass) is read by site.css alone — it raises the edit board's
+   --row-max so the hour rows take the whole window instead of stopping at 56px. It rides on this
+   element rather than on the page inside, so the toggle below re-renders it without @Body having
+   to re-render at all (see the note on OnPrefsChanged). *@
+<main class="page @(IsWidePage ? "wide" : null) @Prefs.BoardRowsClass">
+    @* The viewer's own three choices, pinned to the top-right corner: each is a single toggle showing
        the setting currently in force, with the tooltip saying what a click will do. *@
     <div class="corner-prefs">
         <button type="button" class="pref-toggle"
@@ -20,6 +24,12 @@
                 title="@Prefs.T(IsDark ? "header.themeToLight" : "header.themeToDark")">
             <span class="pref-glyph">@(IsDark ? "🌙" : "☀️")</span>
             <span class="pref-text">@Prefs.T(IsDark ? "header.themeDark" : "header.themeLight")</span>
+        </button>
+        <button type="button" class="pref-toggle"
+                @onclick="ToggleBoardRows"
+                title="@Prefs.T(IsFitRows ? "header.boardRowsToStandard" : "header.boardRowsToFit")">
+            <span class="pref-glyph">@(IsFitRows ? "↕" : "≡")</span>
+            <span class="pref-text">@Prefs.T(IsFitRows ? "header.boardRowsFit" : "header.boardRowsStandard")</span>
         </button>
     </div>
 
@@ -84,6 +94,8 @@
     private bool IsDark => Prefs.Theme == UiTheme.Dark;
     private bool IsEnglish => Prefs.Language == UiLanguage.English;
 
+    private bool IsFitRows => Prefs.BoardRows == UiBoardRows.Fit;
+
     private bool IsDataSection => CurrentRoute() is { } route
         && DataSectionRoutes.Contains(route, StringComparer.OrdinalIgnoreCase);
 
@@ -137,6 +149,8 @@
     private void ToggleLanguage() => Prefs.ToggleLanguage();
 
     private void ToggleTheme() => Prefs.ToggleTheme();
+
+    private void ToggleBoardRows() => Prefs.ToggleBoardRows();
 
     // Keep the dropdown selection in sync when the profile changes elsewhere (e.g. Profiles page).
     private void OnActiveProfileChanged() => InvokeAsync(StateHasChanged);

@@ -5,11 +5,12 @@
 @{
     Layout = null;
 
-    // The viewer's language and theme travel in one cookie precisely so they can be read here, before
-    // a single byte is rendered: <html> gets the right lang/theme and the root component starts out in
-    // the right language, so there is no flash and no JS has to run first. See UiPreferences.
+    // The viewer's language, theme and board-row choice travel in one cookie precisely so they can be
+    // read here, before a single byte is rendered: <html> gets the right lang/theme and the root
+    // component starts out in the right language, so there is no flash and no JS has to run first.
+    // See UiPreferences.
     var cookies = ViewContext.HttpContext.Request.Cookies;
-    var (languageTag, themeTag) = UiPreferences.ParseCookie(cookies[UiPreferences.CookieName]);
+    var (languageTag, themeTag, boardRowsTag) = UiPreferences.ParseCookie(cookies[UiPreferences.CookieName]);
 }
 <!DOCTYPE html>
 <html lang="@languageTag" data-theme="@themeTag">
@@ -22,7 +23,8 @@
 </head>
 <body>
     <component type="typeof(App)" render-mode="ServerPrerendered"
-               param-LanguageTag="languageTag" param-ThemeTag="themeTag" />
+               param-LanguageTag="languageTag" param-ThemeTag="themeTag"
+               param-BoardRowsTag="boardRowsTag" />
 
     <div id="blazor-error-ui">
         An unhandled error has occurred.

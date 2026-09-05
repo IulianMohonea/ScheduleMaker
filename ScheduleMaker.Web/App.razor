@@ -18,6 +18,8 @@
 
     [Parameter] public string? ThemeTag { get; set; }
 
+    [Parameter] public string? BoardRowsTag { get; set; }
+
     // Before the first render, so every component below sees the chosen language straight away.
-    protected override void OnInitialized() => Prefs.Adopt(LanguageTag, ThemeTag);
+    protected override void OnInitialized() => Prefs.Adopt(LanguageTag, ThemeTag, BoardRowsTag);
 }

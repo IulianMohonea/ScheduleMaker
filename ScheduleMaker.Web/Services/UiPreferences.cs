@@ -10,7 +10,29 @@ namespace ScheduleMaker.Web.Services
     }
 
     /// <summary>
-    /// The viewer's own UI choices — interface language and light/dark theme.
+    /// How tall the edit board's hour rows may grow — the viewer's third choice, beside language and
+    /// theme.
+    /// </summary>
+    /// <remarks>
+    /// The board always shows the whole week (Monday–Friday) and the whole school day (07:30–18:30,
+    /// <c>PeriodsPerDay</c> rows); this only decides whether those rows stop at the height they have
+    /// always had or take everything the window offers. On a 2560×1440 screen that is ~56px against
+    /// ~66px a row, i.e. whether the twelve hours fill the window or end two thirds of the way down
+    /// it. The 30px floor in <c>site.css</c> is untouched either way, so a short window still fits
+    /// the whole day.
+    /// </remarks>
+    public enum UiBoardRows
+    {
+        /// <summary>Rows stop at 56px, whatever the window has left over.</summary>
+        Standard,
+
+        /// <summary>Rows share the window's height between them, up to 96px. The default.</summary>
+        Fit,
+    }
+
+    /// <summary>
+    /// The viewer's own UI choices — interface language, light/dark theme, and how tall the edit
+    /// board's hour rows may grow.
     /// </summary>
     /// <remarks>
     /// Deliberately <b>not</b> part of a profile: these live in one cookie on the viewer's browser,
@@ -29,7 +51,7 @@ namespace ScheduleMaker.Web.Services
     /// </remarks>
     public sealed class UiPreferences
     {
-        /// <summary>Name of the cookie holding both choices, as <c>ro|light</c>.</summary>
+        /// <summary>Name of the cookie holding all three choices, as <c>ro|light|fit</c>.</summary>
         public const string CookieName = "schedulemaker.prefs";
 
         private readonly IJSRuntime _js;
@@ -44,12 +66,27 @@ namespace ScheduleMaker.Web.Services
 
         public UiTheme Theme { get; private set; } = UiTheme.Light;
 
+        /// <summary>
+        /// Fit by default: this is a desktop app, and stopping the rows at 56px leaves the bottom of
+        /// a large window empty instead of giving the twelve hours the room it has.
+        /// </summary>
+        public UiBoardRows BoardRows { get; private set; } = UiBoardRows.Fit;
+
         /// <summary>Culture matching <see cref="Language"/>, for dates and numbers shown in the UI.</summary>
         public CultureInfo Culture => UiStrings.CultureFor(Language);
 
         public string ThemeTag => Theme == UiTheme.Dark ? "dark" : "light";
 
         public string LanguageTag => UiStrings.TagFor(Language);
+
+        public string BoardRowsTag => BoardRows == UiBoardRows.Fit ? "fit" : "standard";
+
+        /// <summary>
+        /// The class <c>MainLayout</c> puts on <c>&lt;main class="page"&gt;</c> for this choice — how
+        /// the stylesheet sees it (<c>.page.board-fit</c> raises <c>--row-max</c>). Standard adds
+        /// nothing: it is what the board does with no class at all.
+        /// </summary>
+        public string? BoardRowsClass => BoardRows == UiBoardRows.Fit ? "board-fit" : null;
 
         /// <summary>Translate <paramref name="key"/>, optionally formatting <c>{0}</c>… placeholders.</summary>
         public string T(string key, params object?[] args)
@@ -77,12 +114,17 @@ namespace ScheduleMaker.Web.Services
         /// Take on the choices the host page read out of the cookie. Called by the root component
         /// before anything renders, so no component ever sees the wrong language even for one frame.
         /// </summary>
-        public void Adopt(string? languageTag, string? themeTag)
+        public void Adopt(string? languageTag, string? themeTag, string? boardRowsTag = null)
         {
             Language = UiStrings.ParseLanguage(languageTag);
             Theme = string.Equals(themeTag, "dark", StringComparison.OrdinalIgnoreCase)
                 ? UiTheme.Dark
                 : UiTheme.Light;
+            // Anything that is not an explicit "standard" — including a cookie written before this
+            // choice existed — is the Fit default.
+            BoardRows = string.Equals(boardRowsTag, "standard", StringComparison.OrdinalIgnoreCase)
+                ? UiBoardRows.Standard
+                : UiBoardRows.Fit;
         }
 
         public void SetLanguage(UiLanguage language)
@@ -107,19 +149,37 @@ namespace ScheduleMaker.Web.Services
             Apply();
         }
 
+        public void SetBoardRows(UiBoardRows rows)
+        {
+            if (rows == BoardRows)
+            {
+                return;
+            }
+
+            BoardRows = rows;
+            Apply();
+        }
+
         public void ToggleLanguage() =>
             SetLanguage(Language == UiLanguage.English ? UiLanguage.Romanian : UiLanguage.English);
 
         public void ToggleTheme() =>
             SetTheme(Theme == UiTheme.Dark ? UiTheme.Light : UiTheme.Dark);
 
-        /// <summary>Split a cookie value (<c>ro|light</c>) into its two tags; missing parts default.</summary>
-        public static (string LanguageTag, string ThemeTag) ParseCookie(string? value)
+        public void ToggleBoardRows() =>
+            SetBoardRows(BoardRows == UiBoardRows.Fit ? UiBoardRows.Standard : UiBoardRows.Fit);
+
+        /// <summary>
+        /// Split a cookie value (<c>ro|light|fit</c>) into its three tags; missing parts default,
+        /// which is also what a cookie written before the third choice existed gets.
+        /// </summary>
+        public static (string LanguageTag, string ThemeTag, string BoardRowsTag) ParseCookie(string? value)
         {
             var parts = (value ?? string.Empty).Split('|');
             string language = parts.Length > 0 && parts[0].Length > 0 ? parts[0] : "ro";
             string theme = parts.Length > 1 && parts[1] == "dark" ? "dark" : "light";
-            return (language == "en" ? "en" : "ro", theme);
+            string boardRows = parts.Length > 2 && parts[2] == "standard" ? "standard" : "fit";
+            return (language == "en" ? "en" : "ro", theme, boardRows);
         }
 
         // Tell the UI first, write to the browser second. The setters are synchronous and the interop
@@ -139,7 +199,11 @@ namespace ScheduleMaker.Web.Services
             try
             {
                 await _js.InvokeVoidAsync(
-                    "scheduleMakerPrefs.save", CookieName, $"{LanguageTag}|{ThemeTag}", ThemeTag, LanguageTag);
+                    "scheduleMakerPrefs.save",
+                    CookieName,
+                    $"{LanguageTag}|{ThemeTag}|{BoardRowsTag}",
+                    ThemeTag,
+                    LanguageTag);
             }
             catch (Exception)
             {

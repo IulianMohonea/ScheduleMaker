@@ -74,6 +74,16 @@ namespace ScheduleMaker.Web.Services
             ["header.themeLight"] = ("Luminos", "Light"),
             ["header.themeToDark"] = ("Comută pe tema întunecată", "Switch to the dark theme"),
             ["header.themeToLight"] = ("Comută pe tema luminoasă", "Switch to the light theme"),
+            // The board always shows all five days and the whole 07:30–18:30 day; this toggle only
+            // decides whether its hour rows fill the window or stop at the height they always had.
+            ["header.boardRowsFit"] = ("Rânduri: pe ecran", "Rows: fit screen"),
+            ["header.boardRowsStandard"] = ("Rânduri: standard", "Rows: standard"),
+            ["header.boardRowsToFit"] = (
+                "Întinde rândurile orarului pe toată înălțimea ferestrei",
+                "Stretch the timetable rows over the whole window"),
+            ["header.boardRowsToStandard"] = (
+                "Rânduri de înălțime standard (56px)",
+                "Standard-height rows (56px)"),
 
             // ---- Navigation ----
             ["nav.menu"] = ("Meniu", "Menu"),
