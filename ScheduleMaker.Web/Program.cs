@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ProiectOrarV2.Algorithm;
+using ProiectOrarV2.Algorithm.Import;
 using ScheduleMaker.Web.Data;
 using ScheduleMaker.Web.Services;
 
@@ -57,6 +58,22 @@ app.MapGet("/api/profile/export", (HttpContext http, SchoolDataService data, boo
     // The profile keeps changing as the user edits, so never let the browser reuse an old download.
     http.Response.Headers.CacheControl = "no-store";
     return Results.File(bundle.ToBytes(), "application/json", bundle.SuggestedFileName());
+});
+
+// The active profile's catalog as an INPUT workbook — the two summary sheets exactly as the Excel
+// import reads them — so a catalog edited in the app can be taken to Excel and imported back. It is
+// read off the live profile at request time, never off a workbook on disk. An empty catalog is not a
+// 404: it downloads a headers-only template, which is a useful thing to start filling in.
+app.MapGet("/api/profile/export/workbook", (HttpContext http, SchoolDataService data) =>
+{
+    byte[] workbook = new ExcelScheduleDataWorkbookWriter().Build(data.Data);
+
+    // The catalog keeps changing as the user edits, so never let the browser reuse an old download.
+    http.Response.Headers.CacheControl = "no-store";
+    return Results.File(
+        workbook,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ExcelScheduleDataWorkbookWriter.SuggestedFileName(data.ActiveProfileName));
 });
 
 // The schedule being viewed, in the "Orar Unirea" layout, as one CSV per sheet in a zip. CSV has

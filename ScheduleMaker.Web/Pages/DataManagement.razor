@@ -46,6 +46,7 @@
     }
 </div>
 
+<div class="panel-row">
 <div class="panel">
     <h3>@Prefs.T("data.importReset")</h3>
     <p class="list-warn">@Prefs.T("data.importKeepsProfiles")</p>
@@ -73,6 +74,19 @@
     {
         <p class="list-bad">@_error</p>
     }
+</div>
+
+<div class="panel">
+    <h3>@Prefs.T("data.excelExport.title")</h3>
+    <p class="list-warn">@Prefs.T("data.excelExport.desc")</p>
+    <p class="list-warn">@Prefs.T("data.excelExport.notCarried")</p>
+    <div class="controls">
+        @* The same plain-GET download as the profile file below; `download` keeps Blazor's click
+           interceptor off the link (see the note there). Never disabled: an empty profile downloads a
+           headers-only template, which is the natural thing to start filling in. *@
+        <a class="button-primary" href="api/profile/export/workbook" download>@Prefs.T("data.excelExport.download")</a>
+    </div>
+</div>
 </div>
 
 <div class="panel-row">

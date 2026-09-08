@@ -1154,6 +1154,171 @@ namespace ScheduleMaker.Web.Services
             }
         }
 
+        // --- Editing a teacher in place -------------------------------------------------------
+        // The Teachers page's Edit action: a teacher's name, and each assignment's weekly hours and
+        // room. Changing an assignment's class or subject is not an edit — remove it and add another.
+        //
+        // Cutting hours is the one edit that reaches the board. When an assignment's weekly hours
+        // drop below what is already placed on the timetable, the board is trimmed at once, so it
+        // never claims more hours than the catalog grants. The cut consumes the assignment's
+        // UNPLACED hours first (they cost nothing), and only the remainder is taken off the board —
+        // unpinned hours before hard-pinned ones, and within each group the latest in the week first
+        // (Friday before Monday, the last period of a day before the earlier ones). A hard pin is a
+        // promise about a cell (TimeSlot.HardPinned), so it is the last thing to go and the preview
+        // counts it separately; the page asks before saving whenever anything would be removed.
+        // Raising the hours never touches the board. The generation-time guard in
+        // ScheduleGenerationService.BuildBoardPins still covers a board some other path has outgrown
+        // (a bundle import, a snapshot restored after a cut).
+
+        /// <summary>
+        /// What <see cref="UpdateAssignment"/> would take off the board for a new weekly-hour count:
+        /// how many of the assignment's hours are on the board, how many of those would be removed,
+        /// and how many of the removed ones are hard-pinned. Read-only — the page shows it before it
+        /// saves, and it is only ever non-zero when the hours go <i>down</i>.
+        /// </summary>
+        public readonly record struct AssignmentHourCut(int PlacedHours, int HoursToRemove, int PinnedToRemove);
+
+        /// <summary>Rename a teacher. A blank name is refused and nothing is written.</summary>
+        /// <returns>False when the teacher is unknown or the name is blank.</returns>
+        public bool RenameTeacher(int teacherId, string name)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var teacher = _data!.Teachers.FirstOrDefault(t => t.Id == teacherId);
+                string trimmed = name?.Trim() ?? string.Empty;
+                if (teacher is null || trimmed.Length == 0)
+                {
+                    return false;
+                }
+
+                if (string.Equals(teacher.Name, trimmed, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                teacher.Name = trimmed;
+                SortData(_data);
+                PersistData();
+            }
+
+            RaiseChanged();
+            return true;
+        }
+
+        /// <summary>
+        /// Preview of the hours <see cref="UpdateAssignment"/> would remove from the board if this
+        /// assignment's weekly hours became <paramref name="hoursPerWeek"/>. Nothing is removed for
+        /// an unknown assignment, for hours that are not going down, or when the unplaced hours
+        /// absorb the whole cut.
+        /// </summary>
+        public AssignmentHourCut DescribeAssignmentHourCut(int assignmentId, int hoursPerWeek)
+        {
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var assignment = _data!.ClassSubjects.FirstOrDefault(cs => cs.Id == assignmentId);
+                return assignment is null
+                    ? new AssignmentHourCut(0, 0, 0)
+                    : DescribeCutLocked(assignment, hoursPerWeek);
+            }
+        }
+
+        /// <summary>
+        /// Change an assignment's weekly hours and room in place. Hours below 1 are refused — zero
+        /// would mean "remove the assignment", and <see cref="RemoveAssignment"/> already is that.
+        /// The room is normalised the way <see cref="AddAssignment"/> normalises it (trimmed, blank
+        /// stored as null). When the new hours are fewer than the hours already on the board, the
+        /// excess is taken off the board by the policy above and the schedule is rebuilt — the caller
+        /// is expected to have shown <see cref="DescribeAssignmentHourCut"/> and asked first.
+        /// Nothing is written when neither the catalog nor the board changes.
+        /// </summary>
+        /// <returns>False when the assignment is unknown or the hours are below 1.</returns>
+        public bool UpdateAssignment(int assignmentId, int hoursPerWeek, string? classroom)
+        {
+            bool changed;
+            lock (_gate)
+            {
+                EnsureInitializedLocked();
+                var assignment = _data!.ClassSubjects.FirstOrDefault(cs => cs.Id == assignmentId);
+                if (assignment is null || hoursPerWeek < 1)
+                {
+                    return false;
+                }
+
+                // Decided against the catalog as it stands, before the hours change under it.
+                var cut = DescribeCutLocked(assignment, hoursPerWeek);
+                string? room = NormalizeRoom(classroom);
+                bool catalogChanged =
+                    assignment.NumberOfHoursPerWeek != hoursPerWeek ||
+                    !string.Equals(assignment.PreferredClassroom, room, StringComparison.Ordinal);
+
+                if (catalogChanged)
+                {
+                    assignment.NumberOfHoursPerWeek = hoursPerWeek;
+                    assignment.PreferredClassroom = room;
+                    SortData(_data);
+                    PersistData();
+                }
+
+                if (cut.HoursToRemove > 0)
+                {
+                    // By reference, never by SlotState.Id: every generated lesson carries Id 0.
+                    foreach (var slot in ChooseSlotsToRemove(PlacedSlots(assignment.Id), cut.HoursToRemove))
+                    {
+                        _runState.Slots.Remove(slot);
+                    }
+
+                    RebuildActiveSchedule();
+                    _repo.SaveRunState(_activeProfileId, _runState);
+                }
+
+                changed = catalogChanged || cut.HoursToRemove > 0;
+            }
+
+            if (changed)
+            {
+                RaiseChanged();
+            }
+
+            return true;
+        }
+
+        // Caller holds _gate. The cut only ever applies when the hours go DOWN: a board holding more
+        // hours than the catalog grants through some other path is the generation guard's business,
+        // and raising the hours must never remove anything.
+        private AssignmentHourCut DescribeCutLocked(ClassSubject assignment, int hoursPerWeek)
+        {
+            var placed = PlacedSlots(assignment.Id);
+            if (hoursPerWeek < 1 || hoursPerWeek >= assignment.NumberOfHoursPerWeek)
+            {
+                return new AssignmentHourCut(placed.Count, 0, 0);
+            }
+
+            // The unplaced hours absorb the cut first, so only what the board holds beyond the new
+            // count has to go: max(0, placed − new), whatever the old count was.
+            int hoursToRemove = Math.Max(0, placed.Count - hoursPerWeek);
+            var doomed = ChooseSlotsToRemove(placed, hoursToRemove);
+            return new AssignmentHourCut(placed.Count, hoursToRemove, doomed.Count(slot => slot.HardPinned));
+        }
+
+        private List<SlotState> PlacedSlots(int assignmentId) =>
+            _runState.Slots.Where(slot => slot.ClassSubjectId == assignmentId).ToList();
+
+        /// <summary>
+        /// The removal order: unpinned before hard-pinned, and within each the latest in the week
+        /// first — Friday before Monday, and the last period of a day before the earlier ones.
+        /// <c>SlotState.Day</c> is a <c>DayOfWeek</c> (Monday 1 … Friday 5), so descending is the
+        /// end of the week first.
+        /// </summary>
+        private static List<SlotState> ChooseSlotsToRemove(IEnumerable<SlotState> placed, int count) =>
+            placed
+                .OrderBy(slot => slot.HardPinned ? 1 : 0)
+                .ThenByDescending(slot => slot.Day)
+                .ThenByDescending(slot => slot.Hour)
+                .Take(count)
+                .ToList();
+
         // ---- Default ordering --------------------------------------------------------------
         // Classes are ordered "naturally" (9A before 10A); names are split into a leading grade
         // number and a section so the numeric part sorts as a number, not as text.

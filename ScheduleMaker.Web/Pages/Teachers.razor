@@ -1,4 +1,5 @@
 @page "/teachers"
+@using ProiectOrarV2.Algorithm.Models
 @inherits LocalizedComponentBase
 @inject SchoolDataService DataService
 
@@ -26,15 +27,61 @@
     {
         var totalHours = teacher.ClassSubjects.Sum(cs => cs.NumberOfHoursPerWeek);
         var draft = GetDraft(teacher.Id);
+        var edit = _edits.GetValueOrDefault(teacher.Id);
 
         <div class="entity">
             <div class="entity-head">
-                <span class="entity-name">@teacher.Name</span>
-                <span class="entity-meta">
-                    @Prefs.T("teachers.meta", teacher.Id, totalHours)@(teacher.IsLocked ? Prefs.T("teachers.locked") : "")
-                </span>
-                <button class="danger" @onclick="() => RemoveTeacher(teacher.Id)">@Prefs.T("common.remove")</button>
+                @if (edit is not null)
+                {
+                    <input @bind="edit.Name" @bind:event="oninput" disabled="@edit.IsAsking"
+                           placeholder="@Prefs.T("teachers.namePlaceholder")" />
+                    <span class="entity-meta">@Prefs.T("teachers.meta", teacher.Id, totalHours)</span>
+                    <button class="primary" @onclick="() => SaveEdit(teacher)" disabled="@edit.IsAsking">@Prefs.T("common.save")</button>
+                    <button class="secondary" @onclick="() => CancelEdit(teacher.Id)">@Prefs.T("common.cancel")</button>
+                }
+                else
+                {
+                    <span class="entity-name">@teacher.Name</span>
+                    <span class="entity-meta">
+                        @Prefs.T("teachers.meta", teacher.Id, totalHours)@(teacher.IsLocked ? Prefs.T("teachers.locked") : "")
+                    </span>
+                    <button class="primary" @onclick="() => BeginEdit(teacher)">@Prefs.T("teachers.edit")</button>
+                    <button class="danger" @onclick="() => RemoveTeacher(teacher.Id)">@Prefs.T("common.remove")</button>
+                }
             </div>
+
+            @if (edit?.Error is { } error)
+            {
+                <p class="list-warn">@Prefs.T(error)</p>
+            }
+
+            @* Cutting an assignment's hours below what is already on the timetable takes lessons off
+               the board, hard-pinned ones included, so the second click is asked for in the page —
+               the same prompt /profiles raises before a delete. The fields are frozen while it is
+               up, so what it says is what Confirm does. *@
+            @if (edit?.PendingCuts is { } cuts)
+            {
+                <div class="confirm-inline">
+                    <div class="confirm-inline-text">
+                        <div>@Prefs.T("teachers.edit.cutIntro")</div>
+                        @foreach (var (assignment, cut) in cuts)
+                        {
+                            <div>
+                                @Prefs.T("teachers.edit.cutRow",
+                                    assignment.Class.Name, assignment.Subject.Name,
+                                    cut.PlacedHours, cut.HoursToRemove, cut.PinnedToRemove)
+                            </div>
+                        }
+                        <div>@Prefs.T("teachers.edit.cutPolicy")</div>
+                    </div>
+                    <div class="confirm-inline-actions">
+                        <button class="danger" @onclick="() => ConfirmEdit(teacher)">
+                            @Prefs.T("teachers.edit.cutConfirm")
+                        </button>
+                        <button class="secondary" @onclick="() => DismissCuts(teacher.Id)">@Prefs.T("common.cancel")</button>
+                    </div>
+                </div>
+            }
 
             @if (teacher.ClassSubjects.Count == 0)
             {
@@ -58,12 +105,22 @@
                             <tr>
                                 <td>@cs.Class.Name</td>
                                 <td>@cs.Subject.Name</td>
-                                @* The room as the catalog holds it, not ClassroomHelper's resolved
-                                   label: a lesson with no room booked occupies nothing, and printing
-                                   the synthetic "Room 512" placeholder here would read as a real one. *@
-                                <td>@DescribeRoom(cs.PreferredClassroom)</td>
-                                <td>@cs.NumberOfHoursPerWeek</td>
-                                <td><button class="danger" @onclick="() => RemoveAssignment(cs.Id)">@Prefs.T("common.remove")</button></td>
+                                @if (edit is not null)
+                                {
+                                    var row = edit.Row(cs);
+                                    <td><input @bind="row.Classroom" disabled="@edit.IsAsking" placeholder="@Prefs.T("label.roomPlaceholder")" /></td>
+                                    <td><input type="number" min="1" max="40" @bind="row.Hours" disabled="@edit.IsAsking" /></td>
+                                    <td></td>
+                                }
+                                else
+                                {
+                                    @* The room as the catalog holds it, not ClassroomHelper's resolved
+                                       label: a lesson with no room booked occupies nothing, and printing
+                                       the synthetic "Room 512" placeholder here would read as a real one. *@
+                                    <td>@DescribeRoom(cs.PreferredClassroom)</td>
+                                    <td>@cs.NumberOfHoursPerWeek</td>
+                                    <td><button class="danger" @onclick="() => RemoveAssignment(cs.Id)">@Prefs.T("common.remove")</button></td>
+                                }
                             </tr>
                         }
                     </tbody>
@@ -112,6 +169,11 @@
     // One in-progress assignment row per teacher, kept across renders.
     private readonly Dictionary<int, AssignmentDraft> _drafts = new();
 
+    // One open edit per teacher — the name and every assignment's hours and room — kept across
+    // renders like the drafts. Nothing is written until Save, and not even then when a cut in hours
+    // would take lessons off the timetable: that is asked about first (PendingCuts).
+    private readonly Dictionary<int, TeacherEdit> _edits = new();
+
     private void AddTeacher()
     {
         if (string.IsNullOrWhiteSpace(_newName))
@@ -123,7 +185,11 @@
         _newName = string.Empty;
     }
 
-    private void RemoveTeacher(int teacherId) => DataService.RemoveTeacher(teacherId);
+    private void RemoveTeacher(int teacherId)
+    {
+        _edits.Remove(teacherId);
+        DataService.RemoveTeacher(teacherId);
+    }
 
     private AssignmentDraft GetDraft(int teacherId)
     {
@@ -158,6 +224,94 @@
 
     private void RemoveAssignment(int assignmentId) => DataService.RemoveAssignment(assignmentId);
 
+    // ---- Editing a teacher in place ----
+
+    private void BeginEdit(Teacher teacher)
+    {
+        var edit = new TeacherEdit { Name = teacher.Name };
+        foreach (var cs in teacher.ClassSubjects)
+        {
+            edit.Row(cs);
+        }
+
+        _edits[teacher.Id] = edit;
+    }
+
+    private void CancelEdit(int teacherId) => _edits.Remove(teacherId);
+
+    /// <summary>
+    /// Validate, then either save or ask. Every assignment whose hours went down is previewed
+    /// through <c>DescribeAssignmentHourCut</c>; only the ones that would take lessons off the
+    /// board hold the save up, since a cut the unplaced hours absorb costs nothing.
+    /// </summary>
+    private void SaveEdit(Teacher teacher)
+    {
+        if (!_edits.TryGetValue(teacher.Id, out var edit))
+        {
+            return;
+        }
+
+        edit.Error = null;
+        edit.PendingCuts = null;
+
+        if (string.IsNullOrWhiteSpace(edit.Name))
+        {
+            edit.Error = "teachers.edit.err.name";
+            return;
+        }
+
+        if (teacher.ClassSubjects.Any(cs => edit.Row(cs).Hours < 1))
+        {
+            edit.Error = "teachers.edit.err.hours";
+            return;
+        }
+
+        var cuts = teacher.ClassSubjects
+            .Where(cs => edit.Row(cs).Hours < cs.NumberOfHoursPerWeek)
+            .Select(cs => (Assignment: cs, Cut: DataService.DescribeAssignmentHourCut(cs.Id, edit.Row(cs).Hours)))
+            .Where(item => item.Cut.HoursToRemove > 0)
+            .ToList();
+
+        if (cuts.Count > 0)
+        {
+            edit.PendingCuts = cuts;
+            return;
+        }
+
+        ApplyEdit(teacher, edit);
+    }
+
+    private void ConfirmEdit(Teacher teacher)
+    {
+        if (_edits.TryGetValue(teacher.Id, out var edit))
+        {
+            ApplyEdit(teacher, edit);
+        }
+    }
+
+    // Back to editing with nothing saved — the head's Cancel is what discards the edit.
+    private void DismissCuts(int teacherId)
+    {
+        if (_edits.TryGetValue(teacherId, out var edit))
+        {
+            edit.PendingCuts = null;
+        }
+    }
+
+    private void ApplyEdit(Teacher teacher, TeacherEdit edit)
+    {
+        // Snapshot the list first: the service re-sorts the catalog under us as it saves. The
+        // service writes nothing for a row that did not change, so every row can be handed over.
+        foreach (var cs in teacher.ClassSubjects.ToList())
+        {
+            var row = edit.Row(cs);
+            DataService.UpdateAssignment(cs.Id, row.Hours, row.Classroom);
+        }
+
+        DataService.RenameTeacher(teacher.Id, edit.Name);
+        _edits.Remove(teacher.Id);
+    }
+
     /// <summary>A room as it reads in a list: what the catalog says, or that it says nothing.</summary>
     private string DescribeRoom(string? classroom) =>
         string.IsNullOrWhiteSpace(classroom) ? Prefs.T("label.noRoom") : classroom;
@@ -167,6 +321,43 @@
         public int ClassId { get; set; }
         public int SubjectId { get; set; }
         public int Hours { get; set; } = 1;
+        public string Classroom { get; set; } = string.Empty;
+    }
+
+    private sealed class TeacherEdit
+    {
+        private readonly Dictionary<int, AssignmentEdit> _rows = new();
+
+        public string Name { get; set; } = string.Empty;
+
+        /// <summary>A validation message, as a <c>UiStrings</c> key.</summary>
+        public string? Error { get; set; }
+
+        /// <summary>The cuts waiting to be confirmed, when Save found lessons it would remove.</summary>
+        public List<(ClassSubject Assignment, SchoolDataService.AssignmentHourCut Cut)>? PendingCuts { get; set; }
+
+        public bool IsAsking => PendingCuts is not null;
+
+        /// <summary>This assignment's editable row, seeded from the catalog the first time it is asked for.</summary>
+        public AssignmentEdit Row(ClassSubject assignment)
+        {
+            if (!_rows.TryGetValue(assignment.Id, out var row))
+            {
+                row = new AssignmentEdit
+                {
+                    Hours = assignment.NumberOfHoursPerWeek,
+                    Classroom = assignment.PreferredClassroom ?? string.Empty,
+                };
+                _rows[assignment.Id] = row;
+            }
+
+            return row;
+        }
+    }
+
+    private sealed class AssignmentEdit
+    {
+        public int Hours { get; set; }
         public string Classroom { get; set; } = string.Empty;
     }
 }

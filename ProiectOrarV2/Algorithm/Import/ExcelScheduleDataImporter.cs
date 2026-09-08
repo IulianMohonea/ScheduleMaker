@@ -5,12 +5,15 @@ namespace ProiectOrarV2.Algorithm.Import
 {
     public class ExcelScheduleDataImporter
     {
-        private const string ClassesSheetName = "Clase - rezumat";
-        private const string TeachersSheetName = "Profesori - rezumat";
-        private const string RoomsHeaderLabel = "Sali";
-        private const int HeaderRow = 4;
-        private const int FirstDataRow = 5;
-        private const int RoomsColumn = 3;
+        // Where things are — sheet names, header labels, rows — is ExcelScheduleDataSchema's, shared
+        // with the writer that produces this workbook from a catalog, so the two cannot drift apart.
+        // What the columns mean and how the model is derived from them stays here.
+        private const string ClassesSheetName = ExcelScheduleDataSchema.ClassesSheetName;
+        private const string TeachersSheetName = ExcelScheduleDataSchema.TeachersSheetName;
+        private const string RoomsHeaderLabel = ExcelScheduleDataSchema.RoomsHeaderLabel;
+        private const int HeaderRow = ExcelScheduleDataSchema.HeaderRow;
+        private const int FirstDataRow = ExcelScheduleDataSchema.FirstDataRow;
+        private const int RoomsColumn = ExcelScheduleDataSchema.ClassesSheetRoomsColumn;
         private const int ClassDailyCapacityDays = 5;
 
         private readonly SchoolSettings _settings;

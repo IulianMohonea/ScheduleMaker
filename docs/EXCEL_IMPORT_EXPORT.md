@@ -51,6 +51,28 @@ Both sheets are required (`InvalidOperationException` otherwise). Header labels 
 
 > Note on the workbooks at the repo root: `Date_Reale_v2.xlsx` is the 3-column form of `Date_Reale.xlsx` (identical data, `Ore_pe_saptamana` dropped from `Clase - rezumat`); `Date_Reale_Expired.xlsx` / `Date_Reale_Expired2.xlsx` are older snapshots of the 4-column format, kept for reference. `UnireaSettings.json` still points `DataExcelPath` at `Date_Reale.xlsx` — switch it to `Date_Reale_v2.xlsx` to adopt the trimmed sheet.
 
+### 1.4 The catalog back out as an input workbook — `ExcelScheduleDataWorkbookWriter`
+
+The importer has an inverse. `ExcelScheduleDataWorkbookWriter.Build(GetData)` (or `Build(IEnumerable<ClassSubject>)`) writes a catalog as a workbook in **exactly the schema of § 1.2** — the modern 3-column `Clase - rezumat` and the 4-column `Profesori - rezumat`, headers in row 4, data from row 5, a one-line description in row 1 that the importer never reads — so a profile that was edited in the web app can be downloaded, worked on in Excel and imported again, instead of the original `Date_Reale.xlsx` being maintained by hand beside it. The web app serves it from the Data Management page (`GET /api/profile/export/workbook`, [WEB_APP.md § 7](WEB_APP.md#7-pages--user-workflow)), reading the **live profile** at request time — never a workbook on disk.
+
+> **The sheet names, header labels and row numbers are constants in `ExcelScheduleDataSchema`, and the importer and the writer both read them from there.** That is what makes the round trip safe: a workbook the writer produces is, by construction, one the importer accepts. The *meaning* of a column and every derivation rule stay in the importer; the schema class only says where things are.
+
+**Rows.**
+- `Profesori - rezumat`: **one row per `ClassSubject`** — teacher name, class name, subject name, `NumberOfHoursPerWeek` (written as a number). Ordered by teacher name, then class by grade then name, then subject — the order a person reads a teacher's load in (the importer re-sorts on the way back, so the order carries no information). Two assignments with the same teacher, class and subject stay two rows, as the importer makes two assignments of them. Hours are written as they are; the importer's positive-only rule applies on re-import.
+- `Clase - rezumat`: **one row per distinct (class, subject) pair** among the assignments, ordered like the importer orders them (grade, class name, subject code), with `Sali` = the pair's rooms. In the common case — one assignment, or several that agree — the `PreferredClassroom` string is written **verbatim**, so `"14, 16"` comes back as `"14, 16"` and `"14,16"` as `"14,16"`. Only when the assignments of one pair disagree on their rooms (possible only through the Teachers page, where a room is per assignment; in the workbook it is per pair) is the union of their individual rooms written, `", "`-joined, and a re-import then gives every assignment of the pair that union.
+
+**No room — two states, kept apart.** The importer tells two things apart and so does the writer, so that a re-import produces the identical model *and* the same coverage warnings:
+- `PreferredClassroom == null` (the pair had no class-summary row at import, or the assignment was added on the Teachers page with no room) → **the pair gets no class-sheet row**. Re-import gives `null` back and raises the same `"9A - BIO: taught but missing from the class summary, so it has no room."` warning the original import did.
+- `PreferredClassroom == ""` (a class-summary row whose `Sali` cell was blank) → a row **with a blank `Sali` cell**. Re-import gives `""` back and no warning.
+
+**What is not carried.** The importer derives classes, subjects and teachers *from the assignment rows*, so the workbook has no place for anything that is not an assignment:
+- **A teacher, class or subject with no assignment** is not in the workbook, and does not come back from a re-import. (A class the summary declared but nobody taught is such a class in the imported model — it disappears on the round trip, along with its `"listed in the class summary but no teacher summary row assigns it"` warning. That warning is the one thing the importer emits that the round trip cannot reproduce: the pair it describes is not a model entity.)
+- **Teacher restrictions and class blocked hours, `MaxHoursPerDay` on classes and subjects, a shift flipped by hand away from the `AfternoonGrades` rule, `IsLocked`, hard pins and the timetable itself** stay in the profile — the schema has no column for them and none is added. On re-import the shift comes from the grade rule again, the limits are `null` and `Profile` is `"Import Excel"`, exactly as § 1.3 says. The profile file (WEB_APP § 5) is the export that carries all of it.
+
+An **empty catalog** writes a headers-only template (both sheets, the description and the header row, nothing below), which imports to nothing with no warnings — and is the natural thing to start filling in. `SuggestedFileName(profileName)` names the download after the profile: letters, digits, `_` and `-` are kept and any other run of characters becomes one dash, so a profile named after the workbook it was imported from (`Date_Reale_v2`) downloads as `Date_Reale_v2.xlsx`; a blank name falls back to `Date.xlsx`.
+
+Checked on the real data: `Date_Reale_v2.xlsx` imported, written and imported again analyses identically (`--analyze-excel-data` on both). Covered by `ScheduleMaker.Tests/ExcelWorkbookWriterTests.cs`.
+
 ---
 
 ## 2. Export
@@ -137,7 +159,9 @@ The project pins **EPPlus 5.8.14** — the last major version under the *Polyfor
 |---|---|
 | `Algorithm/Import/ExcelScheduleDataReader.cs` | Raw workbook → snapshots (no schema knowledge) |
 | `Algorithm/Import/Excel*Snapshot.cs` | Snapshot DTOs |
-| `Algorithm/Import/ExcelScheduleDataImporter.cs` | The schema (incl. `FindRoomsColumn` header sniffing), all derivation rules, `GetClassWeeklyHours`, warnings |
+| `Algorithm/Import/ExcelScheduleDataSchema.cs` | Where things are in the input workbook — sheet names, header labels, header/data rows — shared by the importer and the writer so they cannot drift |
+| `Algorithm/Import/ExcelScheduleDataImporter.cs` | What the columns mean: `FindRoomsColumn` header sniffing, all derivation rules, coverage warnings |
+| `Algorithm/Import/ExcelScheduleDataWorkbookWriter.cs` | The importer's inverse: a catalog written back out in the same schema for a round trip through Excel (§ 1.4); `SuggestedFileName` |
 | `Algorithm/Import/ExcelScheduleDataImportResult.cs` | Import result container |
 | `Algorithm/ScheduleExporter.cs` | Legacy 3-part format |
 | `Algorithm/UnireaScheduleLayout.cs` | The room-centric per-day layout itself, shared by both Unirea writers |

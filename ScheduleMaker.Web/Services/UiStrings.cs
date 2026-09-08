@@ -187,6 +187,29 @@ namespace ScheduleMaker.Web.Services
                 "and the current profile stays saved. Only an empty profile is filled in place."),
             ["data.importFailed"] = ("Importul a eșuat: {0}", "Import failed: {0}"),
 
+            ["data.excelExport.title"] = ("Exportă datele în Excel", "Export the data to Excel"),
+            ["data.excelExport.desc"] = (
+                "Scrie profesorii, clasele, materiile și repartizările profilului activ — așa cum " +
+                "sunt acum, cu tot ce ai modificat aici — într-un fișier Excel cu exact structura pe " +
+                "care o citește importul (foile 'Clase - rezumat' și 'Profesori - rezumat'). " +
+                "Editează-l în Excel și importă-l înapoi. Un profil gol dă un șablon doar cu antete.",
+                "Writes the active profile's teachers, classes, subjects and assignments — as they " +
+                "stand now, with every edit made here — to an Excel workbook in exactly the layout " +
+                "the import reads (the 'Clase - rezumat' and 'Profesori - rezumat' sheets). Edit it " +
+                "in Excel and import it back. An empty profile gives a headers-only template."),
+            ["data.excelExport.notCarried"] = (
+                "Fișierul duce doar ce poate citi importul. Orele blocate ale profesorilor și " +
+                "claselor, limitele de ore pe zi, un schimb (dimineață/după-amiază) schimbat manual, " +
+                "orele fixate și orarul rămân în profil — pentru ele folosește fișierul de profil de " +
+                "mai jos. Un profesor, o clasă sau o materie fără nicio repartizare nu apare în " +
+                "fișier, fiindcă importul le deduce din rândurile de repartizări.",
+                "The workbook carries only what the import can read. Teachers' and classes' blocked " +
+                "hours, daily hour limits, a shift changed by hand, hard pins and the timetable stay " +
+                "in the profile — use the profile file below for those. A teacher, class or subject " +
+                "with no assignment is not in the workbook, since the import derives them from the " +
+                "assignment rows."),
+            ["data.excelExport.download"] = ("Descarcă fișierul Excel", "Download Excel workbook"),
+
             ["data.export.title"] = ("Exportă profilul într-un fișier", "Export profile to a file"),
             ["data.export.desc"] = (
                 "Scrie profilul activ — profesori, clase, materii, repartizări, restricțiile " +
@@ -249,6 +272,30 @@ namespace ScheduleMaker.Web.Services
             ["teachers.meta"] = ("ID {0} · {1} h/săpt.", "ID {0} · {1} h/week"),
             ["teachers.locked"] = (" · blocat", " · locked"),
             ["teachers.addClass"] = ("Adaugă clasa", "Add class"),
+            // Editing a teacher in place: the name, and each assignment's hours and room. A cut in
+            // hours below what is already on the timetable is asked about before it is saved.
+            ["teachers.edit"] = ("Editează", "Edit"),
+            ["teachers.edit.err.name"] = (
+                "Numele profesorului nu poate fi gol.",
+                "The teacher's name cannot be blank."),
+            ["teachers.edit.err.hours"] = (
+                "Orele pe săptămână trebuie să fie cel puțin 1 — pentru a renunța la o repartizare, " +
+                "șterge-o.",
+                "Hours per week must be at least 1 — to drop an assignment, remove it instead."),
+            ["teachers.edit.cutIntro"] = (
+                "Reducerea orelor scoate lecții deja plasate în orar:",
+                "Cutting the hours takes lessons already on the timetable off it:"),
+            ["teachers.edit.cutRow"] = (
+                "{0} · {1}: din {2} ore plasate se scot {3}, dintre care {4} fixate HARD (pioneză).",
+                "{0} · {1}: {3} of the {2} placed hours will be removed, {4} of them hard-pinned (pushpin)."),
+            ["teachers.edit.cutPolicy"] = (
+                "Orele încă neplasate se pierd întâi și nu costă nimic. De pe orar se scot mai întâi " +
+                "orele nefixate, începând de la sfârșitul săptămânii (vineri înaintea zilei de luni, " +
+                "ultima oră a zilei înaintea celor dinainte); orele fixate HARD se scot ultimele.",
+                "Hours not yet placed are given up first and cost nothing. On the timetable, unpinned " +
+                "hours go first, latest in the week first (Friday before Monday, the last period of a " +
+                "day before the earlier ones); hard-pinned hours go last."),
+            ["teachers.edit.cutConfirm"] = ("Salvează și scoate orele", "Save and remove the hours"),
 
             // ---- Classes ----
             ["classes.add"] = ("Adaugă clasă", "Add class"),
