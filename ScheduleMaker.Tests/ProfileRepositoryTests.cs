@@ -27,6 +27,7 @@ public class ProfileRepositoryTests
         teacher.UnavailableHours.Add(0);
         teacher.Restrictions.Add(TeacherRestrictionHelper.NoTeachingIn(DayOfWeek.Monday, 8, 10, "doctor"));
         teacher.IsLocked = true;
+        teacher.ExternalId = "42";
 
         var french = Domain.Subject(3, "FR", maxHoursPerDay: 1, minConsecutiveHours: 1);
         var classEntity = Domain.Class(5, "9A", morningShift: false, maxHoursPerDay: 7);
@@ -92,6 +93,7 @@ public class ProfileRepositoryTests
         var teacher = Assert.Single(host.Repository.LoadProfile(profile.Id).Teachers);
 
         Assert.True(teacher.IsLocked);
+        Assert.Equal("42", teacher.ExternalId);
         Assert.Equal(new[] { DayOfWeek.Friday }, teacher.UnavailableDays);
         Assert.Equal(new[] { 0 }, teacher.UnavailableHours);
         var restriction = Assert.Single(teacher.Restrictions);
@@ -171,6 +173,7 @@ public class ProfileRepositoryTests
         Assert.NotEqual(source.Id, copy.Id);
         Assert.Equal(11, Assert.Single(loaded.ClassSubjects).Id);
         Assert.Equal(5, Assert.Single(loaded.Classes).Id);
+        Assert.Equal("42", Assert.Single(loaded.Teachers).ExternalId);
     }
 
     [Fact]

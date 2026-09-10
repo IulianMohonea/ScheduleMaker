@@ -73,6 +73,7 @@ Subject
 Teacher
 ├── Id: int
 ├── Name: string
+├── ExternalId: string (the school's own code; "" = none, NOT unique, free text so "07"/"A12" survive — orders every teacher list (Teacher.ByExternalIdThenName: no-id first, plain numbers by value, lettered codes last) and is shown as the leading "Id" column on /schedule and in the exported teacher sheets; no constraint reads it)
 ├── IsLocked: bool (printed only)
 ├── UnavailableDays: List<DayOfWeek>
 ├── UnavailableHours: List<int>        ← PERIOD indices, not clock hours

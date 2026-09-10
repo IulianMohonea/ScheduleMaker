@@ -19,6 +19,7 @@ public class ProfileBundleTests
     {
         using var host = new SqliteTestHost();
         var teacher = host.Data.AddTeacher("POP ANA");
+        host.Data.UpdateTeacher(teacher.Id, "POP ANA", "07");
         var subject = host.Data.AddSubject("MAT", 2, 1, true);
         var classEntity = host.Data.AddClass("9A", "Test", isMorningShift: false, maxHoursPerDay: 7);
         host.Data.AddAssignment(teacher.Id, classEntity.Id, subject.Id, 4);
@@ -32,6 +33,8 @@ public class ProfileBundleTests
 
         Assert.Equal(ProfileBundle.CurrentVersion, reread.Version);
         Assert.Equal("POP ANA", Assert.Single(reread.Teachers).Name);
+        // Verbatim: a leading zero is exactly the thing an int used to eat.
+        Assert.Equal("07", Assert.Single(reread.Teachers).ExternalId);
         Assert.Equal("9A", Assert.Single(reread.Classes).Name);
         Assert.False(Assert.Single(reread.Classes).IsMorningShift);
         Assert.Equal(4, Assert.Single(reread.ClassSubjects).NumberOfHoursPerWeek);

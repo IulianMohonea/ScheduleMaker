@@ -418,7 +418,7 @@ namespace ProiectOrarV2.Algorithm
             builder.Add(UnireaRowKind.Title, GetDayName(day));
 
             var header = new string[columnCount];
-            header[0] = _translations.TeacherNumberHeader;
+            header[0] = _translations.TeacherExternalIdHeader;
             header[1] = _translations.TeacherNameHeader;
             for (int hourIndex = 0; hourIndex < clockHourCount; hourIndex++)
             {
@@ -428,11 +428,12 @@ namespace ProiectOrarV2.Algorithm
             builder.OpenGrid();
             builder.Add(UnireaRowKind.ColumnHeader, header);
 
-            for (int teacherIndex = 0; teacherIndex < teachers.Count; teacherIndex++)
+            foreach (var teacher in teachers)
             {
-                var teacher = teachers[teacherIndex];
                 var cells = new string[columnCount];
-                cells[0] = (teacherIndex + 1).ToString(CultureInfo.InvariantCulture);
+                // The school's own number, not a row counter: it is what the rows are sorted by, so
+                // a reader can find a teacher by the number they are known by. 0 = unnumbered.
+                cells[0] = teacher.ExternalId;
                 cells[1] = teacher.Name;
 
                 for (int hourIndex = 0; hourIndex < clockHourCount; hourIndex++)
@@ -446,7 +447,9 @@ namespace ProiectOrarV2.Algorithm
 
             builder.CloseGrid();
 
-            var widths = new List<double> { 4, 26 };
+            // 6, not the 4 a two-digit row counter needed: the first column now prints the
+            // school's own teacher number, which can run to several digits.
+            var widths = new List<double> { 6, 26 };
             widths.AddRange(Enumerable.Repeat(7.0, clockHourCount));
 
             return builder.ToSheet($"Profesori_{RomanianDayNames[day]}", DayNumber(day), widths);
@@ -458,6 +461,13 @@ namespace ProiectOrarV2.Algorithm
         /// whose week is entirely meetings would be absent from the sheet and those meetings would have
         /// nowhere to be printed. A teacher with only no-show blocks is left out: their row would be
         /// empty by design.
+        /// <para>
+        /// The rows are ordered by <see cref="Teacher.ByExternalIdThenName"/> — the school's own
+        /// number first, the name within one number — which is the order the web app lists teachers
+        /// in, so a printed sheet and the screen agree. It used to be the domain id, i.e. whatever
+        /// order the catalog happened to be built in. The first column prints that same number
+        /// (<c>Id</c>); it used to be a bare row counter.
+        /// </para>
         /// </summary>
         private IReadOnlyList<Teacher> BuildTeacherOrder(Schedule schedule, List<Class> classes)
         {
@@ -471,7 +481,7 @@ namespace ProiectOrarV2.Algorithm
 
             return teachers
                 .DistinctBy(teacher => teacher.Id)
-                .OrderBy(teacher => teacher.Id)
+                .OrderBy(teacher => teacher, Teacher.ByExternalIdThenName)
                 .ToList();
         }
 

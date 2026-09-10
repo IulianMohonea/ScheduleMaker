@@ -26,6 +26,12 @@ namespace ScheduleMaker.Web.Data
         public int ProfileId { get; set; }
         public int Id { get; set; }
         public string Name { get; set; } = string.Empty;
+
+        // The school's own identifier for the teacher; empty = not given, and not unique. Added
+        // after the first release, so SchemaUpgrade.AddedColumns carries it onto databases created
+        // before it — and it began life as an INTEGER, so SchemaUpgrade.RetypedColumns rebuilds it
+        // as TEXT on a database that got that first shape.
+        public string ExternalId { get; set; } = string.Empty;
         public bool IsLocked { get; set; }
 
         // List<DayOfWeek> / List<int> / List<TeacherRestriction> serialized as JSON to avoid extra
@@ -44,7 +50,7 @@ namespace ScheduleMaker.Web.Data
         public bool IsMorningShift { get; set; }
 
         // Null = no daily limit, which is the default. On a database created while this column was
-        // NOT NULL, SchemaUpgrade rebuilds it — see SchemaUpgrade.RetypedColumns.
+        // NOT NULL, SchemaUpgrade rebuilds it — see SchemaUpgrade.NullableColumns.
         public int? MaxHoursPerDay { get; set; }
 
         // List<ClassBlockedSlot> as JSON, for the same reason the teacher's constraint lists are:

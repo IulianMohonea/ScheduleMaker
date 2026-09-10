@@ -79,6 +79,10 @@ public class UnireaCsvExportTests
     private static IReadOnlyList<string> Lines(string csv) =>
         csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
 
+    /// <summary>The teacher-sheet rows' name column, in sheet order (line 0 is the day title, 1 the header).</summary>
+    private static string[] TeacherNames(string csv) =>
+        Lines(csv).Skip(2).Select(line => line.Split(',')[1]).ToArray();
+
     // --- The bundle ---------------------------------------------------------------------------
 
     [Fact]
@@ -291,9 +295,49 @@ public class UnireaCsvExportTests
 
         var lines = Lines(csv);
         // The columns are the whole school day, 08:00 to 14:00, whatever the schedule uses.
-        Assert.Equal("No.,Teacher,08:00,09:00,10:00,11:00,12:00,13:00,14:00", lines[1]);
-        // 5A at 08:00, 9A at 09:00, and the 11:00 block left as empty as any free hour.
-        Assert.Equal("1,POP ANA,5A,9A,,,,,", lines[2]);
+        Assert.Equal("Id,Teacher,08:00,09:00,10:00,11:00,12:00,13:00,14:00", lines[1]);
+        // 5A at 08:00, 9A at 09:00, and the 11:00 block left as empty as any free hour. The row
+        // leads with the teacher's own id, which this fixture never sets — so the cell is blank.
+        Assert.Equal(",POP ANA,5A,9A,,,,,", lines[2]);
+    }
+
+    [Fact]
+    public void TeacherRowsAreOrderedByExternalIdThenByName()
+    {
+        var (schedule, classes) = BuildFixture();
+        var morning = classes[0];
+        var history = Domain.Subject(3, "IST");
+
+        // Three more teachers with a lesson each, so all four appear on Monday's teacher sheet.
+        var ionescu = Domain.Teacher(2, "IONESCU DAN");
+        var avram = Domain.Teacher(3, "AVRAM ION");
+        var barbu = Domain.Teacher(4, "BARBU ELENA");
+        schedule.TimeSlots.Add(Domain.Slot(3, Domain.Assignment(3, morning, history, ionescu), DayOfWeek.Monday, 3));
+        schedule.TimeSlots.Add(Domain.Slot(4, Domain.Assignment(4, morning, history, avram), DayOfWeek.Monday, 4));
+        schedule.TimeSlots.Add(Domain.Slot(5, Domain.Assignment(5, morning, history, barbu), DayOfWeek.Monday, 5));
+
+        // POP ANA and BARBU ELENA share an id, IONESCU DAN has none, AVRAM ION is last by value
+        // — so neither the name, nor the domain id, nor plain text order ("10" before "2") can
+        // produce the expected order on its own.
+        morning.ClassSubjects[0].Teacher.ExternalId = "2";
+        barbu.ExternalId = "02";
+        avram.ExternalId = "10";
+
+        string csv = new UnireaCsvExporter(Settings)
+            .BuildFiles(schedule, classes)
+            .Single(file => file.FileName == "1_Profesori_Luni.csv")
+            .Content;
+
+        Assert.Equal(
+            new[] { "IONESCU DAN", "BARBU ELENA", "POP ANA", "AVRAM ION" },
+            TeacherNames(csv));
+
+        // And the leading column is that id itself, verbatim — Id then name, as on the schedule
+        // page. "02" is printed as it was typed; only the sorting reads it as a number.
+        Assert.Equal("Id,Teacher,08:00,09:00,10:00,11:00,12:00,13:00,14:00", Lines(csv)[1]);
+        Assert.Equal(
+            new[] { "", "02", "2", "10" },
+            Lines(csv).Skip(2).Select(line => line.Split(',')[0]).ToArray());
     }
 
     [Fact]
@@ -313,7 +357,7 @@ public class UnireaCsvExportTests
         // The teacher's own 11:00 block prints in their row too. It carries no reason, so it falls
         // back to the localized BLOCKED label — an empty cell would read as a free hour.
         var teacherLines = Lines(files.Single(file => file.FileName == "1_Profesori_Luni.csv").Content);
-        Assert.Equal("1,POP ANA,5A,9A,,BLOCKED,,,", teacherLines[2]);
+        Assert.Equal(",POP ANA,5A,9A,,BLOCKED,,,", teacherLines[2]);
     }
 
     [Fact]
@@ -473,6 +517,8 @@ public class UnireaCsvExportTests
             .BuildFiles(schedule, classes)
             .Single(file => file.FileName == "1_Profesori_Luni.csv")
             .Content;
-        Assert.Contains("2,IONESCU DAN,Concediu,Concediu", shown);
+        // Neither teacher has an id, so the sheet falls back to the name and IONESCU DAN leads —
+        // and the first column prints that (blank) id, not the row's position.
+        Assert.Contains(",IONESCU DAN,Concediu,Concediu", shown);
     }
 }

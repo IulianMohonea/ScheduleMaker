@@ -368,7 +368,10 @@ namespace ProiectOrarV2.Algorithm
 
             int currentRow = 3;
 
-            foreach (var teacherGroup in teacherSchedules.Values.OrderBy(entry => entry.Teacher.Name))
+            // Same order as the Unirea sheets and the web app: the school's own number, then the
+            // name (Teacher.ByExternalIdThenName). Sorting by name alone would disagree with both.
+            foreach (var teacherGroup in teacherSchedules.Values
+                .OrderBy(entry => entry.Teacher, Teacher.ByExternalIdThenName))
             {
                 var teacher = teacherGroup.Teacher;
 

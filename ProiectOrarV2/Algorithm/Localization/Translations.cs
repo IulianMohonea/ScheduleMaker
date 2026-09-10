@@ -35,7 +35,12 @@ namespace ProiectOrarV2.Algorithm.Localization
         public string ClassesGridSheetPrefix { get; set; } = "Classes";
         public string TeachersGridSheetPrefix { get; set; } = "Teachers";
         public string RoomHeader { get; set; } = "ROOM";
-        public string TeacherNumberHeader { get; set; } = "No.";
+        /// <summary>
+        /// Head of the teacher sheets' first column — the school's own number for the teacher
+        /// (<c>Teacher.ExternalId</c>), which is also what those sheets are ordered by. It used to
+        /// head a plain row counter, hence the old "Nr."/"No."; "Id" is the same word either way.
+        /// </summary>
+        public string TeacherExternalIdHeader { get; set; } = "Id";
         public string TeacherNameHeader { get; set; } = "Teacher";
         public string ObservationsLabel { get; set; } = "Notes:";
         public string GermanGroupsNote { get; set; } = "German groups in room";

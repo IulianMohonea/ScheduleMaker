@@ -18,7 +18,17 @@ public class SchemaUpgradeTests
         db.Database.ExecuteSqlRaw("ALTER TABLE \"Classes\" DROP COLUMN \"BlockedSlotsJson\";");
     }
 
-    private static bool HasBlockedSlotsColumn(SqliteTestHost host)
+    private static bool HasBlockedSlotsColumn(SqliteTestHost host) => HasColumn(host, "Classes", "BlockedSlotsJson");
+
+    /// <summary>Puts the database back into its pre-<c>Teachers.ExternalId</c> shape.</summary>
+    private static void DropTeacherExternalIdColumn(SqliteTestHost host)
+    {
+        using var db = host.CreateDbContext();
+        db.Database.ExecuteSqlRaw("ALTER TABLE \"Teachers\" DROP COLUMN \"ExternalId\";");
+    }
+
+    /// <summary>The type SQLite has the column declared as, or "" when there is no such column.</summary>
+    private static string DeclaredType(SqliteTestHost host, string table, string column)
     {
         using var db = host.CreateDbContext();
         var connection = db.Database.GetDbConnection();
@@ -26,7 +36,25 @@ public class SchemaUpgradeTests
         try
         {
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Classes') WHERE name = 'BlockedSlotsJson';";
+            command.CommandText =
+                $"SELECT type FROM pragma_table_info('{table}') WHERE name = '{column}';";
+            return Convert.ToString(command.ExecuteScalar()) ?? string.Empty;
+        }
+        finally
+        {
+            connection.Close();
+        }
+    }
+
+    private static bool HasColumn(SqliteTestHost host, string table, string column)
+    {
+        using var db = host.CreateDbContext();
+        var connection = db.Database.GetDbConnection();
+        connection.Open();
+        try
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}';";
             return Convert.ToInt64(command.ExecuteScalar() ?? 0L) > 0;
         }
         finally
@@ -94,6 +122,84 @@ public class SchemaUpgradeTests
 
         Assert.True(HasBlockedSlotsColumn(host));
         Assert.Single(host.Repository.LoadProfile(host.Data.ActiveProfileId).Classes);
+    }
+
+    // --- The second added column: the teacher's external number -------------------------------
+
+    [Fact]
+    public void AnOlderDatabaseGainsTheTeacherExternalIdAndReadsItAsBlank()
+    {
+        using var host = new SqliteTestHost();
+        var teacher = host.Data.AddTeacher("POP ANA");
+        int profileId = host.Data.ActiveProfileId;
+
+        DropTeacherExternalIdColumn(host);
+        Assert.False(HasColumn(host, "Teachers", "ExternalId"));
+
+        using (var db = host.CreateDbContext())
+        {
+            db.Database.EnsureCreated();     // a no-op on an existing file, as above
+            SchemaUpgrade.Apply(db);
+        }
+
+        Assert.True(HasColumn(host, "Teachers", "ExternalId"));
+
+        // A teacher saved before the column existed reads back with no id, not as an error.
+        var loaded = Assert.Single(host.Repository.LoadProfile(profileId).Teachers);
+        Assert.Equal(teacher.Id, loaded.Id);
+        Assert.Equal("POP ANA", loaded.Name);
+        Assert.Equal(string.Empty, loaded.ExternalId);
+
+        // And once the column is there the id persists through the usual save.
+        var data = host.Repository.LoadProfile(profileId);
+        data.Teachers.Single().ExternalId = "A17";
+        host.Repository.SaveProfileData(profileId, data);
+        Assert.Equal("A17", Assert.Single(host.Repository.LoadProfile(profileId).Teachers).ExternalId);
+    }
+
+    [Fact]
+    public void AnIntegerExternalIdColumnIsRebuiltAsTextCarryingTheNumbersOver()
+    {
+        using var host = new SqliteTestHost();
+        host.Data.AddTeacher("POP ANA");
+        host.Data.AddTeacher("IONESCU DAN");
+        int profileId = host.Data.ActiveProfileId;
+
+        // Put the column back into the shape the one build that shipped it as an int left behind:
+        // INTEGER, with 0 standing for "not given".
+        using (var db = host.CreateDbContext())
+        {
+            db.Database.ExecuteSqlRaw("ALTER TABLE \"Teachers\" DROP COLUMN \"ExternalId\";");
+            db.Database.ExecuteSqlRaw(
+                "ALTER TABLE \"Teachers\" ADD COLUMN \"ExternalId\" INTEGER NOT NULL DEFAULT 0;");
+            db.Database.ExecuteSqlRaw("UPDATE \"Teachers\" SET \"ExternalId\" = 12 WHERE \"Name\" = 'POP ANA';");
+        }
+
+        Assert.Equal("INTEGER", DeclaredType(host, "Teachers", "ExternalId"));
+
+        using (var db = host.CreateDbContext())
+        {
+            db.Database.EnsureCreated();     // still a no-op on an existing file
+            SchemaUpgrade.Apply(db);
+        }
+
+        Assert.Equal("TEXT", DeclaredType(host, "Teachers", "ExternalId"));
+
+        // The number survives as its own digits, and the old 0 sentinel becomes the new one.
+        var teachers = host.Repository.LoadProfile(profileId).Teachers;
+        Assert.Equal("12", teachers.Single(t => t.Name == "POP ANA").ExternalId);
+        Assert.Equal(string.Empty, teachers.Single(t => t.Name == "IONESCU DAN").ExternalId);
+
+        // Idempotent: the column is TEXT now, so a second pass leaves it and its values alone.
+        using (var db = host.CreateDbContext())
+        {
+            SchemaUpgrade.Apply(db);
+        }
+
+        Assert.Equal("TEXT", DeclaredType(host, "Teachers", "ExternalId"));
+        Assert.Equal(
+            "12",
+            host.Repository.LoadProfile(profileId).Teachers.Single(t => t.Name == "POP ANA").ExternalId);
     }
 
     // --- Relaxing NOT NULL: the daily hour limits became optional ------------------------------

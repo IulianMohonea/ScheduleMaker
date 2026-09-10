@@ -35,7 +35,7 @@ namespace ProiectOrarV2.Algorithm.Localization
             ClassesGridSheetPrefix = "Clase",
             TeachersGridSheetPrefix = "Profesori",
             RoomHeader = "SALA",
-            TeacherNumberHeader = "Nr.",
+            TeacherExternalIdHeader = "Id",
             TeacherNameHeader = "Profesor",
             ObservationsLabel = "Obs:",
             GermanGroupsNote = "Grupele de germana la sala",

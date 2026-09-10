@@ -12,11 +12,12 @@ namespace ScheduleMaker.Web.Data
     /// additive change needs, and leaves every saved profile in place.
     /// </para>
     /// <para>
-    /// Add a row to <see cref="AddedColumns"/> whenever an entity gains a property, and one to
-    /// <see cref="NullableColumns"/> when a NOT NULL column becomes optional. Anything beyond those
-    /// two — a renamed column, a retype that changes the stored type, a new table, a changed key —
-    /// is still out of scope and means deleting
-    /// <c>%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db</c> or introducing real EF migrations.
+    /// Add a row to <see cref="AddedColumns"/> whenever an entity gains a property, one to
+    /// <see cref="NullableColumns"/> when a NOT NULL column becomes optional, and one to
+    /// <see cref="RetypedColumns"/> when a property's stored type changes. Anything beyond those
+    /// three — a renamed column, a new table, a changed key — is still out of scope and means
+    /// deleting <c>%LOCALAPPDATA%\ScheduleMaker\schedulemaker.db</c> or introducing real EF
+    /// migrations.
     /// </para>
     /// </summary>
     public static class SchemaUpgrade
@@ -29,6 +30,7 @@ namespace ScheduleMaker.Web.Data
         private static readonly (string Table, string Column, string Definition)[] AddedColumns =
         {
             ("Classes", "BlockedSlotsJson", "TEXT NOT NULL DEFAULT '[]'"),
+            ("Teachers", "ExternalId", "TEXT NOT NULL DEFAULT ''"),
         };
 
         /// <summary>
@@ -43,6 +45,25 @@ namespace ScheduleMaker.Web.Data
         {
             ("Classes", "MaxHoursPerDay", "INTEGER NULL"),
             ("Subjects", "MaxHoursPerDay", "INTEGER NULL"),
+        };
+
+        /// <summary>
+        /// Columns whose <b>stored type</b> changed. SQLite keeps the declared type in the schema
+        /// and EF reads a column by it, so an <c>INTEGER</c> column cannot serve a <c>string</c>
+        /// property. Each is rebuilt in place: add a twin of the new type, copy the old values
+        /// across <c>Copy</c>, drop the original, rename the twin back — the
+        /// <see cref="NullableColumns"/> dance plus a copy step, because unlike the hour limits
+        /// these values are worth carrying over. <c>FromType</c> is what makes it idempotent: once
+        /// the column is the new type it no longer matches and the rebuild is skipped.
+        /// </summary>
+        private static readonly (string Table, string Column, string FromType, string Definition, string Copy)[]
+            RetypedColumns =
+        {
+            // Teachers.ExternalId shipped for one build as an INTEGER whose 0 meant "not given".
+            // It is free text now — a school's codes are not arithmetic — so the numbers come
+            // across as their own digits and that old sentinel becomes the empty string.
+            ("Teachers", "ExternalId", "INTEGER", "TEXT NOT NULL DEFAULT ''",
+             "CASE WHEN \"ExternalId\" IS NULL OR \"ExternalId\" = 0 THEN '' ELSE CAST(\"ExternalId\" AS TEXT) END"),
         };
 
         /// <summary>
@@ -82,7 +103,42 @@ namespace ScheduleMaker.Web.Data
                 db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" DROP COLUMN \"{column}\";");
                 db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" RENAME COLUMN \"{twin}\" TO \"{column}\";");
             }
+
+            // After AddedColumns, so a column this run has just created already has the new type
+            // and is skipped rather than rebuilt.
+            foreach (var (table, column, fromType, definition, copy) in RetypedColumns)
+            {
+                if (!TableExists(db, table) || !ColumnHasDeclaredType(db, table, column, fromType))
+                {
+                    continue;
+                }
+
+                // The same three statements as above with a copy in the middle, so the values
+                // survive the retype. Identifiers and the copy expression come from the table above.
+                string twin = column + "__retyped";
+                db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" ADD COLUMN \"{twin}\" {definition};");
+                db.Database.ExecuteSqlRaw($"UPDATE \"{table}\" SET \"{twin}\" = {copy};");
+                db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" DROP COLUMN \"{column}\";");
+                db.Database.ExecuteSqlRaw($"ALTER TABLE \"{table}\" RENAME COLUMN \"{twin}\" TO \"{column}\";");
+            }
 #pragma warning restore EF1002
+        }
+
+        /// <summary>
+        /// True when the column exists and SQLite has it declared as <paramref name="type"/> —
+        /// which is how <see cref="RetypedColumns"/> tells a column it still has to rebuild from
+        /// one it has already rebuilt (or one a fresh <c>EnsureCreated</c> made correctly).
+        /// </summary>
+        private static bool ColumnHasDeclaredType(
+            SchoolMakerDbContext db, string table, string column, string type)
+        {
+            using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText =
+                $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $column AND UPPER(type) = $type;";
+            AddParameter(command, "$column", column);
+            AddParameter(command, "$type", type.ToUpperInvariant());
+
+            return ExecuteScalarLong(db, command) > 0;
         }
 
         /// <summary>

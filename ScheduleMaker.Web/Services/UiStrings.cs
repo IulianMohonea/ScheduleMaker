@@ -112,6 +112,10 @@ namespace ScheduleMaker.Web.Services
             ["common.no"] = ("nu", "no"),
 
             ["label.name"] = ("Nume", "Name"),
+            // The school's own identifier for a teacher (Teacher.ExternalId) as a column head.
+            // Spelled the same in both languages, which is why it is not in the ro/en differ-check
+            // theories.
+            ["label.id"] = ("Id", "Id"),
             ["label.teacher"] = ("Profesor", "Teacher"),
             ["label.teachers"] = ("Profesori", "Teachers"),
             ["label.class"] = ("Clasă", "Class"),
@@ -130,6 +134,7 @@ namespace ScheduleMaker.Web.Services
             ["label.time"] = ("Interval", "Time"),
             ["label.room"] = ("Sala", "Room"),
             ["label.roomOptional"] = ("Sala (opțional)", "Room (optional)"),
+            ["label.externalIdOptional"] = ("ID extern (opțional)", "External ID (optional)"),
             ["label.roomPlaceholder"] = ("ex. 14 sau 14, 16", "e.g. 14 or 14, 16"),
             ["label.noRoom"] = ("fără sală", "no room"),
 
@@ -271,6 +276,12 @@ namespace ScheduleMaker.Web.Services
             ["teachers.none"] = ("Nicio repartizare.", "No assignments."),
             ["teachers.meta"] = ("ID {0} · {1} h/săpt.", "ID {0} · {1} h/week"),
             ["teachers.locked"] = (" · blocat", " · locked"),
+            // The school's own identifier for a teacher (Teacher.ExternalId): the first sort key
+            // of every teacher list; free text, blank when not given, and several teachers may
+            // share one. The chip is rendered only when there is one to show.
+            ["teachers.externalId"] = ("ID extern {0}", "External ID {0}"),
+            ["teachers.externalId.label"] = ("ID extern", "External ID"),
+            ["teachers.externalIdPlaceholder"] = ("ex. 07 sau A12", "e.g. 07 or A12"),
             ["teachers.addClass"] = ("Adaugă clasa", "Add class"),
             // Editing a teacher in place: the name, and each assignment's hours and room. A cut in
             // hours below what is already on the timetable is asked about before it is saved.

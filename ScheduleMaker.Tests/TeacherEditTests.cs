@@ -107,6 +107,127 @@ public class TeacherEditTests : IDisposable
         Assert.Equal("POPESCU ANA", Assert.Single(_host.Data.Data.ClassSubjects).Teacher.Name);
     }
 
+    // --- The external id ------------------------------------------------------------------------
+
+    [Fact]
+    public void UpdateTeacher_SetsTheExternalIdAndPersistsIt()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+
+        // Free text, kept verbatim: a leading zero and a letter both survive, which is the whole
+        // reason this is not an int.
+        Assert.True(_host.Data.UpdateTeacher(teacher.Id, "POP ANA", " 0A12 "));
+
+        Assert.Equal("0A12", Assert.Single(_host.Data.Data.Teachers).ExternalId);
+        Assert.Equal(
+            "0A12",
+            Assert.Single(_host.Repository.LoadProfile(_host.Data.ActiveProfileId).Teachers).ExternalId);
+
+        _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
+        Assert.Equal("0A12", Assert.Single(_host.Data.Data.Teachers).ExternalId);
+    }
+
+    [Fact]
+    public void UpdateTeacher_ClearsTheExternalIdWithBlankButLeavesItAloneWithNull()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA", "12");
+
+        // null means "not part of this edit" — which is all RenameTeacher ever asks for.
+        Assert.True(_host.Data.UpdateTeacher(teacher.Id, "POP ANA", null));
+        Assert.Equal("12", Assert.Single(_host.Data.Data.Teachers).ExternalId);
+
+        // Blank is a value, not an omission: it is how an id is taken away again.
+        Assert.True(_host.Data.UpdateTeacher(teacher.Id, "POP ANA", "   "));
+        Assert.Equal(string.Empty, Assert.Single(_host.Data.Data.Teachers).ExternalId);
+        Assert.Equal(
+            string.Empty,
+            Assert.Single(_host.Repository.LoadProfile(_host.Data.ActiveProfileId).Teachers).ExternalId);
+    }
+
+    [Fact]
+    public void AddTeacher_TakesAnOptionalExternalIdAndDefaultsItToBlank()
+    {
+        var identified = _host.Data.AddTeacher("POP ANA", "12");
+        var unidentified = _host.Data.AddTeacher("IONESCU DAN");
+
+        Assert.Equal("12", identified.ExternalId);
+        Assert.Equal(string.Empty, unidentified.ExternalId);
+
+        // Persisted, not just set on the in-memory catalog.
+        var stored = _host.Repository.LoadProfile(_host.Data.ActiveProfileId).Teachers;
+        Assert.Equal("12", stored.Single(t => t.Name == "POP ANA").ExternalId);
+        Assert.Equal(string.Empty, stored.Single(t => t.Name == "IONESCU DAN").ExternalId);
+
+        // And the new teacher lands where the number puts them, not at the end of the list.
+        Assert.Equal(new[] { "IONESCU DAN", "POP ANA" }, _host.Data.Data.Teachers.Select(t => t.Name));
+    }
+
+    [Fact]
+    public void ANewTeacherHasNoExternalIdAndARenameLeavesItAlone()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+        Assert.Equal(string.Empty, teacher.ExternalId);
+
+        _host.Data.UpdateTeacher(teacher.Id, "POP ANA", "12");
+        Assert.True(_host.Data.RenameTeacher(teacher.Id, "POPESCU ANA"));
+
+        var reloaded = Assert.Single(_host.Repository.LoadProfile(_host.Data.ActiveProfileId).Teachers);
+        Assert.Equal("POPESCU ANA", reloaded.Name);
+        Assert.Equal("12", reloaded.ExternalId);
+    }
+
+    [Fact]
+    public void UpdateTeacher_RefusesABlankNameWithoutTouchingTheExternalId()
+    {
+        var teacher = _host.Data.AddTeacher("POP ANA");
+
+        Assert.False(_host.Data.UpdateTeacher(teacher.Id, "  ", "12"));
+
+        Assert.Equal("POP ANA", teacher.Name);
+        Assert.Equal(string.Empty, teacher.ExternalId);
+    }
+
+    [Fact]
+    public void TeachersAreOrderedByExternalIdThenByName()
+    {
+        var ionescu = _host.Data.AddTeacher("IONESCU DAN");
+        var pop = _host.Data.AddTeacher("POP ANA");
+        var avram = _host.Data.AddTeacher("AVRAM ION");
+        var barbu = _host.Data.AddTeacher("BARBU ELENA");
+
+        // Those with no id come first, then by id; a shared id falls back to the name. "10" after
+        // "2" is the point: as plain text it would sort before it.
+        _host.Data.UpdateTeacher(pop.Id, pop.Name, "2");
+        _host.Data.UpdateTeacher(avram.Id, avram.Name, "10");
+        _host.Data.UpdateTeacher(barbu.Id, barbu.Name, "02");
+
+        var expected = new[] { "IONESCU DAN", "BARBU ELENA", "POP ANA", "AVRAM ION" };
+        Assert.Equal(expected, _host.Data.Data.Teachers.Select(t => t.Name));
+
+        // The same order after a reload, and from the comparer the pages sort their own lists with.
+        _host.Data.SwitchProfile(_host.Data.ActiveProfileId);
+        Assert.Equal(expected, _host.Data.Data.Teachers.Select(t => t.Name));
+        Assert.Equal(
+            expected,
+            new[] { avram, pop, ionescu, barbu }.OrderBy(t => t, SchoolDataService.TeacherComparer).Select(t => t.Name));
+    }
+
+    [Fact]
+    public void AnExternalIdWithLettersSortsAfterEveryPlainNumber()
+    {
+        var plain = _host.Data.AddTeacher("POP ANA", "100");
+        var lettered = _host.Data.AddTeacher("IONESCU DAN", "A1");
+        var none = _host.Data.AddTeacher("AVRAM ION");
+
+        // No id, then the numbers by value, then codes that are not numbers — so a school that
+        // mixes "12" with "A1" still gets a list it can read.
+        Assert.Equal(
+            new[] { "AVRAM ION", "POP ANA", "IONESCU DAN" },
+            _host.Data.Data.Teachers.Select(t => t.Name));
+        Assert.Equal(new[] { string.Empty, "100", "A1" }, _host.Data.Data.Teachers.Select(t => t.ExternalId));
+        Assert.Equal(3, new[] { plain, lettered, none }.Length);
+    }
+
     // --- Hours and room ---------------------------------------------------------------------------
 
     [Fact]
@@ -312,6 +433,9 @@ public class TeacherEditTests : IDisposable
     [InlineData("teachers.edit.cutRow")]
     [InlineData("teachers.edit.cutPolicy")]
     [InlineData("teachers.edit.cutConfirm")]
+    [InlineData("teachers.externalId")]
+    [InlineData("teachers.externalId.label")]
+    [InlineData("label.externalIdOptional")]
     public void TheEditStringsExistInBothLanguages(string key)
     {
         // The page renders these through Prefs.T; a missing key would surface as the raw key.

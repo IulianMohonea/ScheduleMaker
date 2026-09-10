@@ -803,13 +803,24 @@ namespace ScheduleMaker.Web.Services
         // collections (Teacher.ClassSubjects / Class.ClassSubjects) in sync so removals cascade to
         // the assignments that reference the deleted entity; removals also prune orphaned slots.
 
-        public Teacher AddTeacher(string name)
+        /// <summary>
+        /// Add a teacher. <paramref name="externalId"/> is the school's own identifier for them
+        /// (<see cref="Teacher.ExternalId"/>) and is optional: blank, the default, means it was not
+        /// given, which is also what an Excel import leaves behind. It is free text and not unique,
+        /// and it is what decides where the new teacher lands in the catalog's order.
+        /// </summary>
+        public Teacher AddTeacher(string name, string? externalId = null)
         {
             Teacher teacher;
             lock (_gate)
             {
                 EnsureInitializedLocked();
-                teacher = new Teacher { Id = NextId(_data!.Teachers.Select(t => t.Id)), Name = name.Trim() };
+                teacher = new Teacher
+                {
+                    Id = NextId(_data!.Teachers.Select(t => t.Id)),
+                    Name = name.Trim(),
+                    ExternalId = externalId?.Trim() ?? string.Empty,
+                };
                 _data.Teachers.Add(teacher);
                 SortData(_data);
                 PersistData();
@@ -1180,7 +1191,20 @@ namespace ScheduleMaker.Web.Services
 
         /// <summary>Rename a teacher. A blank name is refused and nothing is written.</summary>
         /// <returns>False when the teacher is unknown or the name is blank.</returns>
-        public bool RenameTeacher(int teacherId, string name)
+        public bool RenameTeacher(int teacherId, string name) => UpdateTeacher(teacherId, name, externalId: null);
+
+        /// <summary>
+        /// Edit a teacher's head in place: the name and the school's own identifier for them
+        /// (<see cref="Teacher.ExternalId"/>). A blank <b>name</b> is refused and nothing is
+        /// written; when neither value changes nothing is written either. The id is the first sort
+        /// key of every teacher list (<see cref="TeacherComparer"/>), so a change re-sorts the
+        /// catalog. Any text is accepted, several teachers may share one, and — unlike the name —
+        /// <b>blank is a legitimate value</b>, meaning "not given": pass <c>""</c> to clear an id
+        /// and <c>null</c> to leave whatever is there alone (which is all
+        /// <see cref="RenameTeacher"/> does).
+        /// </summary>
+        /// <returns>False when the teacher is unknown or the name is blank.</returns>
+        public bool UpdateTeacher(int teacherId, string name, string? externalId)
         {
             lock (_gate)
             {
@@ -1192,12 +1216,15 @@ namespace ScheduleMaker.Web.Services
                     return false;
                 }
 
-                if (string.Equals(teacher.Name, trimmed, StringComparison.Ordinal))
+                string identifier = externalId?.Trim() ?? teacher.ExternalId;
+                if (string.Equals(teacher.Name, trimmed, StringComparison.Ordinal)
+                    && string.Equals(teacher.ExternalId, identifier, StringComparison.Ordinal))
                 {
                     return true;
                 }
 
                 teacher.Name = trimmed;
+                teacher.ExternalId = identifier;
                 SortData(_data);
                 PersistData();
             }
@@ -1330,6 +1357,15 @@ namespace ScheduleMaker.Web.Services
             return byGrade != 0 ? byGrade : string.Compare(sectionA, sectionB, StringComparison.OrdinalIgnoreCase);
         });
 
+        // Teachers are ordered by the school's own identifier first (Teacher.ExternalId — the
+        // ones with none come first; numeric ids sort by value, so 2 before 10) and by name within
+        // one id, since several teachers may share it. The rule itself lives on the domain model,
+        // because the Excel exporters order their teacher sheets by it too and the engine project
+        // cannot see this one; this is only the name the web app knows it by. SortData keeps
+        // Data.Teachers in it, and a page that sorts a teacher list of its own must sort with
+        // this, never by name alone.
+        public static readonly IComparer<Teacher> TeacherComparer = Teacher.ByExternalIdThenName;
+
         private static (int Grade, string Section) SplitClassName(string? name)
         {
             name ??= string.Empty;
@@ -1338,11 +1374,13 @@ namespace ScheduleMaker.Web.Services
             return (grade, name.Substring(digits.Length));
         }
 
-        // Keeps every list in the canonical order: classes/subjects alphabetically and each
-        // class-subject assignment by Class name, then Subject, then Teacher, then hours.
+        // Keeps every list in the canonical order: teachers by external id then name (a change to
+        // either re-sorts, which is why every mutator that touches them calls this),
+        // classes/subjects alphabetically and each class-subject assignment by Class name, then
+        // Subject, then Teacher, then hours.
         private static void SortData(GetData data)
         {
-            data.Teachers.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            data.Teachers.Sort(TeacherComparer);
             data.Classes.Sort((a, b) => ClassNameComparer.Compare(a.Name, b.Name));
             data.Subjects.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
 

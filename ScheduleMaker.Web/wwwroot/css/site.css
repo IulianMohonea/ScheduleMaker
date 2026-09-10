@@ -445,6 +445,12 @@ html, body {
     color: var(--muted);
 }
 
+/* The teacher's external number in the head's edit mode: a short number, not a name-wide box. */
+.entity-head input.external-id {
+    width: 6rem;
+    margin-left: 0.35rem;
+}
+
 /* "Are you sure?" for a destructive row action — the board's .pin-confirm, laid out in the flow of
    the list instead of floating over a grid cell, so an irreversible delete is asked for in the page
    and in the viewer's language rather than through a browser confirm(). */
@@ -841,8 +847,20 @@ table.timetable thead th {
 .timetable.master .row-head-col {
     position: sticky;
     top: 0;
+    /* Offset by the leading Id column, which is 0 wide unless the table says .has-id-col. */
+    left: var(--row-head-id-w, 0px);
+    z-index: 4;
+}
+
+/* Head of the teacher perspective's leading "Id" column (the school's own number). */
+.timetable.master .row-head-id-col {
+    position: sticky;
+    top: 0;
     left: 0;
     z-index: 4;
+    background: var(--head);
+    text-align: left;
+    width: var(--row-head-id-w, 0px);
 }
 
 /* One ringing time on the shared hour axis. Two of these stack in a row where the morning and
@@ -874,6 +892,9 @@ table.timetable thead th {
    predictable amount instead of collapsing the cells into slivers. */
 table.timetable.master {
     --row-head-w: 160px;
+    /* No leading Id column unless .has-id-col turns one on, and then every sticky offset and the
+       min-width below pick the width up from here. */
+    --row-head-id-w: 0px;
     --col-min: 26px;
     table-layout: fixed;
     width: 100%;
@@ -883,7 +904,12 @@ table.timetable.master {
        can afford it and share what there is when it can't. Zooming in is the way to read a cramped
        grid: zoom scales the box past the viewport and the page scrolls sideways, which is the
        accepted trade — the guarantee is only about 100%. */
-    min-width: min(100%, calc(var(--row-head-w) + var(--cols, 40) * var(--col-min)));
+    min-width: min(100%, calc(var(--row-head-w) + var(--row-head-id-w) + var(--cols, 40) * var(--col-min)));
+}
+
+/* The teacher perspective, which is the one whose rows carry a number of their own. */
+table.timetable.master.has-id-col {
+    --row-head-id-w: 52px;
 }
 
 .timetable.master .day-head {
@@ -914,9 +940,23 @@ table.timetable.master {
     overflow: hidden;
     text-overflow: ellipsis;
     position: sticky;
+    /* Sits just right of the Id column, which is 0 wide when there is none. */
+    left: var(--row-head-id-w, 0px);
+    z-index: 1;
+    font-weight: 600;
+}
+
+/* The Id cell itself: the same sticky row header, quieter than the name it leads. */
+.timetable.master .row-head-id {
+    background: var(--panel-alt);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    position: sticky;
     left: 0;
     z-index: 1;
     font-weight: 600;
+    color: var(--muted);
 }
 
 .timetable.master .tt-cell {

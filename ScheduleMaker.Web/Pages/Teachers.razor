@@ -16,6 +16,14 @@
             <label for="newTeacher">@Prefs.T("label.name")</label>
             <input id="newTeacher" @bind="_newName" @bind:event="oninput" placeholder="@Prefs.T("teachers.namePlaceholder")" />
         </div>
+        @* Optional, like the room on the assignment row below: left at 0 the teacher is simply
+           unnumbered, which is what an Excel import leaves behind and what Edit can fill in later.
+           It decides where in the list the new teacher appears. *@
+        <div class="field" style="min-width:150px;">
+            <label for="newTeacherExternalId">@Prefs.T("label.externalIdOptional")</label>
+            <input id="newTeacherExternalId" @bind="_newExternalId"
+                   placeholder="@Prefs.T("teachers.externalIdPlaceholder")" />
+        </div>
         <button class="primary" @onclick="AddTeacher" disabled="@string.IsNullOrWhiteSpace(_newName)">@Prefs.T("common.add")</button>
     </div>
 </div>
@@ -35,6 +43,13 @@
                 {
                     <input @bind="edit.Name" @bind:event="oninput" disabled="@edit.IsAsking"
                            placeholder="@Prefs.T("teachers.namePlaceholder")" />
+                    @* The school's own number for the teacher — the list's first sort key, so saving
+                       a new one moves the teacher to where it now belongs. 0 means none. *@
+                    <label class="entity-meta">
+                        @Prefs.T("teachers.externalId.label")
+                        <input class="external-id" @bind="edit.ExternalId" disabled="@edit.IsAsking"
+                               placeholder="@Prefs.T("teachers.externalIdPlaceholder")" />
+                    </label>
                     <span class="entity-meta">@Prefs.T("teachers.meta", teacher.Id, totalHours)</span>
                     <button class="primary" @onclick="() => SaveEdit(teacher)" disabled="@edit.IsAsking">@Prefs.T("common.save")</button>
                     <button class="secondary" @onclick="() => CancelEdit(teacher.Id)">@Prefs.T("common.cancel")</button>
@@ -43,6 +58,12 @@
                 {
                     <span class="entity-name">@teacher.Name</span>
                     <span class="entity-meta">
+                        @* Only when the school gave them one: an empty id would read as a stray
+                           label rather than as "not given". *@
+                        @if (!string.IsNullOrWhiteSpace(teacher.ExternalId))
+                        {
+                            <text>@Prefs.T("teachers.externalId", teacher.ExternalId) · </text>
+                        }
                         @Prefs.T("teachers.meta", teacher.Id, totalHours)@(teacher.IsLocked ? Prefs.T("teachers.locked") : "")
                     </span>
                     <button class="primary" @onclick="() => BeginEdit(teacher)">@Prefs.T("teachers.edit")</button>
@@ -166,10 +187,13 @@
 @code {
     private string _newName = string.Empty;
 
+    // The new teacher's optional external id; blank = not given, and it is cleared with the name.
+    private string _newExternalId = string.Empty;
+
     // One in-progress assignment row per teacher, kept across renders.
     private readonly Dictionary<int, AssignmentDraft> _drafts = new();
 
-    // One open edit per teacher — the name and every assignment's hours and room — kept across
+    // One open edit per teacher — the name, the external id and every assignment's hours and room — kept across
     // renders like the drafts. Nothing is written until Save, and not even then when a cut in hours
     // would take lessons off the timetable: that is asked about first (PendingCuts).
     private readonly Dictionary<int, TeacherEdit> _edits = new();
@@ -181,8 +205,9 @@
             return;
         }
 
-        DataService.AddTeacher(_newName);
+        DataService.AddTeacher(_newName, _newExternalId);
         _newName = string.Empty;
+        _newExternalId = string.Empty;
     }
 
     private void RemoveTeacher(int teacherId)
@@ -228,7 +253,7 @@
 
     private void BeginEdit(Teacher teacher)
     {
-        var edit = new TeacherEdit { Name = teacher.Name };
+        var edit = new TeacherEdit { Name = teacher.Name, ExternalId = teacher.ExternalId };
         foreach (var cs in teacher.ClassSubjects)
         {
             edit.Row(cs);
@@ -308,7 +333,7 @@
             DataService.UpdateAssignment(cs.Id, row.Hours, row.Classroom);
         }
 
-        DataService.RenameTeacher(teacher.Id, edit.Name);
+        DataService.UpdateTeacher(teacher.Id, edit.Name, edit.ExternalId);
         _edits.Remove(teacher.Id);
     }
 
@@ -329,6 +354,9 @@
         private readonly Dictionary<int, AssignmentEdit> _rows = new();
 
         public string Name { get; set; } = string.Empty;
+
+        /// <summary>The school's own identifier for the teacher; blank = none. Not unique.</summary>
+        public string ExternalId { get; set; } = string.Empty;
 
         /// <summary>A validation message, as a <c>UiStrings</c> key.</summary>
         public string? Error { get; set; }

@@ -110,7 +110,7 @@ namespace ScheduleMaker.Web.Data
             db.Teachers.AddRange(db.Teachers.AsNoTracking().Where(t => t.ProfileId == sourceProfileId)
                 .Select(t => new TeacherEntity
                 {
-                    ProfileId = target, Id = t.Id, Name = t.Name, IsLocked = t.IsLocked,
+                    ProfileId = target, Id = t.Id, Name = t.Name, ExternalId = t.ExternalId, IsLocked = t.IsLocked,
                     UnavailableDaysJson = t.UnavailableDaysJson, UnavailableHoursJson = t.UnavailableHoursJson,
                     RestrictionsJson = t.RestrictionsJson,
                 }).ToList());
@@ -318,6 +318,7 @@ namespace ScheduleMaker.Web.Data
                 {
                     Id = t.Id,
                     Name = t.Name,
+                    ExternalId = t.ExternalId,
                     IsLocked = t.IsLocked,
                     UnavailableDays = Deserialize<List<DayOfWeek>>(t.UnavailableDaysJson) ?? new(),
                     UnavailableHours = Deserialize<List<int>>(t.UnavailableHoursJson) ?? new(),
@@ -460,6 +461,7 @@ namespace ScheduleMaker.Web.Data
                 ProfileId = profileId,
                 Id = t.Id,
                 Name = t.Name,
+                ExternalId = t.ExternalId,
                 IsLocked = t.IsLocked,
                 UnavailableDaysJson = Serialize(t.UnavailableDays),
                 UnavailableHoursJson = Serialize(t.UnavailableHours),
